@@ -132,7 +132,7 @@ services:
   # host: Prometheus scrapes it over the compose network.
   prometheus:
     profiles: [observability]
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.16.0
     volumes:
       - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./ops/alerts.yml:/etc/prometheus/alerts.yml:ro
