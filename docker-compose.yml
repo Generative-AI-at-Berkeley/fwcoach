@@ -152,7 +152,7 @@ services:
   # Serves the job metrics files that jobs/run-job.ts writes when JOB_METRICS_DIR is set.
   node-exporter:
     profiles: [observability]
-    image: prom/node-exporter:v1.9.1
+    image: prom/node-exporter:v1.13.1
     command:
       - --collector.disable-defaults
       - --collector.textfile
