@@ -13,10 +13,14 @@
   "dependencies": {
     "@fwcoach/contracts": "workspace:*",
     "fastify": "5.12.8",
+    "pg": "8.23.1",
     "prom-client": "15.1.3",
     "zod": "4.6.7"
   },
   "files": [
     "dist"
-  ]
+  ],
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
 }
