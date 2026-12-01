@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { buildMetricsApp, createMetrics } from './metrics.js';
 import { MemoryEventStore } from './store/memory-store.js';
+import { StoreKind } from './store/types.js';
 
 const require = createRequire(import.meta.url);
 const event = TelemetryEvent.parse(
@@ -112,7 +113,7 @@ describe('ingest observability', () => {
 describe('errors and probes', () => {
   it('is ready', async () => {
     const app = buildApp({ store: new MemoryEventStore(), logger: false });
-    expect((await app.inject('/readyz')).json()).toEqual({ status: 'ok' });
+    expect((await app.inject('/readyz')).json()).toEqual({ status: 'ok', store: 'memory' });
   });
 
   it('answers an unknown route with a 404 problem', async () => {
@@ -146,6 +147,7 @@ describe('errors and probes', () => {
 
   it('hides the message when the store fails', async () => {
     const store = {
+      kind: StoreKind.Postgres,
       store: () => Promise.reject(new Error('connection to db-internal refused')),
     };
     const app = buildApp({ store, logger: false });

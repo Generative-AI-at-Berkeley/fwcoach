@@ -11,7 +11,9 @@ import { afterAll, describe, expect, it } from 'vitest';
  * ingest-mock. The HTTP answers are live today. Whether a row was stored
  * once is a Postgres question, and ingest-mock keeps events in memory until
  * BE-1 lands PostgresEventStore, so those checks switch on by themselves
- * once `app.ingest_msg` and `app.event` exist.
+ * once ingest-mock's /readyz reports `store: "postgres"`. Checking for the
+ * tables instead turned them on too early: BE-1's migrations merge before
+ * the store that writes to them.
  */
 const ingestUrl = process.env['INGEST_URL'] ?? 'http://localhost:4318';
 const dbUrl = process.env['APP_DATABASE_URL'];
@@ -31,21 +33,13 @@ const headers = { authorization: 'Bearer e2e_ingest', 'content-type': 'applicati
 const post = (body: unknown) =>
   fetch(`${ingestUrl}${OTLP_LOGS_PATH}`, { method: 'POST', headers, body: JSON.stringify(body) });
 
-async function hasBe1Tables(url: string | undefined): Promise<boolean> {
-  if (!url) return false;
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
-  try {
-    const { rows } = await client.query<{ ready: boolean }>(
-      `select to_regclass('app.ingest_msg') is not null
-          and to_regclass('app.event') is not null as ready`,
-    );
-    return rows[0]?.ready ?? false;
-  } finally {
-    await client.end();
-  }
+async function storesInPostgres(): Promise<boolean> {
+  const res = await fetch(`${ingestUrl}/readyz`);
+  if (!res.ok) return false;
+  const body = (await res.json()) as { store?: string };
+  return body.store === 'postgres';
 }
-const stored = await hasBe1Tables(dbUrl);
+const stored = dbUrl !== undefined && (await storesInPostgres());
 
 describe('ingest', () => {
   describe('a replayed batch', () => {
