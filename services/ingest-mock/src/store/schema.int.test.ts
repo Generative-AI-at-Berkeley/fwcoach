@@ -78,6 +78,35 @@ describe.runIf(url)('ingest schema', () => {
     expect(rows[0]?.created).toBe(0);
   });
 
+  it('lets two concurrent callers create the same missing month without either failing', async () => {
+    // A month no earlier run has created, so the race is real every time.
+    const year = 2200 + Math.floor(Math.random() * 700);
+    const month = `${year}-${String(1 + Math.floor(Math.random() * 12)).padStart(2, '0')}-01`;
+    const first = await pool.connect();
+    const second = await pool.connect();
+    try {
+      await first.query('begin');
+      const created = await first.query<{ n: number }>(
+        'select app.ensure_event_partitions($1) as n',
+        [month],
+      );
+      // The second caller starts while the first has created the partition
+      // but not committed. Without the lock it would try to create it too
+      // and fail with "relation already exists" once the first commits.
+      const racing = second.query<{ n: number }>('select app.ensure_event_partitions($1) as n', [
+        month,
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await first.query('commit');
+      const raced = await racing;
+      expect(created.rows[0]?.n).toBe(1);
+      expect(raced.rows[0]?.n).toBe(0);
+    } finally {
+      first.release();
+      second.release();
+    }
+  });
+
   it('refuses an unreasonable number of months', async () => {
     await expect(pool.query("select app.ensure_event_partitions('2099-01-01', 0)")).rejects.toThrow(
       /between 1 and 24/,
