@@ -67,11 +67,21 @@ partitions. `fwcoach_app` may execute it; it cannot create tables itself.
 `app.ensure_ingest_log_partitions(from_month, months)` does the same for
 `ingest_batch` and `ingest_rejection`, creating both months together.
 
-Retention drops whole months older than 13 months from `event`,
-`ingest_rejection` and `ingest_batch`, in that order: a rejection month
-references the batch month with the same name. Dropping a partition is DDL,
-not a delete, so `ingest_rejection` stays append-only row by row while still
-expiring. Every drop is recorded in `retention_run`.
+Retention removes whole months older than 13 months. For each month, in
+this order:
+
+1. `drop table app.event_YYYY_MM`
+2. `drop table app.ingest_rejection_YYYY_MM`
+3. `alter table app.ingest_batch detach partition app.ingest_batch_YYYY_MM`
+4. `drop table app.ingest_batch_YYYY_MM`
+
+A batch partition cannot be dropped directly while `ingest_rejection` has its
+foreign key to `ingest_batch`, even when no row references it. Detaching
+first works, and the detach itself refuses while any rejection still points
+at the month, which is why rejections go first. Never `drop ... cascade` a
+batch partition: it removes the foreign key from the parent too. Dropping a
+partition is DDL, not a delete, so `ingest_rejection` stays append-only row
+by row while still expiring. Every run is recorded in `retention_run`.
 
 ## Facts and rollups (built by BE-3 jobs)
 

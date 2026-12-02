@@ -194,6 +194,33 @@ describe.runIf(url)('batch and audit schema', () => {
       ]);
     });
 
+    it('lets two concurrent callers create the same missing month without either failing', async () => {
+      const year = 2200 + Math.floor(Math.random() * 700);
+      const month = `${year}-${String(1 + Math.floor(Math.random() * 12)).padStart(2, '0')}-01`;
+      const first = await pool.connect();
+      const second = await pool.connect();
+      try {
+        await first.query('begin');
+        const created = await first.query<{ n: number }>(
+          'select app.ensure_ingest_log_partitions($1) as n',
+          [month],
+        );
+        // Without the lock the second caller would also try to create both
+        // partitions and fail once the first commits.
+        const racing = second.query<{ n: number }>(
+          'select app.ensure_ingest_log_partitions($1) as n',
+          [month],
+        );
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await first.query('commit');
+        expect(created.rows[0]?.n).toBe(2);
+        expect((await racing).rows[0]?.n).toBe(0);
+      } finally {
+        first.release();
+        second.release();
+      }
+    });
+
     it('refuses an unreasonable number of months', async () => {
       await expect(
         pool.query("select app.ensure_ingest_log_partitions('2099-01-01', 25)"),

@@ -7,8 +7,15 @@
 -- Append-only: no row is ever updated or deleted. Partitioned by month on
 -- received_at like its batch, so the retention job can drop a whole month
 -- after 13 months without breaking that. A partition drop is DDL, not a
--- delete, so the append_only trigger does not fire. Drop a month here before
--- the same month of app.ingest_batch, because of the foreign key.
+-- delete, so the append_only trigger does not fire.
+--
+-- Retention order for one month, because of the foreign key:
+--   1. drop table app.ingest_rejection_YYYY_MM
+--   2. alter table app.ingest_batch detach partition app.ingest_batch_YYYY_MM
+--   3. drop table app.ingest_batch_YYYY_MM
+-- A plain drop of a batch partition fails while the foreign key exists, even
+-- when nothing references it. Never use drop ... cascade there: it removes
+-- the foreign key from the parent as well.
 create table app.ingest_rejection (
   -- uuid rather than an identity column: identity columns on partitioned
   -- tables need Postgres 17, and local development may still be on 16.
@@ -74,6 +81,9 @@ begin
     -- Batch first: a rejection partition's rows reference its batch month.
     foreach parent in array array['ingest_batch', 'ingest_rejection'] loop
       part_name := format('%s_%s', parent, to_char(part_start, 'YYYY_MM'));
+      -- Same race as app.ensure_event_partitions: two callers for one missing
+      -- month. The second waits here for the first to commit.
+      perform pg_advisory_xact_lock(hashtext('app.' || part_name));
       if to_regclass(format('app.%I', part_name)) is null then
         execute format(
           'create table app.%I partition of app.%I for values from (%L) to (%L)',
