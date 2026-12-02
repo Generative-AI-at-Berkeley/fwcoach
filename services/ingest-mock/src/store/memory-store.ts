@@ -1,6 +1,6 @@
 import type { DeliveryMessage } from '@fwcoach/contracts';
 
-import type { EventStore, StoreResult } from './types.js';
+import { StoreKind, type EventStore, type StoreResult } from './types.js';
 
 /**
  * For unit tests. TODO(BE-1): PostgresEventStore. In one transaction, claim
@@ -10,6 +10,7 @@ import type { EventStore, StoreResult } from './types.js';
  * docs/data-model.md for why the dedupe key cannot live on `event` itself.
  */
 export class MemoryEventStore implements EventStore {
+  readonly kind = StoreKind.Memory;
   readonly messages = new Map<string, DeliveryMessage>();
 
   store(_deviceId: string, messages: readonly DeliveryMessage[]): Promise<StoreResult> {

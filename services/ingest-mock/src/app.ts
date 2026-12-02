@@ -65,8 +65,11 @@ export function buildApp({
   // Liveness: the process is up. Readiness: it can take a batch. Fastify
   // answers 503 by itself once close() starts, so a draining instance drops
   // out of rotation. TODO(BE-1): also check Postgres once PostgresEventStore lands.
+  // `store` lets the e2e suite turn its Postgres checks on when events are
+  // really stored there. The tables existing is not enough: migrations merge
+  // before the store that writes to them.
   app.get('/healthz', () => ({ status: 'ok' }));
-  app.get('/readyz', () => ({ status: 'ok' }));
+  app.get('/readyz', () => ({ status: 'ok', store: store.kind }));
 
   app.post(OTLP_LOGS_PATH, async (request, reply) => {
     const deviceId = authenticate(request.headers.authorization);
