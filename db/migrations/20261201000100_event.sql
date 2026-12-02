@@ -59,6 +59,11 @@ begin
   for i in 0 .. months - 1 loop
     part_start := (start_month + make_interval(months => i))::date;
     part_name := format('event_%s', to_char(part_start, 'YYYY_MM'));
+    -- Two uploads can hit a missing month at once. Without the lock both see
+    -- no partition, both create it, and the loser's whole ingest transaction
+    -- fails. With it the second waits for the first to commit, then sees the
+    -- partition. Held until the caller's transaction ends.
+    perform pg_advisory_xact_lock(hashtext('app.' || part_name));
     if to_regclass(format('app.%I', part_name)) is null then
       -- Partition bounds are in UTC so a month boundary means the same
       -- instant whatever the session time zone is.

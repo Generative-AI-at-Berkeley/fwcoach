@@ -59,6 +59,8 @@ partitions. `fwcoach_app` may execute it; it cannot create tables itself.
 - The ingest store calls it for any month in a batch that has no partition
   yet, so an old or future-dated event is stored, never rejected.
 - A scheduled job keeps two months ahead, so the common path never runs DDL.
+- It takes a transaction-level advisory lock per partition before checking,
+  so two uploads that hit the same missing month at once both succeed.
 - Bounds are UTC midnights. An insert for a month with no partition fails,
   which is why the store creates partitions before inserting.
 
