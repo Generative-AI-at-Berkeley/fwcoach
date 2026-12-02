@@ -22,10 +22,18 @@ describe.runIf(url)('batch and audit schema', () => {
   const pool = new pg.Pool({ connectionString: url });
   afterAll(() => pool.end());
 
-  async function insertBatch(c: Counts): Promise<{ id: string; status: string }> {
-    const { rows } = await pool.query<{ id: string; status: string }>(
+  interface Batch {
+    id: string;
+    status: string;
+    // Text, not Date: a JS Date drops the microseconds, and the foreign key
+    // compares received_at exactly.
+    received_at: string;
+  }
+
+  async function insertBatch(c: Counts): Promise<Batch> {
+    const { rows } = await pool.query<Batch>(
       `insert into app.ingest_batch (device_id, records, accepted, duplicates, rejected)
-       values ($1, $2, $3, $4, $5) returning id, status`,
+       values ($1, $2, $3, $4, $5) returning id, status, received_at::text`,
       [DEVICE, c.records, c.accepted, c.duplicates, c.rejected],
     );
     const row = rows[0];
@@ -33,11 +41,18 @@ describe.runIf(url)('batch and audit schema', () => {
     return row;
   }
 
-  async function insertRejection(batchId: string, reason: string, hash = sha256('payload')) {
+  // A rejection carries its batch's received_at: the foreign key is on
+  // (batch_id, received_at), which keeps both in the same monthly partition.
+  async function insertRejection(
+    batch: Pick<Batch, 'id' | 'received_at'>,
+    reason: string,
+    hash = sha256('payload'),
+  ) {
     await pool.query(
-      `insert into app.ingest_rejection (batch_id, device_id, record_index, reason, payload_sha256)
-       values ($1, $2, 0, $3, $4)`,
-      [batchId, DEVICE, reason, hash],
+      `insert into app.ingest_rejection
+         (batch_id, received_at, device_id, record_index, reason, payload_sha256)
+       values ($1, $2, $3, 0, $4, $5)`,
+      [batch.id, batch.received_at, DEVICE, reason, hash],
     );
   }
 
@@ -69,28 +84,83 @@ describe.runIf(url)('batch and audit schema', () => {
       'accepts reason %s',
       async (reason) => {
         const batch = await insertBatch({ records: 1, accepted: 0, duplicates: 0, rejected: 1 });
-        await expect(insertRejection(batch.id, reason)).resolves.toBeUndefined();
+        await expect(insertRejection(batch, reason)).resolves.toBeUndefined();
       },
     );
 
     it('refuses an unknown reason', async () => {
       const batch = await insertBatch({ records: 1, accepted: 0, duplicates: 0, rejected: 1 });
-      await expect(insertRejection(batch.id, 'bad_vibes')).rejects.toThrow(
-        /ingest_rejection_reason/,
-      );
+      await expect(insertRejection(batch, 'bad_vibes')).rejects.toThrow(/ingest_rejection_reason/);
     });
 
     it('stores only a 32-byte hash of the payload, never the payload', async () => {
       const batch = await insertBatch({ records: 1, accepted: 0, duplicates: 0, rejected: 1 });
       await expect(
-        insertRejection(batch.id, 'invalid_schema', Buffer.from('{"msg":"raw payload"}')),
+        insertRejection(batch, 'invalid_schema', Buffer.from('{"msg":"raw payload"}')),
       ).rejects.toThrow(/ingest_rejection_sha256_length/);
     });
 
     it('refuses a rejection for a batch that does not exist', async () => {
       await expect(
-        insertRejection('00000000-0000-4000-8000-00000000dead', 'invalid_schema'),
-      ).rejects.toThrow(/foreign key/);
+        insertRejection(
+          { id: '00000000-0000-4000-8000-00000000dead', received_at: '2026-12-01 00:00:00+00' },
+          'invalid_schema',
+        ),
+      ).rejects.toThrow(/ingest_rejection_batch/);
+    });
+
+    it('accepts rejections written before their batch row in the same transaction', async () => {
+      // The store's order: rejections as it finds them, the batch row last
+      // once the counts are known. The foreign key is checked at commit.
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        const { rows } = await client.query<{ id: string }>('select gen_random_uuid() as id');
+        const batch = rows[0];
+        if (batch === undefined) throw new Error('no row');
+        await client.query(
+          `insert into app.ingest_rejection (batch_id, device_id, record_index, reason, payload_sha256)
+           values ($1, $2, 0, 'not_json', $3)`,
+          [batch.id, DEVICE, sha256('early')],
+        );
+        await client.query(
+          `insert into app.ingest_batch (id, device_id, records, accepted, duplicates, rejected)
+           values ($1, $2, 1, 0, 0, 1)`,
+          [batch.id, DEVICE],
+        );
+        await expect(client.query('commit')).resolves.toBeDefined();
+      } finally {
+        client.release();
+      }
+    });
+
+    it('fails at commit when the batch row never arrives', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query(
+          `insert into app.ingest_rejection (batch_id, device_id, record_index, reason, payload_sha256)
+           values (gen_random_uuid(), $1, 0, 'not_json', $2)`,
+          [DEVICE, sha256('orphan')],
+        );
+        await expect(client.query('commit')).rejects.toThrow(/ingest_rejection_batch/);
+      } finally {
+        client.release();
+      }
+    });
+
+    it('stores a rejection in the same monthly partition as its batch', async () => {
+      const batch = await insertBatch({ records: 1, accepted: 0, duplicates: 0, rejected: 1 });
+      await insertRejection(batch, 'too_large', sha256('same-month'));
+      const { rows } = await pool.query<{ batch_part: string; rejection_part: string }>(
+        `select b.tableoid::regclass::text as batch_part, r.tableoid::regclass::text as rejection_part
+         from app.ingest_rejection r
+         join app.ingest_batch b on b.id = r.batch_id and b.received_at = r.received_at
+         where r.payload_sha256 = $1`,
+        [sha256('same-month')],
+      );
+      const month = rows[0]?.batch_part.slice(-7);
+      expect(rows[0]?.rejection_part).toBe(`app.ingest_rejection_${month}`);
     });
 
     it('cannot be updated or deleted by the service', async () => {
@@ -102,6 +172,32 @@ describe.runIf(url)('batch and audit schema', () => {
       await expect(
         pool.query('delete from app.ingest_rejection where device_id = $1', [DEVICE]),
       ).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  describe('ensure_ingest_log_partitions', () => {
+    it('creates batch and rejection partitions together, once', async () => {
+      await pool.query("select app.ensure_ingest_log_partitions('2099-01-01', 2)");
+      const { rows } = await pool.query<{ created: number }>(
+        "select app.ensure_ingest_log_partitions('2099-01-01', 2) as created",
+      );
+      expect(rows[0]?.created).toBe(0);
+      const parts = await pool.query<{ name: string }>(
+        `select relname as name from pg_class
+         where relname ~ '^ingest_(batch|rejection)_2099_0[12]$' order by relname`,
+      );
+      expect(parts.rows.map((r) => r.name)).toEqual([
+        'ingest_batch_2099_01',
+        'ingest_batch_2099_02',
+        'ingest_rejection_2099_01',
+        'ingest_rejection_2099_02',
+      ]);
+    });
+
+    it('refuses an unreasonable number of months', async () => {
+      await expect(
+        pool.query("select app.ensure_ingest_log_partitions('2099-01-01', 25)"),
+      ).rejects.toThrow(/between 1 and 24/);
     });
   });
 
