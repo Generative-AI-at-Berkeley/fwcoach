@@ -1,17 +1,163 @@
 # Kiro format
 
-TODO(AG-4). Fill in from [_template.md](_template.md). Due first, before the
-adapter: what Kiro exposes, how it reports credits, how it represents subagents.
+- Versions observed: Kiro IDE 1.6.8 (stable, darwin-arm64), macOS, fresh install
+- Last verified: 2026-12-01 by the AG-4 owner, against a throwaway workspace with two synthetic chats
+- Not yet observed: the Kiro CLI, a sub-execution, an installed Power. See [Unknown](#unknown).
 
-Starting points from the spec, to verify against a current install:
+Kiro 1.6.8 does not match the layouts the spec lists. The IDE now writes
+sessions under `~/.kiro/sessions/` in a third layout (workspace buckets, a
+per-session folder, lease files instead of `.lock` files). The IDE's
+`globalStorage/kiro.kiroagent/` folder held no chat history in our test. The
+adapter has to detect layouts and treat anything unrecognised as a warning.
 
-- `~/.kiro/sessions/`, two layouts. Directory format (IDE and CLI v3 engine):
-  per-session folder with `session.json`, `messages.jsonl`, `sub-executions/`.
-  Three-file format (CLI default engine): `cli/<id>.json`, `<id>.jsonl`, `<id>.lock`.
-- A SQLite database under `~/.kiro/` where the CLI saves every turn, scoped
-  per working directory.
-- IDE chat history under `~/Library/Application Support/kiro/User/globalStorage/kiro.kiroagent/`,
-  which can reach gigabytes. Check `User/workspaceStorage/` for workspace mapping.
-- Consumption is in credits, per turn. Record as credits (ADR 0005).
-- Steering files and Powers are Kiro's skill equivalents for the inventory.
-- Skip `.lock`-held sessions or read them without disturbing the writer.
+## Where it stores things
+
+`<bucket>` is the first 16 hex characters of SHA-256 over the workspace's
+absolute path. We confirmed this by hashing the test workspace path. The same
+digest, 32 characters long, names the workspace folder under
+`globalStorage/kiro.kiroagent/`.
+
+| Path                                                                             | What                                       | Format                                         | Notes                                                                                                                         |
+| -------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `~/.kiro/sessions/<bucket>/sess_<uuid>/session.json`                             | Session metadata                           | JSON                                           | Rewritten in place as the session changes. Has `title`, `agentMode`, `modelId`, `createdAt`, `lastModifiedAt`, `status`.      |
+| `~/.kiro/sessions/<bucket>/sess_<uuid>/messages.jsonl`                           | Every event in the session                 | JSONL, one `{id, timestamp, payload}` per line | Appended. The main source for the adapter.                                                                                    |
+| `~/.kiro/sessions/<bucket>/sess_<uuid>/snapshots/<8 hex>/`                       | Copies of files before and after each edit | Raw files plus `.hash`                         | File contents. Never read.                                                                                                    |
+| `~/.kiro/sessions/<bucket>/.index/index.json`                                    | Session list for one workspace             | JSON, `schemaVersion: 3`                       | `entries[]` with id, title, mode, timestamps, workspace paths. Has its own `.lock`.                                           |
+| `~/.kiro/session-index/<bucket>.jsonl`                                           | Append log of index changes                | JSONL `{op, sessionPath, at}`                  | `op: "add"` seen. `at` is epoch ms. Cheapest way to find new sessions.                                                        |
+| `~/.kiro/session-leases/sess_<uuid>.lease`                                       | Which process has the session open         | JSON                                           | `pid`, `parentPid`, `acquiredAt`, `clientName` (`kiro-ide`), `hostId` (machine hostname). Still present after the turn ended. |
+| `~/.kiro/session-relationships/`                                                 | Probably parent and sub-execution links    | Unknown                                        | Only a `.lock` so far. No sub-execution ran in our test.                                                                      |
+| `~/.kiro/workspace-roots/<bucket>/`                                              | Workspace registration                     | Directory                                      | Empty in our test.                                                                                                            |
+| `~/.kiro/steering/*.md`                                                          | Global steering files                      | Markdown with front matter                     | Kiro's user-scope skill equivalent.                                                                                           |
+| `<workspace>/.kiro/steering/*.md`                                                | Workspace steering files                   | Markdown with front matter                     | Not created in our test, documented by Kiro. To verify.                                                                       |
+| `<workspace>/.kiro/specs/<name>/{requirements,design,tasks}.md`                  | Spec documents                             | Markdown                                       | Project content, not skills. Not inventoried.                                                                                 |
+| `~/.kiro/powers/registries/`                                                     | Powers                                     | Unknown                                        | Empty. No Power installed yet.                                                                                                |
+| `~/.kiro/logs/<timestamp>-<pid>/kiro.log`                                        | Agent log                                  | JSON lines                                     | Useful for debugging only. Not a data source.                                                                                 |
+| `~/.kiro/identities/<sha256>/memories/memories.db`                               | Agent memory                               | SQLite                                         | Content. Never read.                                                                                                          |
+| `~/.kiro/settings/cli.json`                                                      | CLI settings                               | JSON                                           | `{}`, plus `cli.json.lock`.                                                                                                   |
+| `~/Library/Application Support/Kiro/User/globalStorage/kiro.kiroagent/<32 hex>/` | IDE agent storage per workspace            | Directory                                      | Empty in our test.                                                                                                            |
+| `~/Library/Application Support/Kiro/User/globalStorage/state.vscdb`              | VS Code state                              | SQLite `ItemTable`                             | Only UI and onboarding keys (`kiro.*`). No sessions.                                                                          |
+| `~/Library/Application Support/Kiro/User/workspaceStorage/<hash>/workspace.json` | Workspace folder mapping                   | JSON                                           | VS Code style. The adapter does not need it, since `session.json` carries the workspace path.                                 |
+
+## Fields we read
+
+Every `messages.jsonl` line is `{id, timestamp, payload}`. `payload.type` is
+the discriminator. Lines seen, in order of one turn: `agent_note`, `user`,
+`turn_start`, `steering_inclusion`, `session_metadata`, `tool_call`,
+`pending_interaction`, `assistant`, `interaction_resolved`, `tool_result`,
+`usage_summary`, `session_event`, `turn_end`, `session_start`.
+
+| Field (source)                              | Maps to                      | Always present?         | Notes                                                                               |
+| ------------------------------------------- | ---------------------------- | ----------------------- | ----------------------------------------------------------------------------------- |
+| `session.json` `id` (`sess_<uuid>`)         | `session.session_id`         | Yes                     | Same as the folder name.                                                            |
+| `session.json` `createdAt`                  | `sessionStart.occurred_at`   | Yes                     | RFC 3339 UTC.                                                                       |
+| `session.json` `modelId`                    | `model.name`                 | After the first turn    | `auto` in our test. The model actually used is not recorded.                        |
+| `session.json` `agentMode`                  | `data` (mode)                | Yes                     | `vibe` seen. Spec mode not seen as a value yet.                                     |
+| `session.json` `workspacePaths[0]`          | `repo.name`                  | Yes                     | Basename only. The full path never leaves the machine.                              |
+| line `timestamp`                            | `occurred_at`                | Yes                     | RFC 3339 UTC, written when the line is appended.                                    |
+| `turn_start.turnId` / `executionId`         | `session.prompt_id`          | Yes                     | Equal to each other in every turn we saw. Use `turnId`.                             |
+| `tool_call.toolName`, `toolCallId`          | `data.tool.name`             | Yes                     | `read_file`, `execute_bash` and others. Ignore `args`: it holds paths and commands. |
+| `tool_result.success`                       | `data.result.ok`             | Yes                     | Ignore `content`, `filePath` and `_meta.kiro.checkpoint`.                           |
+| `usage_summary.promptTurnSummaries[].usage` | `ext.fwcoach.credits.amount` | Once per completed turn | With `unit: "credit"`. See [Tokens and credits](#tokens-and-credits).               |
+| `usage_summary.elapsedTime`                 | turn duration                | Yes                     | Milliseconds.                                                                       |
+| `usage_summary.status`                      | turn outcome                 | Yes                     | `success` seen.                                                                     |
+| `turn_end.stopReason`                       | turn outcome                 | Yes                     | `end_turn` seen.                                                                    |
+| `steering_inclusion.documents[]`            | skill invocation             | When steering applied   | Steering file IDs used in this turn. Join to the inventory.                         |
+| `session_start.steeringDocuments[]`         | skill invocation             | Yes                     | `{id, displayName, scope}`. Drop `content`.                                         |
+
+Do not read: `user.content`, `assistant.content`, `assistant.reasoningSignature`,
+`agent_note.content`, `session_start.content`, any `args`, `question`,
+`command`, `filePath`, `checkpoint` or snapshot. `tool_result._meta.kiro.resources`
+can name a Git hosting account and repository, so drop it too.
+
+## Sessions and subagents
+
+A session is one `sess_<uuid>` folder. A turn runs from `turn_start` to
+`turn_end`, and every line in between carries the same `turnId`. Approvals
+(`pending_interaction`, `interaction_resolved`) sit inside the turn.
+
+We did not trigger a sub-execution, so the parent link is not verified. Two
+signals point to where it will be:
+
+- `session_metadata` with `key: "creditSplit"` has a `delegated` field next to
+  `main`, so Kiro accounts for delegated (subagent) work separately.
+- `~/.kiro/session-relationships/` exists with a lock and no data yet.
+
+Until verified, the adapter records no subagent link for Kiro, and ADR 0003's
+mapping for Kiro stays pending. The spec's `sub-executions/` folder inside a
+session did not appear.
+
+## Tokens and credits
+
+Kiro records credits, not tokens. Nothing in the session files holds a token
+count.
+
+- `usage_summary` closes each turn. `promptTurnSummaries[]` has `unit:
+"credit"`, `unitPlural: "credits"`, `usage` (a float, for example 0.067),
+  and `usedTools`. This is the per-turn number to record, with `spent_at` set
+  to the line's `timestamp`.
+- `session_metadata` `creditSplit` is written after each model request during
+  the turn: `{main, delegated, auxiliary}`. `main` climbs within the turn. Its
+  last value equalled `usage_summary.usage` in both turns we saw.
+- `auxiliary` (about 0.006 per session) is not part of `usage_summary.usage`.
+  It appears at turn start with an empty `executionId`. It is likely session
+  housekeeping such as title generation. Record it as its own credits record
+  so totals match what Kiro bills.
+- Whether `usage_summary.usage` includes `delegated` is not known yet. Rollups
+  must not add `delegated` on top until this is checked (ADR 0003).
+- Whether `creditSplit` resets per turn or accumulates across a session is not
+  known. Both sessions had one turn. Use `usage_summary`, which is per turn by
+  name.
+- `session_metadata` `contextUsage.usagePercentage` is also emitted. We do not
+  need it.
+
+Credit `source` values: `kiro:messages.jsonl#usage_summary` for turns and
+`kiro:messages.jsonl#creditSplit.auxiliary` for auxiliary usage. No rate is
+recorded anywhere, so cost stays `null` (ADR 0005). The free plan's status bar
+shows a monthly allowance ("0 / 50" before our test).
+
+## Skills
+
+- Steering files: `~/.kiro/steering/*.md` (scope `global`) and
+  `<workspace>/.kiro/steering/*.md` (workspace). Front matter has `inclusion`
+  (`always` in our test file). Kiro loaded our global file with no extra setup.
+- Invocations: `steering_inclusion.documents[]` per turn, and
+  `session_start.steeringDocuments[]` with `displayName` and `scope`. The
+  document ID is a 63-character string that encodes the file location, so hash
+  or map it to the inventory ID. Never upload it.
+- Powers live under `~/.kiro/powers/`. We have not seen an installed one, so
+  the manifest shape is not known.
+- Specs (`.kiro/specs/`) are project documents, not skills.
+
+## Safe reading
+
+- Open every file read-only. Never touch `.lock`, `.lease` or index files.
+- `session.json` and `index.json` are rewritten in place. Read the whole file
+  and retry once on a JSON parse error rather than reading a half-written
+  file.
+- `messages.jsonl` is appended. Read only complete lines (ending in `\n`) and
+  keep a byte offset per session as the cursor.
+- A turn is complete when its `turn_end` line is present. Emit a turn's events
+  only after that, so credits arrive with their turn.
+- Leases: a `.lease` file stays after the turn finishes, so a lease alone does
+  not mean the session is mid-write. Skip a session only when its last line is
+  not `turn_end` and its lease `pid` is still running. Pick it up on the next
+  pass.
+- Event IDs: `[sessionId, turnId, payload.type, toolCallId?]`. Line numbers are
+  stable while the file is only appended, but we have not confirmed Kiro never
+  compacts it (`disableAutoCompaction: false` in `session.json`).
+
+## Unknown
+
+- **Kiro CLI**: not installed. The spec's three-file layout (`cli/<id>.json`,
+  `<id>.jsonl`, `<id>.lock`) and the CLI's SQLite store are unverified. Next
+  step: install the CLI and run one chat in the scratch workspace.
+- **Sub-executions**: not triggered. Need a task that makes Kiro delegate, then
+  check `session-relationships/` and `creditSplit.delegated`.
+- **Spec mode**: our spec prompt ran in `vibe` mode and wrote spec files
+  anyway. A session started from the Spec button may record a different
+  `agentMode`.
+- **Powers**: none installed.
+- **Compaction**: whether Kiro rewrites `messages.jsonl` when it compacts
+  context.
+- **Model**: only `auto` is recorded, with `reasoningModelId: "qdev::auto"`.
+  The concrete model may not be knowable.
