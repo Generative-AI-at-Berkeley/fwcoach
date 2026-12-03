@@ -162,7 +162,7 @@ services:
 
   grafana:
     profiles: [observability]
-    image: grafana/grafana:12.1.0
+    image: grafana/grafana:13.3.2
     environment:
       # Local only, bound to 127.0.0.1, synthetic data. No login to get in the way.
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
