@@ -81,17 +81,25 @@ begin
     -- Batch first: a rejection partition's rows reference its batch month.
     foreach parent in array array['ingest_batch', 'ingest_rejection'] loop
       part_name := format('%s_%s', parent, to_char(part_start, 'YYYY_MM'));
-      -- Same race as app.ensure_event_partitions: two callers for one missing
-      -- month. The second waits here for the first to commit.
+      -- Same double-checked pattern as app.ensure_event_partitions: no lock
+      -- when the partition exists; when it looks missing, lock, then let the
+      -- create be the second check, since to_regclass can still report it
+      -- missing after another caller committed it during the lock wait.
+      if to_regclass(format('app.%I', part_name)) is not null then
+        continue;
+      end if;
       perform pg_advisory_xact_lock(hashtext('app.' || part_name));
-      if to_regclass(format('app.%I', part_name)) is null then
+      begin
         execute format(
           'create table app.%I partition of app.%I for values from (%L) to (%L)',
           part_name, parent,
           part_start::timestamp at time zone 'UTC',
           (part_start + interval '1 month')::timestamp at time zone 'UTC');
         created := created + 1;
-      end if;
+      exception when duplicate_table then
+        -- Another caller created it while this one waited for the lock.
+        null;
+      end;
     end loop;
   end loop;
   return created;

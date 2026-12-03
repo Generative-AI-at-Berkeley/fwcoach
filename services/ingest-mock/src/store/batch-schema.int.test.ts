@@ -221,6 +221,30 @@ describe.runIf(url)('batch and audit schema', () => {
       }
     });
 
+    it('does not take the lock when the partitions already exist', async () => {
+      await pool.query("select app.ensure_ingest_log_partitions('2099-01-01', 1)");
+      const holder = await pool.connect();
+      const caller = await pool.connect();
+      try {
+        await holder.query('begin');
+        await holder.query("select pg_advisory_xact_lock(hashtext('app.ingest_batch_2099_01'))");
+        await holder.query(
+          "select pg_advisory_xact_lock(hashtext('app.ingest_rejection_2099_01'))",
+        );
+        // Without the check before the lock this would wait and time out.
+        await caller.query("set statement_timeout = '1s'");
+        const { rows } = await caller.query<{ n: number }>(
+          "select app.ensure_ingest_log_partitions('2099-01-01', 1) as n",
+        );
+        expect(rows[0]?.n).toBe(0);
+      } finally {
+        await holder.query('rollback');
+        await caller.query('reset statement_timeout');
+        holder.release();
+        caller.release();
+      }
+    });
+
     it('refuses an unreasonable number of months', async () => {
       await expect(
         pool.query("select app.ensure_ingest_log_partitions('2099-01-01', 25)"),
