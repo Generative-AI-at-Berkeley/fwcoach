@@ -107,6 +107,30 @@ describe.runIf(url)('ingest schema', () => {
     }
   });
 
+  it('does not take the lock when the partition already exists', async () => {
+    await pool.query("select app.ensure_event_partitions('2099-01-01', 1)");
+    const holder = await pool.connect();
+    const caller = await pool.connect();
+    try {
+      // Hold the month's lock, as an ingest transaction that just created
+      // the partition would until it commits.
+      await holder.query('begin');
+      await holder.query("select pg_advisory_xact_lock(hashtext('app.event_2099_01'))");
+      // Without the check before the lock, this would wait for the holder
+      // and hit the timeout.
+      await caller.query("set statement_timeout = '1s'");
+      const { rows } = await caller.query<{ n: number }>(
+        "select app.ensure_event_partitions('2099-01-01', 1) as n",
+      );
+      expect(rows[0]?.n).toBe(0);
+    } finally {
+      await holder.query('rollback');
+      await caller.query('reset statement_timeout');
+      holder.release();
+      caller.release();
+    }
+  });
+
   it('refuses an unreasonable number of months', async () => {
     await expect(pool.query("select app.ensure_event_partitions('2099-01-01', 0)")).rejects.toThrow(
       /between 1 and 24/,
