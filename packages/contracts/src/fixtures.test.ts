@@ -39,4 +39,21 @@ describe('TelemetryEvent', () => {
   it('rejects an unknown event_type', () => {
     expect(TelemetryEvent.safeParse({ ...sample, event_type: 'nope' }).success).toBe(false);
   });
+
+  function fixture(type: string): Record<string, unknown> {
+    return JSON.parse(readFileSync(join(dir, `${type}.json`), 'utf8')) as Record<string, unknown>;
+  }
+
+  it('rejects a tracked artifact without a name', () => {
+    const event = fixture('postToolUse');
+    const data = event['data'] as { artifacts: Record<string, unknown>[] };
+    delete data.artifacts[0]?.['name'];
+    expect(TelemetryEvent.safeParse(event).success).toBe(false);
+  });
+
+  it('rejects a negative tool duration', () => {
+    const event = fixture('tool_failed');
+    (event['data'] as { tool: Record<string, unknown> }).tool['duration_ms'] = -1;
+    expect(TelemetryEvent.safeParse(event).success).toBe(false);
+  });
 });
