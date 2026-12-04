@@ -132,7 +132,7 @@ services:
   # host: Prometheus scrapes it over the compose network.
   prometheus:
     profiles: [observability]
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.16.0
     volumes:
       - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./ops/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -152,7 +152,7 @@ services:
   # Serves the job metrics files that jobs/run-job.ts writes when JOB_METRICS_DIR is set.
   node-exporter:
     profiles: [observability]
-    image: prom/node-exporter:v1.9.1
+    image: prom/node-exporter:v1.13.1
     command:
       - --collector.disable-defaults
       - --collector.textfile
@@ -162,7 +162,7 @@ services:
 
   grafana:
     profiles: [observability]
-    image: grafana/grafana:12.1.0
+    image: grafana/grafana:13.3.2
     environment:
       # Local only, bound to 127.0.0.1, synthetic data. No login to get in the way.
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
