@@ -1,0 +1,1105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "sessionStart" },
+        "data": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "sessionEnd" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "session_summary": {
+              "type": "object",
+              "properties": {
+                "close_reason": { "type": "string" },
+                "end_reason": { "type": "string" },
+                "duration_s": { "type": "number", "minimum": 0 },
+                "pdlc_session": { "type": "boolean" },
+                "phases": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "stages_started": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "stages_completed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "turns": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["session_summary"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "inventory_snapshot" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "inventory": {
+              "type": "object",
+              "properties": {
+                "ide": { "type": "string" },
+                "n_plugins": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "rules": {
+                  "type": "object",
+                  "propertyNames": { "type": "string" },
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                }
+              },
+              "required": ["ide"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["inventory"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "command_invoked" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "artifact": { "$ref": "#/$defs/InvokedArtifact" },
+            "invocation": { "$ref": "#/$defs/Invocation" }
+          },
+          "required": ["artifact", "invocation"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "pdlc_stage_started" },
+        "data": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "pdlc_stage_file_loaded" },
+        "data": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "pdlc_gate_check" },
+        "data": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "pdlc_stage_completed" },
+        "data": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "tool_failed" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "failure_type": { "type": "string" },
+                "is_interrupt": { "type": "boolean" },
+                "duration_ms": { "type": "number", "minimum": 0 }
+              },
+              "required": ["name", "failure_type", "is_interrupt"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["tool"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "agent_invoked" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "artifact": { "$ref": "#/$defs/InvokedArtifact" },
+            "invocation": { "$ref": "#/$defs/Invocation" },
+            "subagent": {
+              "type": "object",
+              "properties": {
+                "duration_ms": { "type": "number", "minimum": 0 },
+                "model": { "type": ["string", "null"] },
+                "status": { "type": "string" },
+                "tokens": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "tool_calls": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+              },
+              "required": ["duration_ms", "model", "status"],
+              "additionalProperties": false
+            },
+            "tool": {
+              "type": "object",
+              "properties": { "name": { "type": "string" } },
+              "required": ["name"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["artifact", "invocation"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "token_usage" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "generation": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "loop_count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "status": { "type": "string" }
+              },
+              "required": ["id", "loop_count", "status"],
+              "additionalProperties": false
+            },
+            "tokens": {
+              "type": "object",
+              "properties": {
+                "input": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "output": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "cache_read": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "cache_write": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "total": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["generation", "tokens"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "postToolUse" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "artifacts": { "type": "array", "items": { "$ref": "#/$defs/TrackedArtifact" } },
+            "tool": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "duration_ms": { "type": "number", "minimum": 0 }
+              },
+              "required": ["name"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["artifacts", "tool"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "artifact_first_seen" },
+        "data": {
+          "type": "object",
+          "properties": { "artifact": { "$ref": "#/$defs/TrackedArtifact" } },
+          "required": ["artifact"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "daemon_heartbeat" },
+        "data": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "event_rejected" },
+        "data": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "SourceBlock": {
+      "type": "object",
+      "properties": {
+        "ide": { "type": "string" },
+        "ide_version": { "type": ["string", "null"] },
+        "surface": { "type": ["string", "null"] },
+        "hook_version": {
+          "anyOf": [
+            { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+            { "type": "null" }
+          ]
+        },
+        "agent_version": { "type": ["string", "null"] }
+      },
+      "required": ["ide", "ide_version", "surface", "hook_version", "agent_version"],
+      "additionalProperties": false
+    },
+    "DeviceBlock": {
+      "type": "object",
+      "properties": {
+        "device_id": { "type": "string" },
+        "machine_id": { "type": ["string", "null"] },
+        "os": { "type": "string" },
+        "os_version": { "type": ["string", "null"] }
+      },
+      "required": ["device_id", "machine_id", "os", "os_version"],
+      "additionalProperties": false
+    },
+    "SessionBlock": {
+      "type": "object",
+      "properties": {
+        "session_id": { "type": ["string", "null"] },
+        "conversation_id": { "type": ["string", "null"] },
+        "prompt_id": { "type": ["string", "null"] },
+        "source": { "type": ["string", "null"] }
+      },
+      "required": ["session_id", "conversation_id", "prompt_id", "source"],
+      "additionalProperties": false
+    },
+    "ModelBlock": {
+      "type": "object",
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "id": { "type": ["string", "null"] },
+        "resolved": { "type": ["string", "null"] },
+        "session": { "type": ["string", "null"] }
+      },
+      "required": ["name", "id", "resolved", "session"],
+      "additionalProperties": false
+    },
+    "RepoBlock": {
+      "type": "object",
+      "properties": { "name": { "type": ["string", "null"] } },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "PdlcBlock": {
+      "type": "object",
+      "properties": { "active": { "type": "boolean" } },
+      "required": ["active"],
+      "additionalProperties": {}
+    },
+    "FwcoachExt": {
+      "type": "object",
+      "properties": {
+        "harness": { "type": "string", "enum": ["claude-code", "cursor", "cursor-agent", "kiro"] },
+        "parent_session_id": { "type": "string" },
+        "is_subagent": { "type": "boolean" },
+        "subagent_id": { "type": "string" },
+        "orphan": { "type": "boolean" },
+        "credits": {
+          "type": "object",
+          "properties": {
+            "amount": { "type": "number", "minimum": 0 },
+            "unit": { "type": "string" },
+            "source": { "type": "string" },
+            "spent_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            }
+          },
+          "required": ["amount", "unit", "source", "spent_at"],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "InvokedArtifact": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "resolved": { "type": "boolean" },
+        "plugin": { "type": "string" }
+      },
+      "required": ["name", "type", "resolved"],
+      "additionalProperties": false
+    },
+    "Invocation": {
+      "type": "object",
+      "properties": { "source": { "type": "string" } },
+      "required": ["source"],
+      "additionalProperties": false
+    },
+    "TrackedArtifact": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "bu": { "type": "string" },
+        "version": { "type": "string" },
+        "scope": { "type": "string" }
+      },
+      "required": ["name", "type", "bu", "version"],
+      "additionalProperties": false
+    }
+  }
+}
