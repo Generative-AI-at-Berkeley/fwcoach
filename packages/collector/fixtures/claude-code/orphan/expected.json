@@ -1,1 +1,224 @@
-[]
+[
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
+    "event_id": "3b2e0fcb-8972-5d5a-8aa7-06d77c63ed03",
+    "occurred_at": "2026-11-02T10:00:00.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "session started",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c3:agent-afedcba9876543210",
+      "conversation_id": null,
+      "prompt_id": "20000000-0000-4000-8000-000000000041",
+      "source": null
+    },
+    "model": {
+      "name": null,
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {
+      "fwcoach": {
+        "is_subagent": true,
+        "subagent_id": "afedcba9876543210",
+        "orphan": true
+      }
+    },
+    "event_type": "sessionStart",
+    "data": {}
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
+    "event_id": "a56dcd5f-5689-588e-82de-c9be3c751e63",
+    "occurred_at": "2026-11-02T10:00:02.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "token usage",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c3:agent-afedcba9876543210",
+      "conversation_id": null,
+      "prompt_id": null,
+      "source": null
+    },
+    "model": {
+      "name": "claude-example-1",
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {
+      "fwcoach": {
+        "is_subagent": true,
+        "subagent_id": "afedcba9876543210",
+        "orphan": true
+      }
+    },
+    "event_type": "token_usage",
+    "data": {
+      "generation": {
+        "id": "msg_31",
+        "loop_count": 1,
+        "status": "completed"
+      },
+      "tokens": {
+        "input": 2,
+        "output": 25,
+        "cache_read": 0,
+        "cache_write": 4000
+      }
+    }
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
+    "event_id": "539e4581-cc58-58a2-81cc-80721bd93962",
+    "occurred_at": "2026-11-02T10:00:03.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "tool used",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c3:agent-afedcba9876543210",
+      "conversation_id": null,
+      "prompt_id": "20000000-0000-4000-8000-000000000043",
+      "source": null
+    },
+    "model": {
+      "name": null,
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {
+      "fwcoach": {
+        "is_subagent": true,
+        "subagent_id": "afedcba9876543210",
+        "orphan": true
+      }
+    },
+    "event_type": "postToolUse",
+    "data": {
+      "artifacts": [],
+      "tool": {
+        "name": "Read",
+        "duration_ms": 1000
+      }
+    }
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
+    "event_id": "a4305c3c-8569-5fc6-9586-a3e41d21ba32",
+    "occurred_at": "2026-11-02T10:00:09.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "token usage",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c3:agent-afedcba9876543210",
+      "conversation_id": null,
+      "prompt_id": null,
+      "source": null
+    },
+    "model": {
+      "name": "claude-example-1",
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {
+      "fwcoach": {
+        "is_subagent": true,
+        "subagent_id": "afedcba9876543210",
+        "orphan": true
+      }
+    },
+    "event_type": "token_usage",
+    "data": {
+      "generation": {
+        "id": "msg_32",
+        "loop_count": 1,
+        "status": "completed"
+      },
+      "tokens": {
+        "input": 1,
+        "output": 15,
+        "cache_read": 4000,
+        "cache_write": 20
+      }
+    }
+  }
+]

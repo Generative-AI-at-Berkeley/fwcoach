@@ -29,6 +29,11 @@ export const FwcoachExt = z.object({
   is_subagent: z.boolean().optional(),
   /** Stable ID for one subagent run, so its events can be grouped. */
   subagent_id: z.string().optional(),
+  /**
+   * A subagent run whose parent session could not be found. It is reported
+   * as its own session and never merged into a guessed parent (ADR 0003).
+   */
+  orphan: z.boolean().optional(),
   credits: CreditUsage.optional(),
 });
 export type FwcoachExt = z.infer<typeof FwcoachExt>;
