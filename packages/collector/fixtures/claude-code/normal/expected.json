@@ -44,6 +44,204 @@
   {
     "schema": "fw.ai_builder.event",
     "schema_version": "2.0",
+    "event_id": "9e8b0628-8657-565d-88c0-3253083bccbf",
+    "occurred_at": "2026-11-02T10:00:07.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "tool used",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c1",
+      "conversation_id": null,
+      "prompt_id": "20000000-0000-4000-8000-000000000006",
+      "source": null
+    },
+    "model": {
+      "name": null,
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {},
+    "event_type": "postToolUse",
+    "data": {
+      "artifacts": [],
+      "tool": {
+        "name": "Bash",
+        "duration_ms": 2000
+      }
+    }
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
+    "event_id": "6e343725-f85a-5377-9f48-b53eb242af09",
+    "occurred_at": "2026-11-02T10:00:09.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "tool failed",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c1",
+      "conversation_id": null,
+      "prompt_id": "20000000-0000-4000-8000-000000000008",
+      "source": null
+    },
+    "model": {
+      "name": null,
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {},
+    "event_type": "tool_failed",
+    "data": {
+      "tool": {
+        "name": "Read",
+        "failure_type": "error",
+        "is_interrupt": false,
+        "duration_ms": 0
+      }
+    }
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
+    "event_id": "2b75f944-364c-5a7d-b361-a9376f615a0e",
+    "occurred_at": "2026-11-02T10:00:20.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "tool failed",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c1",
+      "conversation_id": null,
+      "prompt_id": "20000000-0000-4000-8000-000000000010",
+      "source": null
+    },
+    "model": {
+      "name": null,
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {},
+    "event_type": "tool_failed",
+    "data": {
+      "tool": {
+        "name": "Bash",
+        "failure_type": "interrupt",
+        "is_interrupt": true,
+        "duration_ms": 8000
+      }
+    }
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
+    "event_id": "0fc4fd53-0477-5035-995b-d76812d0b66a",
+    "occurred_at": "2026-11-02T10:00:30.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "command invoked",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c1",
+      "conversation_id": null,
+      "prompt_id": "20000000-0000-4000-8000-000000000011",
+      "source": null
+    },
+    "model": {
+      "name": null,
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {},
+    "event_type": "command_invoked",
+    "data": {
+      "artifact": {
+        "name": "example-plugin:review",
+        "type": "commands",
+        "resolved": true,
+        "plugin": "example-plugin"
+      },
+      "invocation": {
+        "source": "typed"
+      }
+    }
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
     "event_id": "2999b70d-13d5-5e10-aca8-a42a22a168b3",
     "occurred_at": "2026-11-02T10:00:34.000Z",
     "sent_at": "2026-11-02T11:00:00.000Z",
