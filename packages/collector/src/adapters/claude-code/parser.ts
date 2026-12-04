@@ -2,6 +2,7 @@ import { EventType } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import type { Observation } from '../types.js';
+import type { DriftCounter } from './drift.js';
 import { type AgentLookup, type Base, isObject, isTime, type Json, str } from './record.js';
 import { tokenUsage } from './tokens.js';
 import { onAssistant, onUser } from './tools.js';
@@ -39,6 +40,7 @@ export interface ParseContext {
   /** Prefix of every sourceKey. Unique per file, so line numbers never collide. */
   scope: readonly string[];
   agentType: AgentLookup;
+  drift: DriftCounter;
   /** Set for a subagent file. A non-orphan subagent never starts or ends a session. */
   subagent?: NonNullable<Observation['subagent']>;
 }
@@ -66,9 +68,17 @@ export function parseLines(
     try {
       record = JSON.parse(line);
     } catch {
+      ctx.drift.unparsable();
       continue;
     }
-    if (isObject(record)) parseRecord(record, state, ctx, out);
+    if (!isObject(record)) {
+      ctx.drift.unparsable();
+      continue;
+    }
+    const message = isObject(record['message']) ? record['message'] : {};
+    const usage = isObject(message['usage']) ? Object.keys(message['usage']) : undefined;
+    ctx.drift.check(record['type'], Object.keys(record), usage);
+    parseRecord(record, state, ctx, out);
   }
   return out;
 }

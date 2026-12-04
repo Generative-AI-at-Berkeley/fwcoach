@@ -10,9 +10,12 @@ import type {
   CollectResult,
   Cursor,
   DetectResult,
+  DriftCounts,
   HarnessAdapter,
   Observation,
 } from '../types.js';
+import type { Logger } from '../../logger.js';
+import { DriftCounter } from './drift.js';
 import { readCompleteLines } from './lines.js';
 import { FileState, freshState, parseLines } from './parser.js';
 
@@ -25,6 +28,8 @@ const SAFE_ID = /^[\w-]{1,128}$/;
 export interface ClaudeCodeOptions {
   /** The Claude Code config folder. Defaults to ~/.claude. */
   root?: string;
+  /** Warned once per new drift name. Never given a value from a transcript. */
+  logger?: Pick<Logger, 'warn'>;
 }
 
 /**
@@ -38,9 +43,17 @@ export interface ClaudeCodeOptions {
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly harness = Harness.ClaudeCode;
   private readonly projects: string;
+  private readonly driftCounter: DriftCounter;
 
   constructor(options: ClaudeCodeOptions = {}) {
     this.projects = join(options.root ?? join(homedir(), '.claude'), 'projects');
+    this.driftCounter = new DriftCounter((name) =>
+      options.logger?.warn({ harness: this.harness, drift: name }, 'unknown Claude Code format'),
+    );
+  }
+
+  drift(): DriftCounts {
+    return this.driftCounter.snapshot();
   }
 
   async detect(): Promise<DetectResult> {
@@ -82,6 +95,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const { lines, end } = await readCompleteLines(file.path, state.o);
     const parsed = parseLines(lines, state, {
       ...sessionOf(file, state.x === 1),
+      drift: this.driftCounter,
       agentType: (agentId) => this.agentType(file.project, file.sessionId, agentId),
     });
     // A loop, not push(...parsed): a long transcript would overflow the argument limit.
