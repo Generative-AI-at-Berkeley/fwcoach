@@ -1,0 +1,53 @@
+{
+  "schema": "fw.ai_builder.event",
+  "schema_version": "2.0",
+  "event_id": "9d1f3b5a-7c2e-4d84-a6b0-1e3c5a7f9b02",
+  "event_type": "inventory_snapshot",
+  "occurred_at": "2026-10-07T11:40:20.000Z",
+  "sent_at": "2026-10-07T11:45:02.118Z",
+  "msg": "inventory snapshot: 2 plugins",
+  "source": {
+    "agent_version": "0.1.0",
+    "hook_version": 6,
+    "ide": "claude-code",
+    "ide_version": null,
+    "surface": null
+  },
+  "device": {
+    "device_id": "dev_SYNTHETIC0001",
+    "machine_id": null,
+    "os": "darwin",
+    "os_version": "25.5.0"
+  },
+  "session": {
+    "conversation_id": null,
+    "prompt_id": null,
+    "session_id": null,
+    "source": null
+  },
+  "model": {
+    "id": null,
+    "name": null,
+    "resolved": null,
+    "session": null
+  },
+  "repo": {
+    "name": null
+  },
+  "pdlc": {
+    "active": false
+  },
+  "data": {
+    "inventory": {
+      "ide": "claude-code",
+      "n_plugins": 2,
+      "rules": {
+        "plugin": 1,
+        "user": 0,
+        "workflow": 4,
+        "workflow_team": 0
+      }
+    }
+  },
+  "ext": {}
+}
