@@ -10,11 +10,13 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./fixtures/*": "./fixtures/*"
+    "./fixtures/*": "./fixtures/*",
+    "./schema/*": "./schema/*"
   },
   "files": [
     "dist",
-    "fixtures"
+    "fixtures",
+    "schema"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

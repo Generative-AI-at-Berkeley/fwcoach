@@ -45,6 +45,9 @@ jobs:
       # docs/openapi.json is generated from the contracts. Fail if it is stale.
       - run: pnpm gen:openapi
       - run: git diff --exit-code docs/openapi.json
+      # packages/contracts/schema is generated from the Zod schemas. Fail if it is stale.
+      - run: pnpm contracts:schema
+      - run: git diff --exit-code packages/contracts/schema
 
   test:
     name: unit tests (node ${{ matrix.node }})
