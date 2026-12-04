@@ -2,7 +2,7 @@ import { EventType } from '@fwcoach/contracts';
 
 import type { Observation } from '../types.js';
 import { type AgentLookup, type Base, isObject, type Json, type Pending, str } from './record.js';
-import { AGENT_TOOLS, ArtifactKind, FailureType, InvocationSource } from './values.js';
+import { AGENT_TOOLS, ArtifactKind, FailureType, InvocationSource, SKILL_TOOL } from './values.js';
 
 // An interrupted session never sends some results. Bound what we carry.
 const MAX_PENDING = 500;
@@ -11,6 +11,12 @@ const MAX_PENDING = 500;
 // name is read. <command-args> holds what the user typed and is never read.
 const COMMAND_START = /^<command-(?:message|name)>/;
 const COMMAND_NAME = /<command-name>\/?([^<\s]{1,200})<\/command-name>/;
+
+/** `<plugin>:<name>` IDs name their plugin. A user or project skill has no prefix. */
+function pluginOf(id: string): string | undefined {
+  const at = id.indexOf(':');
+  return at > 0 ? id.slice(0, at) : undefined;
+}
 
 /** Remembers each tool call's name and start, until its result arrives. Never its input. */
 export function onAssistant(content: unknown[], timestamp: string, pending: Pending): void {
@@ -37,7 +43,7 @@ export function onUser(
     if (rec['isMeta'] === true || !COMMAND_START.test(content)) return [];
     const name = COMMAND_NAME.exec(content)?.[1];
     if (name === undefined) return [];
-    const plugin = name.includes(':') ? name.slice(0, name.indexOf(':')) : undefined;
+    const plugin = pluginOf(name);
     return [
       {
         ...base(EventType.CommandInvoked, 'command invoked'),
@@ -82,6 +88,26 @@ function toolResult(
       type: EventType.ToolFailed,
       msg: 'tool failed',
       data: { tool: { name, failure_type: failure, is_interrupt: interrupted, ...duration } },
+    };
+  }
+
+  // The result repeats the skill ID the model asked for, so the call's input is never read.
+  // `<plugin>:<skill>` matches the inventory ID AG-4 joins on.
+  const skill = name === SKILL_TOOL ? str(detail['commandName']) : undefined;
+  if (skill !== undefined) {
+    const plugin = pluginOf(skill);
+    return {
+      type: EventType.CommandInvoked,
+      msg: 'skill invoked',
+      data: {
+        artifact: {
+          name: skill,
+          type: ArtifactKind.Skill,
+          resolved: detail['success'] === true,
+          ...(plugin && { plugin }),
+        },
+        invocation: { source: InvocationSource.Tool },
+      },
     };
   }
 

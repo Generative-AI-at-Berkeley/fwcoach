@@ -76,4 +76,19 @@ export interface HarnessAdapter {
   readonly harness: Harness;
   detect(): Promise<DetectResult>;
   collect(ctx: CollectContext): Promise<CollectResult>;
+  /**
+   * Format drift seen since the adapter was created. Counts and format key
+   * names only, never values, so it can go in daemon_heartbeat (AG-1).
+   */
+  drift?(): DriftCounts;
+}
+
+/** Records the adapter did not recognise. Parsing carries on past each one. */
+export interface DriftCounts {
+  unknownRecordTypes: number;
+  unknownFields: number;
+  /** Complete lines that were not JSON. A half-written last line is not counted. */
+  unparsableLines: number;
+  /** Per name, for example `record:new-type` or `field:usage.new_tokens`. */
+  names: Record<string, number>;
 }

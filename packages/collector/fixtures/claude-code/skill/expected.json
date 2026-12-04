@@ -98,10 +98,10 @@
   {
     "schema": "fw.ai_builder.event",
     "schema_version": "2.0",
-    "event_id": "3e2857bf-524b-5549-84ea-aa95ee59ddda",
+    "event_id": "cbdb406c-bc0c-5d2a-8887-1aa3edc5f825",
     "occurred_at": "2026-11-02T10:00:02.000Z",
     "sent_at": "2026-11-02T11:00:00.000Z",
-    "msg": "tool used",
+    "msg": "skill invoked",
     "source": {
       "ide": "claude-code",
       "ide_version": "2.1.336",
@@ -134,12 +134,16 @@
       "active": false
     },
     "ext": {},
-    "event_type": "postToolUse",
+    "event_type": "command_invoked",
     "data": {
-      "artifacts": [],
-      "tool": {
-        "name": "Skill",
-        "duration_ms": 0
+      "artifact": {
+        "name": "example-plugin:review",
+        "type": "skills",
+        "resolved": true,
+        "plugin": "example-plugin"
+      },
+      "invocation": {
+        "source": "tool"
       }
     }
   },
