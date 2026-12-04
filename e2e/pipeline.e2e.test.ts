@@ -1,4 +1,43 @@
-import { describe, it } from 'vitest';
+import { join } from 'node:path';
+
+import { ClaudeCodeAdapter, normalize } from '@fwcoach/collector';
+import { encodeBatch, Harness, OTLP_LOGS_PATH, type TelemetryEvent } from '@fwcoach/contracts';
+import pg from 'pg';
+import { describe, expect, it } from 'vitest';
+
+const ingestUrl = process.env['INGEST_URL'] ?? 'http://localhost:4318';
+const dbUrl = process.env['APP_DATABASE_URL'];
+
+async function storesInPostgres(): Promise<boolean> {
+  const res = await fetch(`${ingestUrl}/readyz`).catch(() => null);
+  if (!res?.ok) return false;
+  return ((await res.json()) as { store?: string }).store === 'postgres';
+}
+
+/** Runs the Claude Code adapter over one synthetic fixture, as the daemon would. */
+async function claudeCodeEvents(fixture: string): Promise<TelemetryEvent[]> {
+  const fixtures = join(import.meta.dirname, '..', 'packages', 'collector', 'fixtures');
+  const root = join(fixtures, 'claude-code', fixture, 'claude');
+  const { observations } = await new ClaudeCodeAdapter({ root }).collect({
+    since: undefined,
+    signal: new AbortController().signal,
+  });
+  const ctx = {
+    harness: Harness.ClaudeCode,
+    harnessVersion: null,
+    agentVersion: '0.1.0',
+    deviceId: 'dev_E2E_AG2',
+  };
+  return observations.map((o) => normalize(o, ctx));
+}
+
+const upload = (events: TelemetryEvent[]) =>
+  fetch(`${ingestUrl}${OTLP_LOGS_PATH}`, {
+    method: 'POST',
+    // A token of its own, so this suite's device never collides with another test's.
+    headers: { authorization: 'Bearer e2e_ag2', 'content-type': 'application/json' },
+    body: JSON.stringify(encodeBatch(events, { agentVersion: '0.1.0' })),
+  });
 
 /**
  * The spec 7.7 acceptance run, automated. Assumes the compose stack is up:
@@ -17,7 +56,59 @@ describe('end to end', () => {
   });
 
   describe('harnesses', () => {
-    it.todo('AG-2: a Claude Code session with a subagent lands with the parent link set');
+    it('AG-2: a Claude Code session with a subagent lands with the parent link set', async () => {
+      const parent = '00000000-0000-4000-8000-0000000000c2';
+      const events = await claudeCodeEvents('subagent');
+      const sub = events.filter((e) => e.ext.fwcoach?.is_subagent === true);
+      expect(sub.length).toBeGreaterThan(0);
+      for (const event of sub) {
+        expect(event.session.session_id).toBe(parent);
+        expect(event.ext.fwcoach).toMatchObject({
+          parent_session_id: parent,
+          subagent_id: 'a0123456789abcdef',
+        });
+      }
+
+      const res = await upload(events);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({});
+
+      // ingest-mock keeps events in memory until BE-1's Postgres store lands.
+      if (dbUrl === undefined || !(await storesInPostgres())) return;
+      const pool = new pg.Pool({ connectionString: dbUrl });
+      try {
+        const { rows } = await pool.query<{ session_id: string; payload: unknown }>(
+          'select session_id, payload from app.event where msg_id = any($1::uuid[])',
+          [sub.map((e) => e.event_id)],
+        );
+        expect(rows).toHaveLength(sub.length);
+        for (const row of rows) {
+          expect(row.session_id).toBe(parent);
+          expect(JSON.stringify(row.payload)).toContain(`"parent_session_id":"${parent}"`);
+        }
+      } finally {
+        await pool.end();
+      }
+    });
+
+    it('AG-2: every Claude Code fixture case passes ingest validation with nothing rejected', async () => {
+      const cases = ['normal', 'subagent', 'orphan', 'truncated', 'missing-usage', 'skill'];
+      const events = (await Promise.all(cases.map(claudeCodeEvents))).flat();
+      expect(new Set(events.map((e) => e.event_type))).toEqual(
+        new Set([
+          'sessionStart',
+          'sessionEnd',
+          'token_usage',
+          'postToolUse',
+          'tool_failed',
+          'command_invoked',
+          'agent_invoked',
+        ]),
+      );
+      const res = await upload(events);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({});
+    });
     it.todo('AG-3: Cursor IDE and Cursor Agent sessions land as two separate harnesses');
     it.todo('AG-4: Kiro credits land as credits, with their source and spend time');
     it.todo('AG-4: an installed but never-invoked skill shows as installed with zero invocations');

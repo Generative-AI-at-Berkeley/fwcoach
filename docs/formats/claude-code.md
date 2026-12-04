@@ -2,6 +2,7 @@
 
 - Versions observed: Claude Code 2.1.332 and 2.1.336 (CLI entrypoint), macOS 26 (darwin 25)
 - Last verified: 2026-12-04 by the AG-2 owner, against two interactive sessions and two `claude -p` probe sessions run for this doc. One probe called a subagent, the Skill tool and a failing Read. The other ran a plugin skill as a slash command.
+- Built and checked end to end on 2026-12-04: a fresh `claude -p` session with a subagent, a skill and tool calls went through `fwcoach run --dry-run` and into ingest-mock. All 304 events from the install passed the schemas, and a replay was stored as 304 duplicates.
 - Not yet observed: a nested subagent (`spawnDepth` above 1), an orphan subagent in the wild, an IDE entrypoint. See [Unknown](#unknown).
 
 Structure and field names only. Nothing here was copied from a real session.
@@ -153,6 +154,49 @@ success}`. `commandName` is the skill ID, `<plugin>:<skill>` for a plugin
   same tags without a plugin prefix.
 - The `skill_listing` attachment lists the available skills. It is not read.
 
+## What the adapter emits
+
+`packages/collector/src/adapters/claude-code/`. Every event ID is
+`eventId('claude-code', type, ...sourceKey)`. `sourceKey` is the session ID
+(plus the agent ID in a subagent file), then the record `uuid`, or `line:N`
+for records without one. `token_usage` is keyed on `message.id` instead, so
+every record of one response maps to one ID.
+
+| Event             | From                                             | Data                                                                                                                        |
+| ----------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `sessionStart`    | First record with a `timestamp`                  | Nothing. Not emitted for a subagent that has a parent.                                                                      |
+| `sessionEnd`      | `cost-state`                                     | `duration_s` from `totalDuration`. `occurred_at` is the last record's timestamp. A resumed session can end more than once.  |
+| `token_usage`     | First `assistant` record of each `message.id`    | `input`, `output`, `cache_read`, `cache_write`, each only if reported. None reported: `status: "no-data"` and `tokens: {}`. |
+| `postToolUse`     | A successful `tool_result`                       | Tool name and duration. `artifacts: []`.                                                                                    |
+| `tool_failed`     | `is_error: true`, or `toolUseResult.interrupted` | `failure_type` `error` or `interrupt`.                                                                                      |
+| `command_invoked` | A typed slash command, or a Skill tool result    | `type: "commands"`, `source: "typed"`, or `type: "skills"`, `source: "tool"`, with `plugin` from the ID prefix.             |
+| `agent_invoked`   | An `Agent` or `Task` tool result                 | Agent type from `meta.json`. `subagent` only for a synchronous run.                                                         |
+
+Subagent events carry `ext.fwcoach.{is_subagent, parent_session_id,
+subagent_id}` and the parent's `session_id`. An orphan's session is
+`<claimed parent id>:agent-<agentId>`, with `orphan: true` and no
+`parent_session_id`. Orphan status is decided on the file's first read and
+kept in the cursor.
+
+The cursor has one entry per file, keyed by its path under `projects/`. It
+holds the byte offset, the line count, the last timestamp and folder name,
+tool calls waiting for a result, and the last `message.id` counted. It never
+leaves the machine.
+
+**Drift.** Record types and fields not listed in `drift.ts`, unknown keys in
+`message.usage`, and complete lines that are not JSON are counted
+(`adapter.drift()`) and skipped. Parsing carries on with the rest of the file.
+The first sighting of each name logs one warning. The live run on 2026-12-04
+flagged `user.queueSkipAttachments`, new since this doc was first written.
+It is not read and stays counted until we know what it is.
+
+**Reconciliation.** `reconcile.ts` compares per-session totals, with
+subagents inside their parent, against `cost-state` or the hand-checked
+`fixtures/claude-code/tokens.json`, and reports each class more than 1% off.
+On this install, both probe sessions and the fresh e2e session matched
+`cost-state` exactly. The one interactive session with side requests did not,
+as expected.
+
 ## Safe reading
 
 - Transcripts are append only. A record is written as one line ending in
@@ -160,9 +204,9 @@ success}`. `commandName` is the skill ID, `<plugin>:<skill>` for a plugin
   with no newline, which is a write in progress.
 - Files are opened read only and never locked. No file under `<claude>` is
   written, renamed or touched.
-- `.meta.json` is small and read whole. It has a `finished` flag, so it may be
-  rewritten while the subagent runs. A half-written one fails to parse and is
-  retried next pass.
+- `.meta.json` is small and read whole, only to name the agent on
+  `agent_invoked`. If it cannot be read, the event goes out once with
+  `artifact.name: "unknown"` and `resolved: false`. It is not retried.
 
 ## Unknown
 
@@ -171,5 +215,10 @@ success}`. `commandName` is the skill ID, `<plugin>:<skill>` for a plugin
 - Nested subagents (`spawnDepth` 2). The probe only reached depth 1.
 - How an IDE session (`entrypoint` other than `cli`) differs. Only the CLI was
   tested.
-- Whether a synchronous Agent call's result still carries token totals. The
-  2.1.336 probe ran the subagent in the background (`isAsync: true`).
+- Whether a synchronous Agent call's result still carries token totals. Every
+  `claude -p` probe on 2.1.336 ran the subagent in the background
+  (`isAsync: true`), even when asked to wait.
+- Whether a second `cost-state` in one file (seen once, after a resume) is
+  cumulative or covers only the resumed process. Its values equalled the first
+  one in the one case we saw. Reconciliation uses the last one.
+- What `user.queueSkipAttachments` means. Counted as drift.
