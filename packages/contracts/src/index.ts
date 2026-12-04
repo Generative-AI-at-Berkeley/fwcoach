@@ -14,7 +14,7 @@ export { InventorySnapshotData } from './events/inventory-snapshot.js';
 export { PostToolUseData } from './events/post-tool-use.js';
 export { SessionEndData } from './events/session-end.js';
 export { SessionStartData } from './events/session-start.js';
-export { TokenUsageData } from './events/token-usage.js';
+export { GenerationStatus, TokenUsageData } from './events/token-usage.js';
 export { ToolFailedData } from './events/tool-failed.js';
 export type { DirectoryRecord } from './directory.js';
 // Query API response shapes, namespaced so `api.Cost` cannot clash with an event type.

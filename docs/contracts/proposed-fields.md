@@ -18,11 +18,12 @@ Status: **draft, not yet sent.**
 
 ## Subagent link (every event emitted inside a subagent run)
 
-| Key                 | Type    | Notes                                        |
-| ------------------- | ------- | -------------------------------------------- |
-| `parent_session_id` | string  | The session that dispatched the subagent     |
-| `is_subagent`       | boolean | `true` on events from inside a subagent run  |
-| `subagent_id`       | string  | Stable per run, so its events group together |
+| Key                 | Type    | Notes                                                                                                    |
+| ------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `parent_session_id` | string  | The session that dispatched the subagent                                                                 |
+| `is_subagent`       | boolean | `true` on events from inside a subagent run                                                              |
+| `subagent_id`       | string  | Stable per run, so its events group together                                                             |
+| `orphan`            | boolean | `true` when the parent session is missing. The run is its own session, and `parent_session_id` is absent |
 
 ## `credits` (events from harnesses that bill in credits)
 

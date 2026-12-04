@@ -10,6 +10,14 @@ const count = z.number().int().nonnegative();
  * `total` is what the harness reported. Do not recompute it: harnesses
  * disagree on whether cache reads are included.
  */
+/**
+ * How a generation ended. `no-data` means the harness recorded the request
+ * but not its usage: its token classes are absent, never zero. The Cursor hook
+ * sends other strings, so `status` stays a string.
+ */
+export const GenerationStatus = { Completed: 'completed', NoData: 'no-data' } as const;
+export type GenerationStatus = (typeof GenerationStatus)[keyof typeof GenerationStatus];
+
 export const TokenUsageData = z.object({
   generation: z.object({
     id: z.string(),

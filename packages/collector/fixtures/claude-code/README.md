@@ -13,6 +13,11 @@ events it must produce.
 | `missing-usage` | An assistant response with no `usage` block                                                 |
 | `skill`         | A plugin skill invoked through the Skill tool                                               |
 
+`tokens.json` holds per-session token totals summed by hand from the
+transcripts, one response at a time, with each subagent counted inside its
+parent. It is the independent count for the reconciliation test. Update it
+by hand, never from the adapter's output.
+
 Every free-text field, path and tool input contains the word `CANARY`. No
 produced event may contain it.
 
