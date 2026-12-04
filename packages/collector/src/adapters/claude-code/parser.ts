@@ -2,6 +2,8 @@ import { EventType } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import type { Observation } from '../types.js';
+import { type AgentLookup, type Base, isObject, isTime, type Json, str } from './record.js';
+import { onAssistant, onUser } from './tools.js';
 
 /**
  * Everything needed to continue a transcript where the last pass stopped, so
@@ -19,33 +21,22 @@ export const FileState = z.object({
   t: z.string().optional(),
   /** Folder name of the last cwd. Never the path. */
   r: z.string().optional(),
+  /** Tool calls still waiting for a result: id to [tool name, timestamp]. */
+  p: z.record(z.string(), z.tuple([z.string(), z.string()])),
 });
 export type FileState = z.infer<typeof FileState>;
 
-export const freshState = (): FileState => ({ o: 0, l: 0 });
+export const freshState = (): FileState => ({ o: 0, l: 0, p: {} });
 
 export interface ParseContext {
   sessionId: string;
+  agentType: AgentLookup;
 }
-
-type Json = Record<string, unknown>;
-const isObject = (v: unknown): v is Json =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
-const isTime = (v: string | undefined): v is string =>
-  v !== undefined && !Number.isNaN(Date.parse(v));
 
 /** Last path segment of a working directory, for either separator. */
 function folderName(cwd: string): string | undefined {
   return cwd.split(/[\\/]/).findLast((part) => part.length > 0);
 }
-
-/** Builds the shared part of an observation for one record. */
-type Base = (
-  type: Observation['type'],
-  msg: string,
-  ...key: (string | number)[]
-) => Omit<Observation, 'data'>;
 
 /**
  * Turns transcript lines into observations, updating `state` as it goes.
@@ -95,6 +86,14 @@ function parseRecord(rec: Json, state: FileState, ctx: ParseContext, out: Observ
       state.s = 1;
       out.push({ ...base(EventType.SessionStart, 'session started'), data: {} });
     }
+  }
+
+  const message = isObject(rec['message']) ? rec['message'] : {};
+  if (rec['type'] === 'assistant' && isTime(timestamp) && Array.isArray(message['content'])) {
+    onAssistant(message['content'], timestamp, state.p);
+  }
+  if (rec['type'] === 'user' && isTime(timestamp)) {
+    out.push(...onUser(rec, message['content'], timestamp, state.p, ctx.agentType, base));
   }
 
   if (rec['type'] === 'cost-state' && state.t !== undefined) {

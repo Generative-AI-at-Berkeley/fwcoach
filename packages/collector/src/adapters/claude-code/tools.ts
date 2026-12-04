@@ -1,0 +1,122 @@
+import { EventType } from '@fwcoach/contracts';
+
+import type { Observation } from '../types.js';
+import { type AgentLookup, type Base, isObject, type Json, type Pending, str } from './record.js';
+import { AGENT_TOOLS, ArtifactKind, FailureType, InvocationSource } from './values.js';
+
+// An interrupted session never sends some results. Bound what we carry.
+const MAX_PENDING = 500;
+
+// A typed slash command is a prompt that starts with these tags. Only the
+// name is read. <command-args> holds what the user typed and is never read.
+const COMMAND_START = /^<command-(?:message|name)>/;
+const COMMAND_NAME = /<command-name>\/?([^<\s]{1,200})<\/command-name>/;
+
+/** Remembers each tool call's name and start, until its result arrives. Never its input. */
+export function onAssistant(content: unknown[], timestamp: string, pending: Pending): void {
+  for (const block of content) {
+    if (!isObject(block) || block['type'] !== 'tool_use') continue;
+    const id = str(block['id']);
+    const name = str(block['name']);
+    if (id === undefined || name === undefined) continue;
+    pending[id] = [name, timestamp];
+    const ids = Object.keys(pending);
+    if (ids.length > MAX_PENDING) Reflect.deleteProperty(pending, ids[0] as string);
+  }
+}
+
+export function onUser(
+  rec: Json,
+  content: unknown,
+  timestamp: string,
+  pending: Pending,
+  agentType: AgentLookup,
+  base: Base,
+): Observation[] {
+  if (typeof content === 'string') {
+    if (rec['isMeta'] === true || !COMMAND_START.test(content)) return [];
+    const name = COMMAND_NAME.exec(content)?.[1];
+    if (name === undefined) return [];
+    const plugin = name.includes(':') ? name.slice(0, name.indexOf(':')) : undefined;
+    return [
+      {
+        ...base(EventType.CommandInvoked, 'command invoked'),
+        data: {
+          artifact: { name, type: ArtifactKind.Command, resolved: true, ...(plugin && { plugin }) },
+          invocation: { source: InvocationSource.Typed },
+        },
+      },
+    ];
+  }
+  if (!Array.isArray(content)) return [];
+  const out: Observation[] = [];
+  content.forEach((block, index) => {
+    if (!isObject(block) || block['type'] !== 'tool_result') return;
+    const id = str(block['tool_use_id']);
+    const call = id === undefined ? undefined : pending[id];
+    // A result whose call we never saw cannot be named, so it is skipped.
+    if (id === undefined || call === undefined) return;
+    Reflect.deleteProperty(pending, id);
+    const result = toolResult(rec, block, call, timestamp, agentType);
+    out.push({ ...base(result.type, result.msg, index), data: result.data });
+  });
+  return out;
+}
+
+function toolResult(
+  rec: Json,
+  block: Json,
+  [name, startedAt]: [string, string],
+  finishedAt: string,
+  lookupAgent: AgentLookup,
+): Pick<Observation, 'type' | 'msg' | 'data'> {
+  const elapsed = Date.parse(finishedAt) - Date.parse(startedAt);
+  const duration = elapsed >= 0 ? { duration_ms: elapsed } : {};
+  // A failed tool's toolUseResult is its error text. Only read it as an object.
+  const detail = isObject(rec['toolUseResult']) ? rec['toolUseResult'] : {};
+  const interrupted = detail['interrupted'] === true;
+
+  if (block['is_error'] === true || interrupted) {
+    const failure = interrupted ? FailureType.Interrupt : FailureType.Error;
+    return {
+      type: EventType.ToolFailed,
+      msg: 'tool failed',
+      data: { tool: { name, failure_type: failure, is_interrupt: interrupted, ...duration } },
+    };
+  }
+
+  if (AGENT_TOOLS.has(name)) {
+    const agentId = str(detail['agentId']);
+    // From the subagent's meta.json, so the Agent tool's input is never read.
+    const agentType = agentId === undefined ? undefined : lookupAgent(agentId);
+    const status = str(detail['status']);
+    // A background agent returns at once, so the call's duration says nothing about the run.
+    const ran = detail['isAsync'] !== true && status !== undefined && 'duration_ms' in duration;
+    return {
+      type: EventType.AgentInvoked,
+      msg: 'agent invoked',
+      data: {
+        artifact: {
+          name: agentType ?? 'unknown',
+          type: ArtifactKind.Agent,
+          resolved: agentType !== undefined,
+        },
+        invocation: { source: InvocationSource.Tool },
+        tool: { name },
+        ...(ran && {
+          subagent: {
+            duration_ms: duration.duration_ms,
+            model: str(detail['resolvedModel']) ?? null,
+            status,
+          },
+        }),
+      },
+    };
+  }
+
+  return {
+    type: EventType.PostToolUse,
+    msg: 'tool used',
+    data: { artifacts: [], tool: { name, ...duration } },
+  };
+}

@@ -82,7 +82,7 @@ describe('ClaudeCodeAdapter', () => {
   it('reading in two passes with a saved cursor equals reading once, wherever the cut falls', async () => {
     const whole = readFileSync(transcriptOf(join(FIXTURES, 'normal', 'claude')));
     const once = (await collect(join(FIXTURES, 'normal', 'claude'))).observations;
-    expect(once.length).toBeGreaterThan(1);
+    expect(once.length).toBeGreaterThan(5);
 
     // Cut at every 61st byte: line ends, mid-line and mid-character cuts all occur.
     for (let cut = 1; cut < whole.length; cut += 61) {

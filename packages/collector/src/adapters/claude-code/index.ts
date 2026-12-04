@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +18,9 @@ import { FileState, freshState, parseLines } from './parser.js';
 
 /** The layout in docs/formats/claude-code.md, checked on 2.1.332 and 2.1.336. */
 const FORMAT = 'projects-jsonl';
+
+// IDs from transcripts become path segments, so anything else is refused.
+const SAFE_ID = /^[\w-]{1,128}$/;
 
 export interface ClaudeCodeOptions {
   /** The Claude Code config folder. Defaults to ~/.claude. */
@@ -74,7 +78,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const state = saved !== undefined && saved.o <= size ? saved : freshState();
     if (state.o === size) return state;
     const { lines, end } = await readCompleteLines(file.path, state.o);
-    const parsed = parseLines(lines, state, { sessionId: file.sessionId });
+    const parsed = parseLines(lines, state, {
+      sessionId: file.sessionId,
+      agentType: (agentId) => this.agentType(file.project, file.sessionId, agentId),
+    });
     // A loop, not push(...parsed): a long transcript would overflow the argument limit.
     for (const observation of parsed) out.push(observation);
     state.o = end;
@@ -92,17 +99,31 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         found.push({
           key: `${project.name}/${entry.name}`,
           path: join(this.projects, project.name, entry.name),
+          project: project.name,
           sessionId,
         });
       }
     }
     return found.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   }
+
+  private agentType(project: string, sessionId: string, agentId: string): string | undefined {
+    if (!SAFE_ID.test(sessionId) || !SAFE_ID.test(agentId)) return undefined;
+    const meta = join(this.projects, project, sessionId, 'subagents', `agent-${agentId}.meta.json`);
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(meta, 'utf8'));
+      const type = (parsed as { agentType?: unknown }).agentType;
+      return typeof type === 'string' ? type : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 }
 
 interface Transcript {
   key: string;
   path: string;
+  project: string;
   sessionId: string;
 }
 
