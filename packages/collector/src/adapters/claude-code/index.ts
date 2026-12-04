@@ -1,19 +1,121 @@
+import { readdir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import { Harness } from '@fwcoach/contracts';
 
-import type { CollectContext, CollectResult, DetectResult, HarnessAdapter } from '../types.js';
+import type {
+  CollectContext,
+  CollectResult,
+  Cursor,
+  DetectResult,
+  HarnessAdapter,
+  Observation,
+} from '../types.js';
+import { readCompleteLines } from './lines.js';
+import { FileState, freshState, parseLines } from './parser.js';
+
+/** The layout in docs/formats/claude-code.md, checked on 2.1.332 and 2.1.336. */
+const FORMAT = 'projects-jsonl';
+
+export interface ClaudeCodeOptions {
+  /** The Claude Code config folder. Defaults to ~/.claude. */
+  root?: string;
+}
 
 /**
- * TODO(AG-2): implement. Start with docs/formats/claude-code.md: write down what
- * the harness stores and where, then build fixtures, then the parser.
+ * Reads Claude Code session transcripts. See docs/formats/claude-code.md for
+ * the format and which fields are read.
+ *
+ * The cursor has one entry per transcript, keyed by its path relative to
+ * `projects/`, holding the byte offset reached and the little parse state a
+ * resumed read needs. It stays on this machine.
  */
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly harness = Harness.ClaudeCode;
+  private readonly projects: string;
 
-  detect(): Promise<DetectResult> {
-    return Promise.resolve({ installed: false, formats: [], warnings: ['not implemented (AG-2)'] });
+  constructor(options: ClaudeCodeOptions = {}) {
+    this.projects = join(options.root ?? join(homedir(), '.claude'), 'projects');
   }
 
-  collect(ctx: CollectContext): Promise<CollectResult> {
-    return Promise.resolve({ observations: [], cursor: ctx.since ?? {} });
+  async detect(): Promise<DetectResult> {
+    const found = await stat(this.projects).then(
+      (s) => s.isDirectory(),
+      () => false,
+    );
+    return { installed: found, formats: found ? [FORMAT] : [], warnings: [] };
+  }
+
+  async collect(ctx: CollectContext): Promise<CollectResult> {
+    const observations: Observation[] = [];
+    const cursor: Cursor = {};
+    for (const file of await this.transcripts()) {
+      const previous = ctx.since?.[file.key];
+      if (ctx.signal.aborted) {
+        if (previous !== undefined) cursor[file.key] = previous;
+        continue;
+      }
+      try {
+        const state = await this.read(file, decode(previous), observations);
+        cursor[file.key] = JSON.stringify(state);
+      } catch {
+        // Unreadable right now (deleted, permissions). Keep the old position and retry next pass.
+        if (previous !== undefined) cursor[file.key] = previous;
+      }
+    }
+    return { observations, cursor };
+  }
+
+  private async read(file: Transcript, saved: FileState | undefined, out: Observation[]) {
+    const { size } = await stat(file.path);
+    // A file shorter than our offset was replaced, so start it again.
+    // Event IDs are stable, so anything re-sent is de-duplicated upstream.
+    const state = saved !== undefined && saved.o <= size ? saved : freshState();
+    if (state.o === size) return state;
+    const { lines, end } = await readCompleteLines(file.path, state.o);
+    const parsed = parseLines(lines, state, { sessionId: file.sessionId });
+    // A loop, not push(...parsed): a long transcript would overflow the argument limit.
+    for (const observation of parsed) out.push(observation);
+    state.o = end;
+    return state;
+  }
+
+  /** Every `<project>/<sessionId>.jsonl`, sorted so output order is stable. */
+  private async transcripts(): Promise<Transcript[]> {
+    const found: Transcript[] = [];
+    for (const project of await listDir(this.projects)) {
+      if (!project.isDirectory()) continue;
+      for (const entry of await listDir(join(this.projects, project.name))) {
+        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+        const sessionId = entry.name.slice(0, -'.jsonl'.length);
+        found.push({
+          key: `${project.name}/${entry.name}`,
+          path: join(this.projects, project.name, entry.name),
+          sessionId,
+        });
+      }
+    }
+    return found.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  }
+}
+
+interface Transcript {
+  key: string;
+  path: string;
+  sessionId: string;
+}
+
+async function listDir(path: string) {
+  return readdir(path, { withFileTypes: true }).catch(() => []);
+}
+
+function decode(value: string | number | undefined): FileState | undefined {
+  if (typeof value !== 'string') return undefined;
+  try {
+    const parsed = FileState.safeParse(JSON.parse(value));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
   }
 }
