@@ -1,4 +1,4 @@
-import type { CreditUsage, EventType, Harness } from '@fwcoach/contracts';
+import type { CreditUsage, EventType, Harness, InventorySkill } from '@fwcoach/contracts';
 
 /**
  * What an adapter knows about one thing that happened, before it becomes a v2
@@ -35,6 +35,8 @@ export interface Observation {
   /** Folder name only. The normalizer rejects anything with a separator. */
   repoName?: string | null;
   credits?: CreditUsage;
+  /** The installed skills, on `inventory_snapshot` only. Goes out as `ext.fwcoach.skills`. */
+  skills?: InventorySkill[];
   data: Record<string, unknown>;
 }
 

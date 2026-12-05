@@ -21,6 +21,23 @@ export const CreditUsage = z.object({
 });
 export type CreditUsage = z.infer<typeof CreditUsage>;
 
+/**
+ * One installed skill, rule or steering file on `inventory_snapshot`. IDs,
+ * names, hashes and dates only: never a path, a description or file contents.
+ * The v2 inventory block carries counts only, and skill adoption (BE-3) needs
+ * to know which skills are installed.
+ */
+export const InventorySkill = z.object({
+  id: z.string(),
+  name: z.string(),
+  scope: z.enum(['user', 'workspace', 'plugin']),
+  plugin: z.string().nullable(),
+  /** SHA-256 of the definition file, so edited copies are told apart. */
+  content_hash: z.string().regex(/^[0-9a-f]{64}$/),
+  modified_at: z.iso.datetime({ offset: true }),
+});
+export type InventorySkill = z.infer<typeof InventorySkill>;
+
 export const FwcoachExt = z.object({
   /** Harness value the pipeline does not accept in `source.ide` yet. */
   harness: HarnessSchema.optional(),
@@ -35,5 +52,7 @@ export const FwcoachExt = z.object({
    */
   orphan: z.boolean().optional(),
   credits: CreditUsage.optional(),
+  /** Installed skills for the event's harness, on `inventory_snapshot` only. */
+  skills: z.array(InventorySkill).optional(),
 });
 export type FwcoachExt = z.infer<typeof FwcoachExt>;
