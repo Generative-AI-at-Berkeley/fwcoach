@@ -2,6 +2,7 @@ import { EventType } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import type { Observation } from '../types.js';
+import { RecordType } from './record-type.js';
 
 /**
  * Everything needed to continue a transcript where the last pass stopped, so
@@ -19,10 +20,14 @@ export const FileState = z.object({
   t: z.string().optional(),
   /** Folder name of the last cwd. Never the path. */
   r: z.string().optional(),
+  /** Hash of the file's first bytes, to notice a replaced file. See `fingerprint`. */
+  f: z.string(),
+  /** startTime of the last process exit turned into sessionEnd. */
+  e: z.number().optional(),
 });
 export type FileState = z.infer<typeof FileState>;
 
-export const freshState = (): FileState => ({ o: 0, l: 0 });
+export const freshState = (): FileState => ({ o: 0, l: 0, f: '' });
 
 export interface ParseContext {
   sessionId: string;
@@ -47,17 +52,21 @@ type Base = (
   ...key: (string | number)[]
 ) => Omit<Observation, 'data'>;
 
+export interface Parsed {
+  observations: Observation[];
+  /** Complete lines that were not a JSON object. Counted so format drift is visible. */
+  malformed: number;
+}
+
 /**
  * Turns transcript lines into observations, updating `state` as it goes.
  * Reads only the fields listed in docs/formats/claude-code.md. Text, tool
- * inputs and tool output are never touched.
+ * inputs and tool output are never touched. A trailing `\r` (CRLF) is JSON
+ * whitespace, so it needs no handling.
  */
-export function parseLines(
-  lines: readonly string[],
-  state: FileState,
-  ctx: ParseContext,
-): Observation[] {
-  const out: Observation[] = [];
+export function parseLines(lines: readonly string[], state: FileState, ctx: ParseContext): Parsed {
+  const observations: Observation[] = [];
+  let malformed = 0;
   for (const line of lines) {
     state.l += 1;
     if (line.trim() === '') continue;
@@ -65,11 +74,16 @@ export function parseLines(
     try {
       record = JSON.parse(line);
     } catch {
+      malformed += 1;
       continue;
     }
-    if (isObject(record)) parseRecord(record, state, ctx, out);
+    if (!isObject(record)) {
+      malformed += 1;
+      continue;
+    }
+    parseRecord(record, state, ctx, observations);
   }
-  return out;
+  return { observations, malformed };
 }
 
 function parseRecord(rec: Json, state: FileState, ctx: ParseContext, out: Observation[]): void {
@@ -97,14 +111,20 @@ function parseRecord(rec: Json, state: FileState, ctx: ParseContext, out: Observ
     }
   }
 
-  if (rec['type'] === 'cost-state' && state.t !== undefined) {
-    // Written once per process exit, so a resumed session can end more than once.
+  if (rec['type'] === RecordType.CostState && state.t !== undefined) {
+    // A process exit record. A resumed session has one per process, and one
+    // process can write it twice. startTime names the process, so the event is
+    // keyed on it and a repeat is skipped.
+    const startTime = typeof rec['startTime'] === 'number' ? rec['startTime'] : undefined;
+    if (startTime !== undefined && startTime === state.e) return;
     const total = rec['totalDuration'];
     const durationS = typeof total === 'number' && total >= 0 ? total / 1000 : undefined;
     out.push({
       ...base(EventType.SessionEnd, 'session ended'),
+      ...(startTime !== undefined && { sourceKey: [ctx.sessionId, `exit:${startTime}`] }),
       occurredAt: state.t,
       data: { session_summary: durationS === undefined ? {} : { duration_s: durationS } },
     });
+    if (startTime !== undefined) state.e = startTime;
   }
 }

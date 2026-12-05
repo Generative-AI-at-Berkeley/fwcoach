@@ -12,15 +12,23 @@ import type {
   HarnessAdapter,
   Observation,
 } from '../types.js';
-import { readCompleteLines } from './lines.js';
+import type { Logger } from '../../logger.js';
+import { CHUNK_BYTES, fingerprint, readCompleteLines } from './lines.js';
 import { FileState, freshState, parseLines } from './parser.js';
 
 /** The layout in docs/formats/claude-code.md, checked on 2.1.332 and 2.1.336. */
 const FORMAT = 'projects-jsonl';
 
+// IDs from transcripts become path segments and log fields, so anything else is refused.
+const SAFE_ID = /^[\w-]{1,128}$/;
+
 export interface ClaudeCodeOptions {
   /** The Claude Code config folder. Defaults to ~/.claude. */
   root?: string;
+  /** Never given a value from a transcript. Only counts, error codes and session IDs. */
+  logger?: Pick<Logger, 'warn'>;
+  /** Bytes read per step. Tests make it small to split lines and characters. */
+  chunkBytes?: number;
 }
 
 /**
@@ -34,17 +42,35 @@ export interface ClaudeCodeOptions {
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly harness = Harness.ClaudeCode;
   private readonly projects: string;
+  private readonly logger: Pick<Logger, 'warn'> | undefined;
+  private readonly chunkBytes: number;
 
   constructor(options: ClaudeCodeOptions = {}) {
     this.projects = join(options.root ?? join(homedir(), '.claude'), 'projects');
+    this.logger = options.logger;
+    this.chunkBytes = options.chunkBytes ?? CHUNK_BYTES;
   }
 
+  /**
+   * Installed when `projects/` exists. The layout is known when at least one
+   * `<project>/<sessionId>.jsonl` is there. A folder with entries but no such
+   * file is a layout we do not know, which is a warning and not a crash.
+   */
   async detect(): Promise<DetectResult> {
-    const found = await stat(this.projects).then(
-      (s) => s.isDirectory(),
-      () => false,
-    );
-    return { installed: found, formats: found ? [FORMAT] : [], warnings: [] };
+    const projects = await readdir(this.projects, { withFileTypes: true }).catch(() => undefined);
+    if (projects === undefined) return { installed: false, formats: [], warnings: [] };
+    if (projects.length === 0) return { installed: true, formats: [], warnings: [] };
+    for (const project of projects) {
+      if (!project.isDirectory()) continue;
+      const entries = await listDir(join(this.projects, project.name));
+      if (entries.some((e) => e.isFile() && e.name.endsWith('.jsonl'))) {
+        return { installed: true, formats: [FORMAT], warnings: [] };
+      }
+    }
+    const warning =
+      'Claude Code transcripts are not in the known layout (projects/<project>/<session>.jsonl), so none are read. Check docs/formats/claude-code.md against this Claude Code version.';
+    this.logger?.warn({ harness: this.harness }, 'unknown Claude Code storage layout');
+    return { installed: true, formats: [], warnings: [warning] };
   }
 
   async collect(ctx: CollectContext): Promise<CollectResult> {
@@ -59,25 +85,47 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       try {
         const state = await this.read(file, decode(previous), observations);
         cursor[file.key] = JSON.stringify(state);
-      } catch {
-        // Unreadable right now (deleted, permissions). Keep the old position and retry next pass.
+      } catch (error) {
+        // Unreadable right now (deleted, permissions). Keep the old position and
+        // retry next pass. Only the error code is logged: the message has the path.
+        this.logger?.warn(
+          { harness: this.harness, session: safeId(file.sessionId), code: errorCode(error) },
+          'could not read a Claude Code transcript, retrying next pass',
+        );
         if (previous !== undefined) cursor[file.key] = previous;
       }
     }
     return { observations, cursor };
   }
 
+  /**
+   * Reads one transcript from where the last pass stopped. Its observations
+   * reach `out` only if the whole read succeeds, so a failure part way keeps
+   * the old cursor without having sent half the file.
+   */
   private async read(file: Transcript, saved: FileState | undefined, out: Observation[]) {
     const { size } = await stat(file.path);
-    // A file shorter than our offset was replaced, so start it again.
-    // Event IDs are stable, so anything re-sent is de-duplicated upstream.
-    const state = saved !== undefined && saved.o <= size ? saved : freshState();
+    const state = await resumeFrom(file.path, saved, size);
     if (state.o === size) return state;
-    const { lines, end } = await readCompleteLines(file.path, state.o);
-    const parsed = parseLines(lines, state, { sessionId: file.sessionId });
-    // A loop, not push(...parsed): a long transcript would overflow the argument limit.
-    for (const observation of parsed) out.push(observation);
-    state.o = end;
+    const found: Observation[] = [];
+    let malformed = 0;
+    for await (const chunk of readCompleteLines(file.path, state.o, this.chunkBytes)) {
+      // Skipped lines still count, so line numbers match a full read.
+      state.l += chunk.oversized;
+      const parsed = parseLines(chunk.lines, state, { sessionId: file.sessionId });
+      malformed += chunk.oversized + parsed.malformed;
+      // A loop, not push(...parsed): a long transcript would overflow the argument limit.
+      for (const observation of parsed.observations) found.push(observation);
+      state.o = chunk.end;
+    }
+    state.f = await fingerprint(file.path, state.o);
+    if (malformed > 0) {
+      this.logger?.warn(
+        { harness: this.harness, session: safeId(file.sessionId), malformed },
+        'skipped malformed Claude Code transcript lines',
+      );
+    }
+    for (const observation of found) out.push(observation);
     return state;
   }
 
@@ -104,6 +152,27 @@ interface Transcript {
   key: string;
   path: string;
   sessionId: string;
+}
+
+/**
+ * The saved state, or a fresh one when the file was replaced. A file shorter
+ * than the offset, or one whose first bytes changed, is not the file the
+ * cursor was saved for, so it is read again from the top. Event IDs are
+ * stable, so anything re-sent is de-duplicated upstream.
+ */
+async function resumeFrom(path: string, saved: FileState | undefined, size: number) {
+  if (saved === undefined || saved.o > size) return freshState();
+  if (saved.o === 0) return saved;
+  return (await fingerprint(path, saved.o)) === saved.f ? saved : freshState();
+}
+
+function safeId(id: string): string | undefined {
+  return SAFE_ID.test(id) ? id : undefined;
+}
+
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : error instanceof Error ? error.name : 'unknown';
 }
 
 async function listDir(path: string) {

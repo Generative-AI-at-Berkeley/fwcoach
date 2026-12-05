@@ -62,7 +62,7 @@ async function main(argv: string[]): Promise<number> {
   const logger = createLogger(config.logLevel);
   const deps: DaemonDeps = {
     config,
-    adapters,
+    adapters: defaultAdapters({ logger }),
     // TODO(AG-1): DiskBuffer for the real daemon. MemoryBuffer loses data on exit.
     buffer: new MemoryBuffer(config.bufferMaxBytes),
     // TODO(AG-1): pass a CredentialProvider (Jamf flow, or config.devToken
