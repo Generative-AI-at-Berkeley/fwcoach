@@ -175,7 +175,7 @@ describe('KiroAdapter.collect', () => {
     // The rest of turn 2, as Kiro would append it.
     const whole = readFileSync(messagesOf(root('normal')), 'utf8').split('\n');
     const written = readFileSync(messagesOf(dir), 'utf8').split('\n').length - 1;
-    appendFileSync(messagesOf(dir), `${whole.slice(written).join('\n')}`);
+    appendFileSync(messagesOf(dir), whole.slice(written).join('\n'));
 
     const second = await collect(dir, first.cursor);
     expect(second.observations.map((o) => o.type)).toEqual([
@@ -191,7 +191,7 @@ describe('KiroAdapter.collect', () => {
     const first = await collect(dir);
     const whole = readFileSync(messagesOf(root('normal')), 'utf8').split('\n');
     const written = readFileSync(messagesOf(dir), 'utf8').split('\n').length - 1;
-    appendFileSync(messagesOf(dir), `${whole.slice(written).join('\n')}`);
+    appendFileSync(messagesOf(dir), whole.slice(written).join('\n'));
     const second = await collect(dir, first.cursor);
     expect([...first.observations, ...second.observations]).toEqual(once);
   });
