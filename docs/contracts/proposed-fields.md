@@ -216,7 +216,10 @@ that sums tokens must treat this event as "not measured", never as zero.
 
 ## Additions from AG-2 and AG-3
 
-None yet. Add rows above in the same format before this is sent.
+None yet. AG-2 and AG-3: add any field the v2 payload does not carry in your own
+PR, in the same format as the sections above, or say on the AG-4 ticket that you
+need none. This doc stays a draft and goes to Freshworks once both have done one
+or the other.
 
 ## Sent
 
