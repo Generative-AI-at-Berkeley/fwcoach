@@ -23,12 +23,18 @@ export type InvokedArtifact = z.infer<typeof InvokedArtifact>;
 export const Invocation = z.object({ source: z.string() });
 export type Invocation = z.infer<typeof Invocation>;
 
-/** An installed artifact the agent tracks, on `postToolUse` and `artifact_first_seen`. */
+/**
+ * An installed artifact the agent tracks, on `postToolUse` and `artifact_first_seen`.
+ *
+ * `bu` and `version` come from a plugin's manifest. A Claude Code user skill
+ * is a bare folder with neither, so both are optional. Leave them out rather
+ * than inventing a value.
+ */
 export const TrackedArtifact = z.object({
   name: z.string(),
   type: z.string(),
-  bu: z.string(),
-  version: z.string(),
+  bu: z.string().optional(),
+  version: z.string().optional(),
   /** Where it is installed, for example "repo" or "user". Not always sent. */
   scope: z.string().optional(),
 });
