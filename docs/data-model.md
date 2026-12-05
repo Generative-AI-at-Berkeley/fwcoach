@@ -42,10 +42,10 @@ erDiagram
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `ingest_msg`        | `msg_id` PK, `received_at`                                                                                                                           | The de-duplication key. Unpartitioned on purpose: Postgres requires the partition key in every unique index on a partitioned table, so `event` alone could only be unique on `(msg_id, occurred_at)`. That breaks if a collector fix re-sends the same `msg_id` with a corrected timestamp. Pruned with the event partitions, plus a margin.                                                                                                                                                                                                                                                                                                                                               |
 | `event`             | `msg_id`, `occurred_at` (PK together), `received_at`, `device_id`, `engineer_id`, `harness`, `event_type`, `session_id`, `batch_id`, `payload jsonb` | Raw v2 events. Partitioned by month on `occurred_at`, one partition per UTC month named `event_YYYY_MM`. A row is inserted only after its `msg_id` is claimed in `ingest_msg`. `engineer_id` is nullable until the device flow resolves engineers; its foreign key comes with BE-2's `engineer`. `batch_id` points at `ingest_batch.id` without a foreign key: the batch row is written last in the same transaction, and the two are pruned separately. `harness` is plain text so an unknown value from the pipeline never fails an insert. Indexes: `(occurred_at)` for BE-3's one-day rebuilds, `(engineer_id, occurred_at)` for `/v1/me/data` and row-level security. Kept 13 months. |
-| `ingest_batch`      | `id` PK, `device_id`, `agent_version`, `received_at`, `accepted`, `duplicates`, `rejected`, `status`                                                 | One row per upload, for fleet health.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `ingest_rejection`  | `id` PK, `batch_id`, `device_id`, `msg_id` (when decodable), `reason` (`invalid_schema`, `not_base64`, `too_large`), `payload_sha256`, `received_at` | Every record not stored, with why. Never the payload itself. Fleet health (BE-4) reads it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `ingest_batch`      | `id` + `received_at` PK, `device_id`, `agent_version`, `request_id`, `records`, `accepted`, `duplicates`, `rejected`, `status`                       | One row per processed upload, written last in the same transaction as its events. Counts are bigint and must add up (`accepted + duplicates + rejected = records`). `status` is generated from them: `ok` (nothing rejected), `partial`, or `rejected` (nothing stored). `request_id` matches the batch to its log line. Partitioned by month on `received_at` and kept 13 months: at one upload per device every five minutes it grows by millions of rows a month. Indexed by `received_at` and `(device_id, received_at desc)` for fleet health. The foreign key to `device` is added with the device flow.                                                                             |
+| `ingest_rejection`  | `id` + `received_at` PK, `batch_id`, `device_id`, `record_index`, `msg_id` (when decodable), `reason`, `payload_sha256`                              | Every record not stored, with why. Never the payload, only a 32-byte hash of it. `reason` is one of `invalid_schema`, `not_base64`, `not_json`, `too_large` (checked, and matched by `RejectionReason` in the contract). `record_index` is the record's position in the OTLP request, matching the `partialSuccess` message. Foreign key `(batch_id, received_at)` to `ingest_batch`, checked at commit so the batch row can be written last; sharing `received_at` keeps a rejection in its batch's month. Append-only, partitioned by month on `received_at`, kept 13 months. Fleet health (BE-4) reads it.                                                                              |
 | `device_credential` | `credential_sha256` PK (32 bytes), `device_id` FK, `issued_at`, `expires_at`, `revoked_at`                                                           | Hashes only, checked to be 32 bytes. Valid when `revoked_at` is null and `expires_at` is in the future. Two rows overlap briefly during rotation so a sleeping laptop is not locked out. Deleted with their device.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `retention_run`     | `id` PK, `ran_at`, `dry_run`, `partitions_dropped`, `rows_purged`                                                                                    | One row per retention job run, so deletion is auditable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `retention_run`     | `id` PK, `ran_at`, `dry_run`, `cutoff`, `partitions_dropped text[]`, `rows_purged`                                                                   | One row per retention job run, dry runs included, so deletion is auditable and a live run can be compared with the dry run before it. Append-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ### Event partitions
 
@@ -65,6 +65,25 @@ partitions. `fwcoach_app` may execute it; it cannot create tables itself.
   uploads never wait on each other.
 - Bounds are UTC midnights. An insert for a month with no partition fails,
   which is why the store creates partitions before inserting.
+
+`app.ensure_ingest_log_partitions(from_month, months)` does the same for
+`ingest_batch` and `ingest_rejection`, creating both months together.
+
+Retention removes whole months older than 13 months. For each month, in
+this order:
+
+1. `drop table app.event_YYYY_MM`
+2. `drop table app.ingest_rejection_YYYY_MM`
+3. `alter table app.ingest_batch detach partition app.ingest_batch_YYYY_MM`
+4. `drop table app.ingest_batch_YYYY_MM`
+
+A batch partition cannot be dropped directly while `ingest_rejection` has its
+foreign key to `ingest_batch`, even when no row references it. Detaching
+first works, and the detach itself refuses while any rejection still points
+at the month, which is why rejections go first. Never `drop ... cascade` a
+batch partition: it removes the foreign key from the parent too. Dropping a
+partition is DDL, not a delete, so `ingest_rejection` stays append-only row
+by row while still expiring. Every run is recorded in `retention_run`.
 
 ## Facts and rollups (built by BE-3 jobs)
 
@@ -97,12 +116,12 @@ partitions. `fwcoach_app` may execute it; it cannot create tables itself.
 The `reason` values above are the plan. What the code does today, for BE-1 to
 map:
 
-| Case                             | What happens now                                       | Planned `reason`                                           |
-| -------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------- |
-| `body.bytesValue` is not base64  | Record rejected, error `body.bytesValue is not base64` | `not_base64`                                               |
-| Base64 that is not JSON          | Record rejected, error `body is not base64 JSON`       | None fits. BE-1 decides, likely `invalid_schema`.          |
-| JSON that fails the event schema | Record rejected with the Zod error                     | `invalid_schema`                                           |
-| Request body over 5 MiB          | Whole request refused with 413, no per-record result   | `too_large` can only be recorded per batch, not per record |
+| Case                             | What happens now                                       | Planned `reason`                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `body.bytesValue` is not base64  | Record rejected, error `body.bytesValue is not base64` | `not_base64`                                                                                                                      |
+| Base64 that is not JSON          | Record rejected, error `body is not base64 JSON`       | `not_json`. Ours, not in the original plan: it points at a collector encoding bug, where `invalid_schema` points at format drift. |
+| JSON that fails the event schema | Record rejected with the Zod error                     | `invalid_schema`                                                                                                                  |
+| Request body over 5 MiB          | Whole request refused with 413, no per-record result   | `too_large` can only be recorded per batch, not per record                                                                        |
 
 Rejected records come back in the OTLP `partialSuccess` field of the
 response. Nothing writes `ingest_rejection` yet (BE-1).
@@ -135,9 +154,9 @@ delete or truncate, so even the owner or a superuser gets an error instead of
 quietly rewriting history. Dropping a partition still works, which is how
 retention removes old data.
 
+`ingest_rejection` and `retention_run` are append-only (BE-1).
 TODO(BE-2): call `app.append_only()` on `access_log` in the migration that
-creates it. BE-1 should do the same for `ingest_rejection` and
-`retention_run`. If a purge of one of these is ever decided, its migration
+creates it. If a purge of one of these is ever decided, its migration
 drops the `append_only` trigger first, which makes the change visible in
 review.
 
