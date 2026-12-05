@@ -60,9 +60,11 @@ async function main(argv: string[]): Promise<number> {
 
   const config = loadConfig();
   const logger = createLogger(config.logLevel);
+  // TODO(AG-1): the device ID comes from registration, not a constant.
+  const deviceId = 'dev_LOCAL';
   const deps: DaemonDeps = {
     config,
-    adapters: defaultAdapters({ logger }),
+    adapters: defaultAdapters({ logger, deviceId }),
     // TODO(AG-1): DiskBuffer for the real daemon. MemoryBuffer loses data on exit.
     buffer: new MemoryBuffer(config.bufferMaxBytes),
     // TODO(AG-1): pass a CredentialProvider (Jamf flow, or config.devToken
@@ -70,8 +72,7 @@ async function main(argv: string[]): Promise<number> {
     uploader: new HttpUploader(config.ingestUrl),
     logger,
     agentVersion: version,
-    // TODO(AG-1): the device ID comes from registration, not a constant.
-    deviceId: 'dev_LOCAL',
+    deviceId,
   };
 
   const controller = new AbortController();
