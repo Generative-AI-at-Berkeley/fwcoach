@@ -1,6 +1,8 @@
 import {
   appendFileSync,
+  chmodSync,
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -11,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Harness } from '@fwcoach/contracts';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { normalize } from '../../normalize/normalizer.js';
 import type { Cursor, Observation } from '../types.js';
@@ -35,8 +37,16 @@ const ctx = {
   osVersion: '25.0.0',
 };
 
-async function collect(root: string, since?: Cursor) {
-  return new ClaudeCodeAdapter({ root }).collect({ since, signal });
+async function collect(root: string, since?: Cursor, chunkBytes?: number) {
+  return new ClaudeCodeAdapter({ root, ...(chunkBytes && { chunkBytes }) }).collect({
+    since,
+    signal,
+  });
+}
+
+function fakeLogger() {
+  const warn = vi.fn<(fields: object, msg: string) => void>();
+  return { warn, logger: { warn } as never };
 }
 
 describe('ClaudeCodeAdapter golden files', () => {
@@ -70,6 +80,12 @@ describe('ClaudeCodeAdapter', () => {
     return join(project, file);
   }
 
+  function emptyRoot(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'fwcoach-cc-'));
+    temps.push(dir);
+    return dir;
+  }
+
   it('detects an install by its projects folder', async () => {
     await expect(
       new ClaudeCodeAdapter({ root: join(FIXTURES, 'normal', 'claude') }).detect(),
@@ -78,6 +94,156 @@ describe('ClaudeCodeAdapter', () => {
       { installed: false, formats: [], warnings: [] },
     );
   });
+
+  it('reports no format and no warning for an empty projects folder', async () => {
+    const root = emptyRoot();
+    mkdirSync(join(root, 'projects'));
+    await expect(new ClaudeCodeAdapter({ root }).detect()).resolves.toEqual({
+      installed: true,
+      formats: [],
+      warnings: [],
+    });
+  });
+
+  it('warns on a projects folder in a layout it does not know', async () => {
+    const root = emptyRoot();
+    mkdirSync(join(root, 'projects', 'some-project', 'sessions'), { recursive: true });
+    writeFileSync(join(root, 'projects', 'some-project', 'sessions', 'a.db'), '');
+    const { warn, logger } = fakeLogger();
+    const result = await new ClaudeCodeAdapter({ root, logger }).detect();
+    expect(result.installed).toBe(true);
+    expect(result.formats).toEqual([]);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('not in the known layout');
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it.each(cases)('%s reads the same in tiny chunks as in one', async (name) => {
+    const root = join(FIXTURES, name, 'claude');
+    const once = (await collect(root)).observations;
+    for (const chunkBytes of [1, 3, 7, 64]) {
+      expect((await collect(root, undefined, chunkBytes)).observations, `${chunkBytes}`).toEqual(
+        once,
+      );
+    }
+  });
+
+  it('a cut at every byte, inside multi-byte characters and between \\r and \\n, changes nothing', async () => {
+    const whole = readFileSync(transcriptOf(join(FIXTURES, 'encoding', 'claude')));
+    // More bytes than characters: the fixture has multi-byte characters to cut through.
+    expect(whole.length).toBeGreaterThan(whole.toString('utf8').length);
+    const once = (await collect(join(FIXTURES, 'encoding', 'claude'))).observations;
+    for (let cut = 1; cut < whole.length; cut += 1) {
+      const root = copyCase('encoding');
+      const file = transcriptOf(root);
+      writeFileSync(file, whole.subarray(0, cut));
+      const first = await collect(root, undefined, 5);
+      appendFileSync(file, whole.subarray(cut));
+      const second = await collect(root, first.cursor, 5);
+      expect([...first.observations, ...second.observations], `cut at ${cut}`).toEqual(once);
+    }
+  });
+
+  it('decodes non-ASCII folder names whole', async () => {
+    const { observations } = await collect(join(FIXTURES, 'encoding', 'claude'), undefined, 1);
+    expect(new Set(observations.map((o) => o.repoName))).toEqual(new Set(['café-日本']));
+  });
+
+  it('reads CRLF line endings the same as LF', async () => {
+    const root = copyCase('encoding');
+    const crlf = (await collect(root)).observations;
+    const file = transcriptOf(root);
+    expect(readFileSync(file, 'utf8')).toContain('\r\n');
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\r\n', '\n'));
+    expect((await collect(root)).observations).toEqual(crlf);
+  });
+
+  it('counts malformed lines and warns once per file per pass, with no content', async () => {
+    const root = copyCase('encoding');
+    const { warn, logger } = fakeLogger();
+    const adapter = new ClaudeCodeAdapter({ root, logger, chunkBytes: 7 });
+    const first = await adapter.collect({ since: undefined, signal });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]?.[0]).toMatchObject({ malformed: 2 });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('CANARY');
+
+    // Nothing new: no second warning for lines already counted.
+    await adapter.collect({ since: first.cursor, signal });
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it('makes one sessionEnd when a process writes its exit record twice', async () => {
+    const { observations } = await collect(join(FIXTURES, 'encoding', 'claude'));
+    expect(observations.filter((o) => o.type === 'sessionEnd')).toHaveLength(1);
+  });
+
+  it('starts a file again when it was replaced by one of the same size', async () => {
+    const root = copyCase('normal');
+    const file = transcriptOf(root);
+    const first = await collect(root);
+    const original = readFileSync(file, 'utf8');
+    // Same length, different first record: a restored or synced copy of another file.
+    const replaced = original.replace(
+      '10000000-0000-4000-8000-0000000000',
+      '10000000-0000-4000-8000-9999999999',
+    );
+    expect(replaced).not.toBe(original);
+    expect(Buffer.byteLength(replaced)).toBe(Buffer.byteLength(original));
+    writeFileSync(file, replaced);
+    const second = await collect(root, first.cursor);
+    expect(second.observations).toEqual((await collect(root)).observations);
+    expect(second.observations.length).toBeGreaterThan(0);
+  });
+
+  it('starts a file again when it was replaced by a bigger one', async () => {
+    const root = copyCase('normal');
+    const file = transcriptOf(root);
+    const first = await collect(root);
+    const other = readFileSync(transcriptOf(join(FIXTURES, 'encoding', 'claude')));
+    writeFileSync(file, Buffer.concat([other, other, other, other, other, other]));
+    const second = await collect(root, first.cursor);
+    expect(second.observations).toEqual((await collect(root)).observations);
+  });
+
+  it('keeps reading a file that only grew', async () => {
+    const root = copyCase('normal');
+    const file = transcriptOf(root);
+    const whole = readFileSync(file);
+    writeFileSync(file, whole.subarray(0, whole.indexOf(0x0a) + 1));
+    const first = await collect(root);
+    appendFileSync(file, whole.subarray(whole.indexOf(0x0a) + 1));
+    const second = await collect(root, first.cursor);
+    expect([...first.observations, ...second.observations]).toEqual(
+      (await collect(root)).observations,
+    );
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'logs the error code and keeps the cursor when a transcript cannot be read',
+    async () => {
+      const root = copyCase('normal');
+      const file = transcriptOf(root);
+      const first = await collect(root);
+      appendFileSync(file, readFileSync(file));
+      chmodSync(file, 0o000);
+      const { warn, logger } = fakeLogger();
+      try {
+        const second = await new ClaudeCodeAdapter({ root, logger }).collect({
+          since: first.cursor,
+          signal,
+        });
+        expect(second.cursor).toEqual(first.cursor);
+        expect(second.observations).toEqual([]);
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({ code: 'EACCES' }),
+          expect.any(String),
+        );
+        expect(JSON.stringify(warn.mock.calls)).not.toContain(root);
+      } finally {
+        chmodSync(file, 0o644);
+      }
+    },
+  );
 
   it('reading in two passes with a saved cursor equals reading once, wherever the cut falls', async () => {
     const whole = readFileSync(transcriptOf(join(FIXTURES, 'normal', 'claude')));
