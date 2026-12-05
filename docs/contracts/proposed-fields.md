@@ -11,12 +11,13 @@ Status: **draft.** Not sent until AG-2 and AG-3 have added their rows below.
 
 ## Summary
 
-| Addition                     | Where                                       | Why                                                                       |
-| ---------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
-| `kiro`, `cursor-agent`       | new `source.ide` values                     | Two harnesses the pipeline cannot name today                              |
-| `is_subagent`, `subagent_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable           |
-| `credits`                    | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other |
-| `token_usage` for Kiro turns | existing event type, `data.tokens` left out | One event per completed turn, carrying credits                            |
+| Addition                     | Where                                       | Why                                                                                       |
+| ---------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `kiro`, `cursor-agent`       | new `source.ide` values                     | Two harnesses the pipeline cannot name today                                              |
+| `is_subagent`, `subagent_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable                           |
+| `credits`                    | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other                 |
+| `token_usage` for Kiro turns | existing event type, `data.tokens` left out | One event per completed turn, carrying credits                                            |
+| `skills`                     | `inventory_snapshot`                        | The v2 inventory has counts only. Skill adoption needs to know which skills are installed |
 
 A missing key means not measured, as in the payload document. We never send
 `0` for a value the harness does not record.
@@ -59,6 +60,24 @@ proposed. Events outside a subagent run leave both keys out.
 Where Kiro records it is in [docs/formats/kiro.md](../formats/kiro.md). Kiro
 also bills a small `auxiliary` amount per session outside any turn. That goes
 out as its own event with `source: "kiro:messages.jsonl#creditSplit.auxiliary"`.
+
+## `skills` (on `inventory_snapshot`)
+
+One entry per installed skill, rule or steering file for the event's harness,
+de-duplicated by content hash, so a skill copied into five repos appears once.
+Sent once a day and when the installed set changes.
+
+| Key            | Type          | Example                | Notes                               |
+| -------------- | ------------- | ---------------------- | ----------------------------------- |
+| `id`           | string        | `acme-plugin:review`   | `<plugin>:<name>` for plugin skills |
+| `name`         | string        | `review`               |                                     |
+| `scope`        | string        | `user`                 | `user`, `workspace` or `plugin`     |
+| `plugin`       | string / null | `acme-plugin`          | `null` outside a plugin             |
+| `content_hash` | string        | 64 hex characters      | SHA-256 of the definition file      |
+| `modified_at`  | RFC 3339      | `2026-11-20T10:00:00Z` | The file's modification time        |
+
+Never a path, a description or file contents. `data.inventory` keeps the v2
+counts unchanged.
 
 ## Full payload examples
 
