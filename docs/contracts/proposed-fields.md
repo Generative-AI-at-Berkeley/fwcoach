@@ -7,16 +7,16 @@ into theirs.
 Until accepted, these travel under `ext.fwcoach` (the format reserves `ext`
 for additions). Schema: `packages/contracts/src/proposed.ts`.
 
-Status: **ready to send, not yet sent.**
+Status: **draft.** Not sent until AG-2 and AG-3 have added their rows below.
 
 ## Summary
 
-| Addition                                          | Where                                       | Why                                                                       |
-| ------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
-| `kiro`, `cursor-agent`                            | new `source.ide` values                     | Two harnesses the pipeline cannot name today                              |
-| `parent_session_id`, `is_subagent`, `subagent_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable           |
-| `credits`                                         | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other |
-| `token_usage` for Kiro turns                      | existing event type, `data.tokens` left out | One event per completed turn, carrying credits                            |
+| Addition                     | Where                                       | Why                                                                       |
+| ---------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
+| `kiro`, `cursor-agent`       | new `source.ide` values                     | Two harnesses the pipeline cannot name today                              |
+| `is_subagent`, `subagent_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable           |
+| `credits`                    | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other |
+| `token_usage` for Kiro turns | existing event type, `data.tokens` left out | One event per completed turn, carrying credits                            |
 
 A missing key means not measured, as in the payload document. We never send
 `0` for a value the harness does not record.
@@ -29,20 +29,23 @@ A missing key means not measured, as in the payload document. We never send
 | `cursor-agent` | Cursor's command-line agent, not the IDE | Spec 6.2 reports IDE and agent as two harnesses |
 
 Until accepted, Cursor Agent events go out with `source.ide: "cursor"` and the
-real value in `ext.fwcoach.harness`. Kiro events go out with
-`source.ide: "kiro"`, since no accepted value fits.
+real value in `ext.fwcoach.harness`. Kiro has no accepted value to fall back
+to, and if the pipeline rejects an unknown `source.ide` those events are lost.
+So the collector holds Kiro events in its local buffer and does not upload them
+until Freshworks answers question 3 below. The mock ingest accepts `kiro`, so
+development and the demo are not blocked.
 
 ## Subagent link (every event emitted inside a subagent run)
 
-| Key                 | Type    | Notes                                        |
-| ------------------- | ------- | -------------------------------------------- |
-| `parent_session_id` | string  | The session that dispatched the subagent     |
-| `is_subagent`       | boolean | `true` on events from inside a subagent run  |
-| `subagent_id`       | string  | Stable per run, so its events group together |
+| Key           | Type    | Notes                                        |
+| ------------- | ------- | -------------------------------------------- |
+| `is_subagent` | boolean | `true` on events from inside a subagent run  |
+| `subagent_id` | string  | Stable per run, so its events group together |
 
 `session.session_id` on these events is the parent's ID, so the work counts
-toward the session the engineer started (ADR 0003). Events outside a subagent
-run leave all three keys out.
+toward the session the engineer started (ADR 0003). A separate
+`parent_session_id` would always equal `session.session_id`, so it is not
+proposed. Events outside a subagent run leave both keys out.
 
 ## `credits` (events from harnesses that bill in credits)
 
@@ -159,7 +162,6 @@ that sums tokens must treat this event as "not measured", never as zero.
   "ext": {
     "fwcoach": {
       "is_subagent": true,
-      "parent_session_id": "00000000-0000-4000-8000-000000000002",
       "subagent_id": "00000000-0000-4000-8000-0000000000d1"
     }
   }
