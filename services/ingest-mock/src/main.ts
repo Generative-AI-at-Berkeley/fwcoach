@@ -1,4 +1,3 @@
-import pg from 'pg';
 import { collectDefaultMetrics } from 'prom-client';
 
 import { buildApp } from './app.js';
@@ -6,17 +5,22 @@ import { loadConfig } from './config.js';
 import { buildMetricsApp, createMetrics } from './metrics.js';
 import { handleShutdown } from './shutdown.js';
 import { MemoryEventStore } from './store/memory-store.js';
+import { createPool } from './store/pool.js';
 import { PostgresEventStore } from './store/postgres-store.js';
 
 const config = loadConfig();
 const metrics = createMetrics();
 collectDefaultMetrics({ register: metrics.registry });
 
-// Postgres when configured (compose, CI's e2e), memory otherwise. A pool that
-// cannot connect fails fast, so a down database becomes a 503 the collector
-// retries instead of a request that hangs until the server timeout.
+// Postgres when configured (compose, CI's e2e), memory otherwise. The pool
+// logs through the app's logger. The closure reads `app` only when a
+// connection drops, which is after startup, so the app exists by then.
 const pool = config.databaseUrl
-  ? new pg.Pool({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5_000 })
+  ? createPool(config.databaseUrl, {
+      warn: (obj, msg) => {
+        app.log.warn(obj, msg);
+      },
+    })
   : undefined;
 const store = pool ? new PostgresEventStore(pool) : new MemoryEventStore();
 const app = buildApp({ store, metrics, timeouts: config.timeouts });

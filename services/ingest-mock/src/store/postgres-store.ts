@@ -42,6 +42,22 @@ export class PostgresEventStore implements EventStore {
   async store(deviceId: string, messages: readonly DeliveryMessage[]): Promise<StoreResult> {
     if (messages.length === 0) return { inserted: 0, duplicates: 0 };
     try {
+      return await this.write(deviceId, messages);
+    } catch (err) {
+      // 23514 here means a cached month's partition is gone: retention
+      // dropped it, or a test did. Forget those months and try once more,
+      // which recreates the partition. A second failure is real.
+      if (!isMissingPartition(err)) throw err;
+      for (const month of monthsOf(messages)) this.months.delete(month);
+      return await this.write(deviceId, messages);
+    }
+  }
+
+  private async write(
+    deviceId: string,
+    messages: readonly DeliveryMessage[],
+  ): Promise<StoreResult> {
+    try {
       await this.ensurePartitions(messages);
       const client = await this.pool.connect();
       try {
@@ -87,15 +103,13 @@ export class PostgresEventStore implements EventStore {
     }
   }
 
-  // Outside the upload's transaction, so the partition lock is released at
-  // once instead of being held while the batch is written.
+  // Outside the upload's transaction: each call is its own short transaction,
+  // so ensure_event_partitions' advisory lock (held "until the caller's
+  // transaction ends") is released at once, not held while a batch is written.
+  // The app rejects occurred_at outside its window first, so a batch cannot
+  // ask for more than about 14 months.
   private async ensurePartitions(messages: readonly DeliveryMessage[]): Promise<void> {
-    // UTC month: occurred_at may carry an offset, and partitions are UTC.
-    const missing = new Set(
-      messages
-        .map((m) => new Date(m.payload.occurred_at).toISOString().slice(0, 7))
-        .filter((m) => !this.months.has(m)),
-    );
+    const missing = monthsOf(messages).filter((m) => !this.months.has(m));
     for (const month of missing) {
       await this.pool.query('select app.ensure_event_partitions($1::date)', [`${month}-01`]);
       this.months.add(month);
@@ -120,6 +134,22 @@ const UNAVAILABLE_CODES = new Set([
   'ENOTFOUND',
   'EAI_AGAIN',
 ]);
+
+// UTC month (YYYY-MM): occurred_at may carry an offset, and partitions are UTC.
+function monthsOf(messages: readonly DeliveryMessage[]): string[] {
+  return [
+    ...new Set(messages.map((m) => new Date(m.payload.occurred_at).toISOString().slice(0, 7))),
+  ];
+}
+
+// Postgres reports a row with no partition to go to as a check violation.
+function isMissingPartition(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err as { code?: unknown }).code === '23514' &&
+    /no partition of relation/.test(err.message)
+  );
+}
 
 function isUnavailable(err: unknown): boolean {
   if (!(err instanceof Error)) return false;

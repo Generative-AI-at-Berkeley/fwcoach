@@ -60,6 +60,20 @@ nothing was committed and a retry is safe. A property test replays random
 batches from concurrent submitters and checks every distinct `msg_id` is
 stored exactly once.
 
+- The app rejects any record whose `occurred_at` is more than 13 months back
+  or more than a day ahead, before the store sees it. Each distinct month can
+  create a partition, so without the bound one upload could create dozens.
+- Partition creation runs as its own short statement, so
+  `ensure_event_partitions`' lock ("held until the caller's transaction
+  ends") is released at once. The migration comment predates that and is
+  not edited, since merged migrations are never edited.
+- The store caches months it knows exist. If one turns out to be gone
+  (retention dropped it), the insert fails with `23514`, the store forgets
+  those months and retries once, recreating the partition.
+- The pool has an `error` listener. Without one, Postgres dropping an idle
+  connection (restart, idle timeout) is an unhandled error and the process
+  exits.
+
 ### Event partitions
 
 `app.ensure_event_partitions(from_month date, months int)` creates the missing

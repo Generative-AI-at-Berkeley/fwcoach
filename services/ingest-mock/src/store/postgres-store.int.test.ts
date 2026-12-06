@@ -7,6 +7,7 @@ import fc from 'fast-check';
 import pg from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { createPool } from './pool.js';
 import { PostgresEventStore } from './postgres-store.js';
 import { StoreUnavailableError } from './types.js';
 
@@ -15,6 +16,8 @@ import { StoreUnavailableError } from './types.js';
 // IDs are fine here: the eventId() rule is for the collector, where IDs must
 // be stable across re-reads.
 const url = process.env['APP_DATABASE_URL'];
+// The owner, for the one test that drops a partition the way retention does.
+const ownerUrl = process.env['DATABASE_URL'];
 
 const require = createRequire(import.meta.url);
 const template = TelemetryEvent.parse(
@@ -109,6 +112,52 @@ describe.runIf(url)('PostgresEventStore', () => {
       await dead.end();
     }
   });
+
+  it('survives Postgres killing an idle connection: logs a warning, keeps serving', async () => {
+    const warnings: string[] = [];
+    const watched = createPool(url!, { warn: (_obj, msg) => warnings.push(msg) });
+    const killer = new pg.Pool({ connectionString: url, max: 1 });
+    try {
+      // Leave one connection idle in the pool, then terminate its backend, as
+      // a Postgres restart or idle timeout would. With no 'error' listener on
+      // the pool, Node would treat the resulting error as unhandled and the
+      // test process would crash here.
+      const client = await watched.connect();
+      const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+      client.release();
+      await killer.query('select pg_terminate_backend($1)', [rows[0]?.pid]);
+      await expect.poll(() => warnings.length, { timeout: 5_000 }).toBe(1);
+      expect(warnings[0]).toMatch(/idle Postgres connection closed/);
+      const after = new PostgresEventStore(watched);
+      expect(await after.store('dev_store_test', [message()])).toEqual({
+        inserted: 1,
+        duplicates: 0,
+      });
+    } finally {
+      await killer.end();
+      await watched.end();
+    }
+  });
+
+  it.runIf(ownerUrl)(
+    'recreates a cached month whose partition was dropped, instead of failing until restart',
+    async () => {
+      const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 });
+      const year = 2200 + Math.floor(Math.random() * 700);
+      try {
+        await store.store('dev_store_test', [message(`${year}-06-10T00:00:00Z`)]);
+        // As the retention job would. The store still has June cached.
+        await owner.query(`drop table app.event_${year}_06`);
+        expect(await store.store('dev_store_test', [message(`${year}-06-11T00:00:00Z`)])).toEqual({
+          inserted: 1,
+          duplicates: 0,
+        });
+      } finally {
+        await owner.query(`drop table if exists app.event_${year}_06`);
+        await owner.end();
+      }
+    },
+  );
 
   // The ticket's exactly-once proof: random batches, duplicated and dropped
   // records, replayed in random order from concurrent submitters. Whatever

@@ -188,6 +188,32 @@ describe('errors and probes', () => {
     expect(res.body).not.toContain('db-internal');
   });
 
+  it('rejects a record dated outside the window and still stores the rest of the batch', async () => {
+    const store = new MemoryEventStore();
+    // The fixture is dated 2026-10-07, inside the window from this clock.
+    const app = buildApp({ store, logger: false, now: () => new Date('2026-12-06T12:00:00Z') });
+    const future = {
+      ...event,
+      event_id: '11111111-1111-4111-8111-111111111111',
+      occurred_at: '2100-01-01T00:00:00Z',
+    };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: auth,
+      payload: encodeBatch([event, future], { agentVersion: '0.1.0' }),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      partialSuccess: {
+        rejectedLogRecords: 1,
+        errorMessage:
+          'record 1: occurred_at is outside the accepted window (13 months back to 1 day ahead)',
+      },
+    });
+    expect(store.messages.size).toBe(1);
+  });
+
   it('reports not ready when the store is down', async () => {
     const store = {
       kind: StoreKind.Postgres,

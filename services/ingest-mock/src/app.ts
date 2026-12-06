@@ -15,6 +15,7 @@ import { ServerTimeouts } from './config.js';
 import { createMetrics, observeRequests, RecordOutcome, type IngestMetrics } from './metrics.js';
 import { problem, useProblemHandlers } from './problem.js';
 import { StoreUnavailableError, type EventStore } from './store/types.js';
+import { outsideWindow } from './window.js';
 
 export interface AppOptions {
   store: EventStore;
@@ -28,6 +29,8 @@ export interface AppOptions {
   bodyLimit?: number;
   /** Defaults from config.ts when omitted. */
   timeouts?: ServerTimeouts;
+  /** The clock for the occurred_at window. Tests pass a fixed one. */
+  now?: () => Date;
 }
 
 // Long enough for a database restart, short enough that a laptop's
@@ -46,6 +49,7 @@ export function buildApp({
   metrics = createMetrics(),
   bodyLimit = 5 * 1024 * 1024,
   timeouts = ServerTimeouts.parse({}),
+  now = () => new Date(),
 }: AppOptions): FastifyInstance {
   const app = Fastify({
     logger: logger && {
@@ -89,7 +93,18 @@ export function buildApp({
     const parsed = OtlpLogsRequest.safeParse(request.body);
     if (!parsed.success) return problem(reply, 400, 'Body is not an OTLP JSON logs request.');
 
-    const decoded = decodeBatch(parsed.data);
+    // Out-of-window dates are rejected per record, before the store, because
+    // each distinct month can create a partition (see window.ts).
+    const at = now();
+    const decoded = decodeBatch(parsed.data).map((r) =>
+      r.ok && outsideWindow(r.message.payload.occurred_at, at)
+        ? {
+            ok: false as const,
+            index: r.index,
+            error: 'occurred_at is outside the accepted window (13 months back to 1 day ahead)',
+          }
+        : r,
+    );
     const accepted = decoded.flatMap((r) => (r.ok ? [r.message] : []));
     const rejected = decoded.filter((r) => !r.ok);
 
