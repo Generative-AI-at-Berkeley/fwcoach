@@ -26,6 +26,8 @@ export const FileState = z.object({
   f: z.string(),
   /** startTime of the last process exit turned into sessionEnd. */
   e: z.number().optional(),
+  /** Passes this file was held because a subagent's meta.json did not parse yet. */
+  w: z.number().int().positive().optional(),
   /** Tool calls still waiting for a result: id to [tool name, timestamp]. */
   p: z.record(z.string(), z.tuple([z.string(), z.string()])),
 });
@@ -47,6 +49,8 @@ export interface Parsed {
   observations: Observation[];
   /** Complete lines that were not a JSON object. Counted so format drift is visible. */
   malformed: number;
+  /** Names refused because they did not look like a name, for example a path. */
+  unsafeNames: number;
 }
 
 /**
@@ -58,6 +62,10 @@ export interface Parsed {
 export function parseLines(lines: readonly string[], state: FileState, ctx: ParseContext): Parsed {
   const observations: Observation[] = [];
   let malformed = 0;
+  let unsafeNames = 0;
+  const unsafe = () => {
+    unsafeNames += 1;
+  };
   for (const line of lines) {
     state.l += 1;
     if (line.trim() === '') continue;
@@ -72,12 +80,18 @@ export function parseLines(lines: readonly string[], state: FileState, ctx: Pars
       malformed += 1;
       continue;
     }
-    parseRecord(record, state, ctx, observations);
+    parseRecord(record, state, ctx, observations, unsafe);
   }
-  return { observations, malformed };
+  return { observations, malformed, unsafeNames };
 }
 
-function parseRecord(rec: Json, state: FileState, ctx: ParseContext, out: Observation[]): void {
+function parseRecord(
+  rec: Json,
+  state: FileState,
+  ctx: ParseContext,
+  out: Observation[],
+  onUnsafeName: () => void,
+): void {
   const timestamp = str(rec['timestamp']);
   const cwd = str(rec['cwd']);
   const folder = cwd === undefined ? undefined : folderName(cwd);
@@ -111,8 +125,13 @@ function parseRecord(rec: Json, state: FileState, ctx: ParseContext, out: Observ
     onAssistant(message['content'], timestamp, state.p);
   }
   if (rec['type'] === RecordType.User && isTime(timestamp)) {
-    out.push(...onUser(rec, message['content'], timestamp, state.p, ctx.agentType, base));
+    out.push(
+      ...onUser(rec, message['content'], timestamp, state.p, ctx.agentType, base, onUnsafeName),
+    );
   }
+
+  // The process that made these calls has exited, so their results never come.
+  if (rec['type'] === RecordType.CostState) state.p = {};
 
   if (rec['type'] === RecordType.CostState && state.t !== undefined) {
     // A process exit record. A resumed session has one per process, and one

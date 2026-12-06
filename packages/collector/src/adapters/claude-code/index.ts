@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -108,16 +107,26 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const { size } = await stat(file.path);
     const state = await resumeFrom(file.path, saved, size);
     if (state.o === size) return state;
+    const agents = await this.agentTypes(file.project, file.sessionId);
+    // A meta.json still being written: hold the file for a pass rather than
+    // send its agents as unknown for good. Bounded, so a broken file cannot stall it.
+    if (agents.unreadable && (state.w ?? 0) < MAX_META_WAITS) {
+      state.w = (state.w ?? 0) + 1;
+      return state;
+    }
+    delete state.w;
     const found: Observation[] = [];
     let malformed = 0;
+    let unsafeNames = 0;
     for await (const chunk of readCompleteLines(file.path, state.o, this.chunkBytes)) {
       // Skipped lines still count, so line numbers match a full read.
       state.l += chunk.oversized;
       const parsed = parseLines(chunk.lines, state, {
         sessionId: file.sessionId,
-        agentType: (agentId) => this.agentType(file.project, file.sessionId, agentId),
+        agentType: (agentId) => agents.types.get(agentId),
       });
       malformed += chunk.oversized + parsed.malformed;
+      unsafeNames += parsed.unsafeNames;
       // A loop, not push(...parsed): a long transcript would overflow the argument limit.
       for (const observation of parsed.observations) found.push(observation);
       state.o = chunk.end;
@@ -127,6 +136,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       this.logger?.warn(
         { harness: this.harness, session: safeId(file.sessionId), malformed },
         'skipped malformed Claude Code transcript lines',
+      );
+    }
+    if (unsafeNames > 0) {
+      this.logger?.warn(
+        { harness: this.harness, session: safeId(file.sessionId), unsafeNames },
+        'skipped Claude Code command names that are not plain names',
       );
     }
     for (const observation of found) out.push(observation);
@@ -152,15 +167,53 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     return found.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   }
 
-  private agentType(project: string, sessionId: string, agentId: string): string | undefined {
-    if (!SAFE_ID.test(sessionId) || !SAFE_ID.test(agentId)) return undefined;
-    const meta = join(this.projects, project, sessionId, 'subagents', `agent-${agentId}.meta.json`);
+  /**
+   * agentType for every subagent run of a session, from `<sessionId>/subagents/
+   * agent-<agentId>.meta.json`, so the Agent tool's input is never read. A
+   * file that does not parse may be mid write, so it is tried again shortly.
+   * `unreadable` says one still failed.
+   */
+  private async agentTypes(project: string, sessionId: string): Promise<AgentTypes> {
+    const types = new Map<string, string>();
+    if (!SAFE_ID.test(sessionId)) return { types, unreadable: false };
+    const dir = join(this.projects, project, sessionId, 'subagents');
+    let unreadable = false;
+    for (const entry of await listDir(dir)) {
+      const agentId = /^agent-(.+)\.meta\.json$/.exec(entry.name)?.[1];
+      if (!entry.isFile() || agentId === undefined || !SAFE_ID.test(agentId)) continue;
+      const meta = await readAgentType(join(dir, entry.name));
+      if (meta.unreadable) unreadable = true;
+      else if (meta.type !== undefined) types.set(agentId, meta.type);
+    }
+    return { types, unreadable };
+  }
+}
+
+interface AgentTypes {
+  types: Map<string, string>;
+  unreadable: boolean;
+}
+
+// Tries per meta.json per pass, and passes a transcript is held for one.
+const META_TRIES = 3;
+const META_RETRY_MS = 50;
+const MAX_META_WAITS = 5;
+
+async function readAgentType(path: string): Promise<{ type?: string; unreadable?: true }> {
+  for (let attempt = 1; ; attempt += 1) {
+    let text: string;
     try {
-      const parsed: unknown = JSON.parse(readFileSync(meta, 'utf8'));
-      const type = (parsed as { agentType?: unknown }).agentType;
-      return typeof type === 'string' ? type : undefined;
+      text = await readFile(path, 'utf8');
     } catch {
-      return undefined;
+      // Gone or not readable: no agentType to wait for.
+      return {};
+    }
+    try {
+      const type = (JSON.parse(text) as { agentType?: unknown } | null)?.agentType;
+      return typeof type === 'string' ? { type } : {};
+    } catch {
+      if (attempt >= META_TRIES) return { unreadable: true };
+      await new Promise((resolve) => setTimeout(resolve, META_RETRY_MS));
     }
   }
 }

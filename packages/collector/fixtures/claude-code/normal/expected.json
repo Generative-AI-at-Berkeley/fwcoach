@@ -132,8 +132,6 @@
     "data": {
       "tool": {
         "name": "Read",
-        "failure_type": "error",
-        "is_interrupt": false,
         "duration_ms": 0
       }
     }
