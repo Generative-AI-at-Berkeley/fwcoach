@@ -107,6 +107,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const { size } = await stat(file.path);
     const state = await resumeFrom(file.path, saved, size);
     if (state.o === size) return state;
+    // Decided on the first read and kept, so a resumed read never changes a run's session.
+    if (state.o === 0 && file.orphan) state.x = 1;
     const agents = await this.agentTypes(file.project, file.sessionId);
     // A meta.json still being written: hold the file for a pass rather than
     // send its agents as unknown for good. Bounded, so a broken file cannot stall it.
@@ -122,7 +124,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       // Skipped lines still count, so line numbers match a full read.
       state.l += chunk.oversized;
       const parsed = parseLines(chunk.lines, state, {
-        sessionId: file.sessionId,
+        ...sessionOf(file, state.x === 1),
         agentType: (agentId) => agents.types.get(agentId),
       });
       malformed += chunk.oversized + parsed.malformed;
@@ -148,20 +150,41 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     return state;
   }
 
-  /** Every `<project>/<sessionId>.jsonl`, sorted so output order is stable. */
+  /**
+   * Every `<project>/<sessionId>.jsonl`, and every subagent run under
+   * `<project>/<sessionId>/subagents/`, sorted so output order is stable.
+   */
   private async transcripts(): Promise<Transcript[]> {
     const found: Transcript[] = [];
     for (const project of await listDir(this.projects)) {
       if (!project.isDirectory()) continue;
-      for (const entry of await listDir(join(this.projects, project.name))) {
-        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
-        const sessionId = entry.name.slice(0, -'.jsonl'.length);
-        found.push({
-          key: `${project.name}/${entry.name}`,
-          path: join(this.projects, project.name, entry.name),
-          project: project.name,
-          sessionId,
-        });
+      const dir = join(this.projects, project.name);
+      const entries = await listDir(dir);
+      const parents = new Set(entries.filter((e) => e.isFile()).map((e) => e.name));
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+          const sessionId = entry.name.slice(0, -'.jsonl'.length);
+          found.push({
+            key: `${project.name}/${entry.name}`,
+            path: join(dir, entry.name),
+            project: project.name,
+            sessionId,
+          });
+        }
+        if (!entry.isDirectory()) continue;
+        const runs = join(dir, entry.name, 'subagents');
+        for (const run of await listDir(runs)) {
+          const agentId = /^agent-(.+)\.jsonl$/.exec(run.name)?.[1];
+          if (!run.isFile() || agentId === undefined) continue;
+          found.push({
+            key: `${project.name}/${entry.name}/subagents/${run.name}`,
+            path: join(runs, run.name),
+            project: project.name,
+            sessionId: entry.name,
+            agentId,
+            orphan: !parents.has(`${entry.name}.jsonl`),
+          });
+        }
       }
     }
     return found.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -222,7 +245,32 @@ interface Transcript {
   key: string;
   path: string;
   project: string;
+  /** The parent session: the file name, or the folder a subagent run sits in. */
   sessionId: string;
+  agentId?: string;
+  /** A subagent run with no parent transcript next to it. */
+  orphan?: boolean;
+}
+
+/**
+ * Which session a file's events belong to (ADR 0003). A subagent's events
+ * roll into the parent's session. An orphan is its own session, named after
+ * the parent ID it claims and its run, so it is never merged into the parent.
+ */
+function sessionOf(file: Transcript, orphan: boolean) {
+  if (file.agentId === undefined) return { sessionId: file.sessionId, scope: [file.sessionId] };
+  const scope = [file.sessionId, file.agentId];
+  return orphan
+    ? {
+        sessionId: `${file.sessionId}:agent-${file.agentId}`,
+        scope,
+        subagent: { subagentId: file.agentId, orphan: true as const },
+      }
+    : {
+        sessionId: file.sessionId,
+        scope,
+        subagent: { parentSessionId: file.sessionId, subagentId: file.agentId },
+      };
 }
 
 /**
