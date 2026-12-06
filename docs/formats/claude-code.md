@@ -2,6 +2,8 @@
 
 - Versions observed: Claude Code 2.1.332 and 2.1.336 (CLI entrypoint), macOS 26 (darwin 25)
 - Last verified: 2026-12-04 by the AG-2 owner, against two interactive sessions and two `claude -p` probe sessions run for this doc. One probe called a subagent, the Skill tool and a failing Read. The other ran a plugin skill as a slash command.
+- Built and checked end to end on 2026-12-04: a fresh `claude -p` session with a subagent, a skill and tool calls went through `fwcoach run --dry-run` and into ingest-mock. All 304 events from the install passed the schemas, and a replay was stored as 304 duplicates.
+- Re-checked after review on 2026-12-05, in process only (ingest-mock was not running): the adapter read 8 local transcripts into 598 events, all valid against the schemas. A second pass from the saved cursor produced none. The two repeated exit records each became one `sessionEnd`. Drift flagged only `user.queueSkipAttachments`.
 - Not yet observed: a nested subagent (`spawnDepth` above 1), an orphan subagent in the wild, an IDE entrypoint. See [Unknown](#unknown).
 
 Structure and field names only. Nothing here was copied from a real session.
@@ -73,7 +75,7 @@ Only these. Everything else in a record is left alone.
 | `promptId`                                     | `session.prompt_id`              | On `user` records                              | Groups the records of one user turn.                                                                                                                                                                                                                                                                     |
 | `isSidechain`, `agentId`                       | subagent link                    | Subagent files                                 | `true` and the file's `agentId` on every record of a subagent file.                                                                                                                                                                                                                                      |
 | `message.id`, `requestId`                      | `token_usage` `generation.id`    | On `assistant`                                 | One API response spans several records. `token_usage` keys on `message.id`, not `uuid`. See below.                                                                                                                                                                                                       |
-| `message.usage.iterations`                     | `token_usage` `loop_count`       | On `assistant` with `usage`                    | An array with one usage object per server-side iteration. `loop_count` is its length. Length 1 on all 410 records checked.                                                                                                                                                                               |
+| `message.usage.iterations`                     | `token_usage` `loop_count`       | On `assistant` with `usage`                    | An array with one usage object per server-side iteration. `loop_count` is its length. Length 1 on every local record checked (539 entries).                                                                                                                                                              |
 | `message.model`                                | `model.name`                     | On `assistant`                                 |                                                                                                                                                                                                                                                                                                          |
 | `message.usage.*`                              | `token_usage` `tokens`           | On `assistant`                                 | See [Tokens](#tokens-and-credits).                                                                                                                                                                                                                                                                       |
 | `message.content[].type`, `.id`, `.name`       | tool call                        | On `tool_use` blocks                           | Name only. `input` holds commands, paths and file contents. Never read, except below.                                                                                                                                                                                                                    |
@@ -198,9 +200,9 @@ Claude Code reports tokens. No credits.
   one usage object (`input_tokens`, `output_tokens`, the two cache classes and
   `type: "message"`) per server-side iteration. It had length 1 on all 539
   entries in the local transcripts. Without the array, the record was one
-  request, so `loop_count` is 1. `generation.status` is `completed` when the record reports at least one
-  token class and `no-data` when it reports none. A missing class is left
-  out of `tokens`, never zero.
+  request, so `loop_count` is 1. `generation.status` is `completed` when the
+  record reports at least one token class and `no-data` when it reports none.
+  A missing class is left out of `tokens`, never zero.
 - **`<synthetic>` replies.** Claude Code writes an `assistant` record with
   `message.model` `<synthetic>` and zeroed `usage` for a reply it made up
   locally, for example after an API error. No request was sent, so it makes
@@ -209,8 +211,8 @@ Claude Code reports tokens. No credits.
 - **Parent totals exclude subagents.** The subagent's usage is only in its own
   file. In the probe, `cost-state` equalled parent plus subagent on all four
   classes, to the token.
-- **`cost-state` is Claude Code's own usage report**, written as the last
-  record when the process exits: `modelUsage.<model>.{inputTokens,
+- **`cost-state` is Claude Code's own usage report**, written when the
+  process exits, usually as the last record: `modelUsage.<model>.{inputTokens,
 outputTokens, cacheReadInputTokens, cacheCreationInputTokens,
 costUSD}`, plus `totalDuration` in ms. It covers the whole process: parent,
   subagents, and side requests that appear in no transcript (a Haiku request
@@ -252,6 +254,55 @@ How `artifact.resolved` and `invocation.source` are filled on
 | `agent_invoked`                      | `tool`              | `true` when `agentType` was read from `.meta.json`, otherwise `false`           |
 
 `source` is decided by which record the event came from, not by a field.
+
+## What the adapter emits
+
+`packages/collector/src/adapters/claude-code/`. Every event ID is
+`eventId('claude-code', type, ...sourceKey)`. What each event's `sourceKey`
+is built from is in [Event identity](#event-identity).
+
+| Event             | From                                                                | Data                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionStart`    | First record with a `timestamp`                                     | Nothing. Not emitted for a subagent that has a parent.                                                                                                                                       |
+| `sessionEnd`      | Each `cost-state` with a new `startTime` (one per process exit)     | `duration_s` from that process's `totalDuration`. `occurred_at` is the last record's timestamp. A resumed session has one per process.                                                       |
+| `token_usage`     | First `assistant` record of each `message.id`, except `<synthetic>` | `input`, `output`, `cache_read`, `cache_write`, each only if reported. None reported: `status: "no-data"` and `tokens: {}`. `loop_count` is the length of `usage.iterations`.                |
+| `postToolUse`     | A successful `tool_result`                                          | Tool name and duration. `artifacts: []`.                                                                                                                                                     |
+| `tool_failed`     | `is_error: true`, or a Bash `toolUseResult.interrupted: true`       | Tool name and duration. `failure_type` (`interrupt`) and `is_interrupt` only when `toolUseResult.interrupted` is recorded. See [Tool failures](#tool-failures).                              |
+| `command_invoked` | A typed slash command, or a Skill tool result                       | `type: "commands"`, `source: "typed"`, or `type: "skills"`, `source: "tool"`, with `plugin` from the ID prefix. An unsafe typed name is skipped. An unsafe skill name goes out as `unknown`. |
+| `agent_invoked`   | An `Agent` or `Task` tool result                                    | Agent type from `meta.json`, `unknown` if unreadable. `subagent` (duration, `resolvedModel`, status) only for a foreground run. See [Invocations](#invocations) for `resolved` and `source`. |
+
+Subagent events carry `ext.fwcoach.{is_subagent, parent_session_id,
+subagent_id}` and the parent's `session_id`. An orphan's session is
+`<claimed parent id>:agent-<agentId>`, with `orphan: true` and no
+`parent_session_id`. Orphan status is decided on the file's first read and
+kept in the cursor.
+
+The cursor has one entry per file, keyed by its path under `projects/`. It
+holds the byte offset, the line count, a hash of the file's first bytes, the
+last timestamp and folder name, the `startTime` of the last process exit,
+tool calls waiting for a result, the last `message.id` counted, the orphan
+flag, and how many passes the file was held for a `meta.json`. It never
+leaves the machine.
+
+**Drift.** `drift.ts` checks the record type of every line against the
+[Record types](#record-types) table. It checks field names only on the
+records the adapter reads, `user`, `assistant`, `system` and `cost-state`,
+plus the keys of `message.usage`. Fields of other record types are not
+checked. Unknown types and fields, and complete lines that are not JSON, are
+counted (`adapter.drift()`) and skipped. Parsing carries on with the rest of
+the file. The first sighting of each name logs one warning, and the count of
+malformed lines is logged once per file per pass. How names are bucketed and
+capped, and that counts are cumulative, is under [Record types](#record-types).
+The live run flagged `user.queueSkipAttachments`, new since this doc was first
+written. It is not read and stays counted until we know what it is.
+
+**Reconciliation.** `tokens.test.ts` compares per-session totals, with
+subagents inside their parent, against `cost-state` or the hand-checked
+`fixtures/claude-code/tokens.json`, and reports each class more than 1% off.
+It also fails if a case produces a different set of sessions than
+`tokens.json` lists. On this install, both probe sessions and the fresh e2e
+session matched `cost-state` exactly. The one interactive session with side
+requests did not, as expected.
 
 ## Safe reading
 
@@ -296,13 +347,15 @@ How `artifact.resolved` and `invocation.source` are filled on
   it does, a typed `command_invoked` says `resolved: true` for a command that
   does not exist.
 - Whether a resumed process restores the earlier process's totals into its
-  `cost-state`. Only same-process duplicates were seen, never two different
-  `startTime` values in one file. If it does, summing `duration_s` over a
-  session's `sessionEnd` events counts the first process twice.
+  `cost-state`. The second `cost-state` seen in a file always had the first
+  one's `startTime` and equal totals, so it was the same process writing
+  twice, not a resume. Two different `startTime` values in one file were
+  never seen. If a resumed process does carry totals over, summing
+  `duration_s` over a session's `sessionEnd` events counts the first process
+  twice. Reconciliation uses the last `cost-state`.
 - How an interrupted tool call is recorded. No `interrupted: true` was seen.
 - `failure_type` other than `interrupt`. Claude Code keeps the reason only in
   error text, which is never read.
-
 - Whether `cleanupPeriodDays` removes `<sessionId>/subagents/` along with the
   transcript. This decides how common orphans are.
 - A false orphan. If the parent transcript is cleaned up and the collector's
@@ -315,5 +368,7 @@ How `artifact.resolved` and `invocation.source` are filled on
 - Nested subagents (`spawnDepth` 2). The probe only reached depth 1.
 - How an IDE session (`entrypoint` other than `cli`) differs. Only the CLI was
   tested.
-- Whether a synchronous Agent call's result still carries token totals. The
-  2.1.336 probe ran the subagent in the background (`isAsync: true`).
+- Whether a synchronous Agent call's result still carries token totals. Every
+  `claude -p` probe on 2.1.336 ran the subagent in the background
+  (`isAsync: true`), even when asked to wait.
+- What `user.queueSkipAttachments` means. Counted as drift.

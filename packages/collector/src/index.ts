@@ -8,6 +8,7 @@ export type {
   HarnessAdapter,
   Observation,
 } from './adapters/types.js';
+export { ClaudeCodeAdapter, type ClaudeCodeOptions } from './adapters/claude-code/index.js';
 export { defaultAdapters } from './adapters/registry.js';
 export type { EventBuffer, BufferStats } from './buffer/types.js';
 export { MemoryBuffer } from './buffer/memory-buffer.js';
