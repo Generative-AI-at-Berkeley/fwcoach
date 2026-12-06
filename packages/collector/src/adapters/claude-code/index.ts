@@ -158,7 +158,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (unsafeNames > 0) {
       this.logger?.warn(
         { harness: this.harness, session: safeId(file.sessionId), unsafeNames },
-        'skipped Claude Code command names that are not plain names',
+        'refused Claude Code command or skill names that are not plain names',
       );
     }
     for (const observation of found) out.push(observation);

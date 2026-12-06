@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   cpSync,
   mkdirSync,
@@ -15,6 +16,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { normalize } from '../../normalize/normalizer.js';
 import { applyPolicy, ContentLevel } from '../../policy/content-level.js';
+import { DriftCounter } from './drift.js';
 import { ClaudeCodeAdapter } from './index.js';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', '..', 'fixtures', 'claude-code');
@@ -57,6 +59,25 @@ describe('privacy', () => {
     for (const event of events) expect(applyPolicy(event, ContentLevel.L1).action).toBe('send');
   });
 
+  it('sends unknown for a skill name that is free text or a path', async () => {
+    const root = join(FIXTURES, 'skill', 'claude');
+    const warn = vi.fn();
+    const { observations } = await new ClaudeCodeAdapter({ root, logger: { warn } }).collect({
+      since: undefined,
+      signal,
+    });
+    const skills = observations
+      .filter((o) => o.msg === 'skill invoked')
+      .map((o) => o.data['artifact'] as { name: string; plugin?: string });
+    expect(skills.map((s) => s.name)).toEqual(['example-plugin:review', 'unknown', 'unknown']);
+    expect(skills.map((s) => s.plugin)).toEqual(['example-plugin', undefined, undefined]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ unsafeNames: 2 }),
+      expect.any(String),
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('CANARY');
+  });
+
   it('would notice a leak: the fixtures do contain the marker', () => {
     expect(readFileSync(join(NORMAL, NORMAL_FILE), 'utf8')).toContain('CANARY');
   });
@@ -96,6 +117,7 @@ describe('format drift', () => {
       unknownRecordTypes: 1,
       unknownFields: 7,
       unparsableLines: 1,
+      namesDropped: 0,
       names: {
         'field:user.futureField': 1,
         'record:future-record': 1,
@@ -118,39 +140,111 @@ describe('format drift', () => {
       unknownRecordTypes: 0,
       unknownFields: 0,
       unparsableLines: 0,
+      namesDropped: 0,
       names: {},
     });
   });
+
+  it('never turns a transcript value into a drift name', () => {
+    const warn = vi.fn();
+    const drift = new DriftCounter(warn);
+    drift.check('CANARY /Users/someone/secret', ['type']);
+    drift.check('Assistant', ['type']);
+    drift.check('x'.repeat(65), ['type']);
+    drift.check(42, ['type']);
+    drift.check('user', ['type', 'CANARY key with spaces', 'ok_key', '../CANARY']);
+    expect(drift.snapshot().names).toEqual({
+      'record:(other)': 3,
+      'record:(none)': 1,
+      'field:user.(other)': 2,
+      'field:user.ok_key': 1,
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('CANARY');
+  });
+
+  it('counts names past the cap instead of dropping them silently', () => {
+    const drift = new DriftCounter();
+    for (let i = 0; i < 210; i++) drift.check(`future-${i}`, []);
+    drift.check('future-205', []);
+    const counts = drift.snapshot();
+    expect(Object.keys(counts.names)).toHaveLength(200);
+    expect(counts.namesDropped).toBe(11);
+    expect(counts.unknownRecordTypes).toBe(211);
+  });
+
+  it('keeps counts cumulative across passes', async () => {
+    const adapter = new ClaudeCodeAdapter({ root: join(FIXTURES, 'encoding', 'claude') });
+    await adapter.collect({ since: undefined, signal });
+    const first = adapter.drift();
+    await adapter.collect({ since: undefined, signal });
+    expect(adapter.drift().unparsableLines).toBe(first.unparsableLines * 2);
+  });
 });
 
-describe('performance', () => {
-  it('parses 500 sessions, with subagents, in under 2 seconds cold', async () => {
-    const root = temp();
-    const text = readFileSync(join(NORMAL, NORMAL_FILE), 'utf8');
-    const sub = join(
-      FIXTURES,
-      'subagent',
-      'claude',
-      'projects',
-      '-home-dev-CANARY-dir-example-repo',
-    );
-    for (let i = 0; i < 500; i++) {
-      const dir = join(root, 'projects', `p${i % 20}`);
-      mkdirSync(dir, { recursive: true });
-      const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
-      writeFileSync(join(dir, `${id}.jsonl`), text.replaceAll('0000000000c1', id.slice(-12)));
-      if (i % 5 === 0)
-        cpSync(join(sub, '00000000-0000-4000-8000-0000000000c2'), join(dir, id), {
-          recursive: true,
-        });
+/** 500 sessions, one in five with a subagent run. */
+function corpus(): string {
+  const root = temp();
+  const text = readFileSync(join(NORMAL, NORMAL_FILE), 'utf8');
+  const sub = join(FIXTURES, 'subagent', 'claude', 'projects', '-home-dev-CANARY-dir-example-repo');
+  for (let i = 0; i < 500; i++) {
+    const dir = join(root, 'projects', `p${i % 20}`);
+    mkdirSync(dir, { recursive: true });
+    const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+    writeFileSync(join(dir, `${id}.jsonl`), text.replaceAll('0000000000c1', id.slice(-12)));
+    if (i % 5 === 0)
+      cpSync(join(sub, '00000000-0000-4000-8000-0000000000c2'), join(dir, id), {
+        recursive: true,
+      });
+  }
+  return root;
+}
+
+/**
+ * Files just written sit in the OS page cache, so a timing taken right after
+ * writing them measures memory, not the disk. This drops the cache first.
+ * It needs root, which is why the timed test only runs on request.
+ */
+function dropPageCache(): void {
+  try {
+    if (process.platform === 'linux') {
+      execFileSync('sync');
+      writeFileSync('/proc/sys/vm/drop_caches', '3');
+    } else if (process.platform === 'darwin') {
+      execFileSync('purge');
+    } else {
+      throw new Error(`unsupported platform ${process.platform}`);
     }
+  } catch (error) {
+    throw new Error(
+      'Could not drop the OS page cache, so the run would not be cold. Run with FWCOACH_PERF=1 as root on Linux, or under sudo on macOS.',
+      { cause: error },
+    );
+  }
+}
 
+async function firstPass(root: string) {
+  const adapter = new ClaudeCodeAdapter({ root });
+  const { observations } = await adapter.collect({ since: undefined, signal });
+  return observations.map((o) => normalize(o, ctx));
+}
+
+// Timings on shared CI runners under --coverage are noise, so CI only checks
+// the corpus parses. The 2 second budget is checked on request:
+//   sudo FWCOACH_PERF=1 pnpm vitest run --project unit quality
+const PERF = process.env['FWCOACH_PERF'] === '1';
+
+describe('performance', () => {
+  it('parses 500 sessions with subagents on a first pass', { timeout: 60_000 }, async () => {
+    const events = await firstPass(corpus());
+    expect(events.length).toBeGreaterThan(500 * 10);
+  });
+
+  it.runIf(PERF)('parses 500 sessions in under 2 seconds from a cold cache', async () => {
+    const root = corpus();
+    dropPageCache();
     const started = performance.now();
-    const adapter = new ClaudeCodeAdapter({ root });
-    const { observations } = await adapter.collect({ since: undefined, signal });
-    const events = observations.map((o) => normalize(o, ctx));
+    const events = await firstPass(root);
     const elapsed = performance.now() - started;
-
     expect(events.length).toBeGreaterThan(500 * 10);
     expect(elapsed).toBeLessThan(2000);
   });

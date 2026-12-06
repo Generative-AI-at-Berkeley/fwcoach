@@ -47,7 +47,17 @@ does with each:
 
 Not every type appears in every file: `cost-state` is missing from a session
 still running, and `system` appeared in one of four files. Anything not in
-this table is counted as drift.
+this table is counted as drift (`drift.ts`):
+
+- A record type that is not a short identifier (`^[a-z][\w-]{0,63}$`) is
+  counted as `record:(other)`, and a field key that is not one as
+  `field:<scope>.(other)`. A corrupt line can put any text in either, and
+  drift names go to logs and the heartbeat, so a transcript value is never a
+  name.
+- Up to 200 names are kept. Sightings past that are counted in
+  `namesDropped` and still in the totals.
+- Every count is cumulative since the adapter started and only grows. AG-1
+  diffs two heartbeat snapshots to get drift per interval.
 
 ## Fields we read
 
@@ -220,7 +230,10 @@ costUSD}`, plus `totalDuration` in ms. It covers the whole process: parent,
 "Skill"`, then a tool result whose `toolUseResult` is `{commandName,
 success}`. `commandName` is the skill ID, `<plugin>:<skill>` for a plugin
   skill (for example `acme-plugin:review`) and the bare name for a
-  user skill.
+  user skill. It is whatever the model passed, so a failed call can hold free
+  text or a path. Only `^[\w.-]{1,128}(:[\w.-]{1,128})?$` is sent. Anything
+  else goes out as `unknown` with no `plugin`, and is counted in a warning
+  that never includes it.
 - **Typed by the user** as a slash command: a `user` record whose string
   content starts with `<command-message>` and has
   `<command-name>/<plugin>:<skill></command-name>`. Built-in commands use the

@@ -27,6 +27,9 @@
     // TODO(BE-4): the price book over the price_book table.
     "services/api/src/pricing/price-book.ts",
   ],
+  // macOS system tools, not npm packages. The Claude Code perf test calls
+  // purge to drop the page cache before a timed cold read.
+  "ignoreBinaries": ["purge"],
   "ignoreIssues": {
     // TODO(BE-1): the retention job reads this. ADR 0006 and the retention
     // runbook name it as the one place the period is set.
