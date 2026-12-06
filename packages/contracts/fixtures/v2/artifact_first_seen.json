@@ -1,0 +1,50 @@
+{
+  "schema": "fw.ai_builder.event",
+  "schema_version": "2.0",
+  "event_id": "e2a4c6b8-3d5f-4a71-8c9e-0b1d2f3a4c65",
+  "event_type": "artifact_first_seen",
+  "occurred_at": "2026-10-07T11:41:04.000Z",
+  "sent_at": "2026-10-07T11:45:02.118Z",
+  "msg": "artifact first seen: example-rule",
+  "source": {
+    "agent_version": "0.1.0",
+    "hook_version": 6,
+    "ide": "cursor",
+    "ide_version": "3.17.21",
+    "surface": null
+  },
+  "device": {
+    "device_id": "dev_SYNTHETIC0001",
+    "machine_id": null,
+    "os": "darwin",
+    "os_version": "25.5.0"
+  },
+  "session": {
+    "conversation_id": "00000000-0000-4000-8000-000000000002",
+    "prompt_id": null,
+    "session_id": "00000000-0000-4000-8000-000000000002",
+    "source": null
+  },
+  "model": {
+    "id": null,
+    "name": "default",
+    "resolved": "default",
+    "session": null
+  },
+  "repo": {
+    "name": "example-repo"
+  },
+  "pdlc": {
+    "active": false
+  },
+  "data": {
+    "artifact": {
+      "bu": "example-team",
+      "name": "example-rule",
+      "scope": "user",
+      "type": "rule",
+      "version": "3.1"
+    }
+  },
+  "ext": {}
+}
