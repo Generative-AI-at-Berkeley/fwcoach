@@ -1,0 +1,52 @@
+{
+  "schema": "fw.ai_builder.event",
+  "schema_version": "2.0",
+  "event_id": "8a2d4f61-0c3b-4e9a-b5d7-6e1f2a3c4b58",
+  "event_type": "command_invoked",
+  "occurred_at": "2026-10-07T11:40:21.000Z",
+  "sent_at": "2026-10-07T11:45:02.118Z",
+  "msg": "command invoked: example-command",
+  "source": {
+    "agent_version": "0.1.0",
+    "hook_version": 6,
+    "ide": "claude-code",
+    "ide_version": null,
+    "surface": null
+  },
+  "device": {
+    "device_id": "dev_SYNTHETIC0001",
+    "machine_id": null,
+    "os": "darwin",
+    "os_version": "25.5.0"
+  },
+  "session": {
+    "conversation_id": null,
+    "prompt_id": "00000000-0000-4000-8000-0000000000a1",
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "source": null
+  },
+  "model": {
+    "id": null,
+    "name": null,
+    "resolved": null,
+    "session": null
+  },
+  "repo": {
+    "name": "example-repo"
+  },
+  "pdlc": {
+    "active": false
+  },
+  "data": {
+    "artifact": {
+      "name": "example-command",
+      "plugin": "example-plugin",
+      "resolved": true,
+      "type": "commands"
+    },
+    "invocation": {
+      "source": "typed"
+    }
+  },
+  "ext": {}
+}
