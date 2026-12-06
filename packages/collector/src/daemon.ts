@@ -6,7 +6,7 @@ import type { HarnessAdapter, Observation } from './adapters/types.js';
 import type { EventBuffer } from './buffer/types.js';
 import type { CollectorConfig } from './config.js';
 import type { Logger } from './logger.js';
-import { normalize } from './normalize/normalizer.js';
+import { normalize, NormalizeError } from './normalize/normalizer.js';
 import { applyPolicy } from './policy/content-level.js';
 import type { Uploader } from './upload/uploader.js';
 
@@ -84,8 +84,14 @@ function toSendable(
     );
     if (result.action === 'send') return result.event;
     deps.logger.warn({ harness: adapter.harness, type: obs.type }, result.reason);
-  } catch {
-    deps.logger.warn({ harness: adapter.harness, type: obs.type }, 'observation failed validation');
+  } catch (error) {
+    // NormalizeError paths are schema locations like data.tool.name, never
+    // values, so they are safe to log and say which mapping to fix.
+    const paths = error instanceof NormalizeError ? { paths: error.paths } : {};
+    deps.logger.warn(
+      { harness: adapter.harness, type: obs.type, ...paths },
+      'observation failed validation',
+    );
   }
   return null;
 }

@@ -1,7 +1,14 @@
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ClaudeCodeAdapter, normalize } from '@fwcoach/collector';
-import { encodeBatch, Harness, OTLP_LOGS_PATH, type TelemetryEvent } from '@fwcoach/contracts';
+import {
+  encodeBatch,
+  EventType,
+  Harness,
+  OTLP_LOGS_PATH,
+  type TelemetryEvent,
+} from '@fwcoach/contracts';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 
@@ -14,10 +21,26 @@ async function storesInPostgres(): Promise<boolean> {
   return ((await res.json()) as { store?: string }).store === 'postgres';
 }
 
+// Decided once, before the suite is collected, so a skipped Postgres check
+// shows up as skipped in the report instead of passing silently.
+const postgres = dbUrl !== undefined && (await storesInPostgres());
+
+const CLAUDE_CODE_FIXTURES = join(
+  import.meta.dirname,
+  '..',
+  'packages',
+  'collector',
+  'fixtures',
+  'claude-code',
+);
+// Every case folder, like quality.test.ts, so a new case is uploaded too.
+const claudeCodeCases = readdirSync(CLAUDE_CODE_FIXTURES, { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .map((d) => d.name);
+
 /** Runs the Claude Code adapter over one synthetic fixture, as the daemon would. */
 async function claudeCodeEvents(fixture: string): Promise<TelemetryEvent[]> {
-  const fixtures = join(import.meta.dirname, '..', 'packages', 'collector', 'fixtures');
-  const root = join(fixtures, 'claude-code', fixture, 'claude');
+  const root = join(CLAUDE_CODE_FIXTURES, fixture, 'claude');
   const { observations } = await new ClaudeCodeAdapter({ root }).collect({
     since: undefined,
     signal: new AbortController().signal,
@@ -72,9 +95,16 @@ describe('end to end', () => {
       const res = await upload(events);
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({});
+    });
 
-      // ingest-mock keeps events in memory until BE-1's Postgres store lands.
-      if (dbUrl === undefined || !(await storesInPostgres())) return;
+    // ingest-mock runs the memory store in CI, so this needs a stack with
+    // Postgres behind it (/readyz says which store is live, see #41).
+    it.skipIf(!postgres)('AG-2: subagent events are stored with the parent link', async () => {
+      const parent = '00000000-0000-4000-8000-0000000000c2';
+      const events = await claudeCodeEvents('subagent');
+      const sub = events.filter((e) => e.ext.fwcoach?.is_subagent === true);
+      // Uploading again is safe: ingestion de-duplicates on msg_id.
+      expect((await upload(events)).status).toBe(200);
       const pool = new pg.Pool({ connectionString: dbUrl });
       try {
         const { rows } = await pool.query<{ session_id: string; payload: unknown }>(
@@ -92,17 +122,17 @@ describe('end to end', () => {
     });
 
     it('AG-2: every Claude Code fixture case passes ingest validation with nothing rejected', async () => {
-      const cases = ['normal', 'subagent', 'orphan', 'truncated', 'missing-usage', 'skill'];
-      const events = (await Promise.all(cases.map(claudeCodeEvents))).flat();
+      expect(claudeCodeCases.length).toBeGreaterThan(0);
+      const events = (await Promise.all(claudeCodeCases.map(claudeCodeEvents))).flat();
       expect(new Set(events.map((e) => e.event_type))).toEqual(
         new Set([
-          'sessionStart',
-          'sessionEnd',
-          'token_usage',
-          'postToolUse',
-          'tool_failed',
-          'command_invoked',
-          'agent_invoked',
+          EventType.SessionStart,
+          EventType.SessionEnd,
+          EventType.TokenUsage,
+          EventType.PostToolUse,
+          EventType.ToolFailed,
+          EventType.CommandInvoked,
+          EventType.AgentInvoked,
         ]),
       );
       const res = await upload(events);

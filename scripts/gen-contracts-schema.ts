@@ -1,5 +1,5 @@
 /**
- * pnpm contracts:schema: writes packages/contracts/schema/*.json from the Zod
+ * pnpm gen:contracts-schema: writes packages/contracts/schema/*.json from the Zod
  * schemas with zod's own toJSONSchema. CI regenerates them and fails on a
  * diff, so the committed files always match the contracts.
  */

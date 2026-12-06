@@ -1,4 +1,5 @@
 import type { DriftCounts } from '../types.js';
+import { RecordType } from './record-type.js';
 
 /**
  * What Claude Code 2.1.332 and 2.1.336 write (docs/formats/claude-code.md).
@@ -6,12 +7,12 @@ import type { DriftCounts } from '../types.js';
  * shows up as a number instead of quietly breaking parsing. Add a name here
  * once the format doc says what it is.
  */
-const RECORD_TYPES = new Set([
-  'user',
-  'assistant',
-  'system',
+const RECORD_TYPES = new Set<string>([
+  RecordType.User,
+  RecordType.Assistant,
+  RecordType.System,
   'attachment',
-  'cost-state',
+  RecordType.CostState,
   'api-request',
   'api-request-blob',
   'api-request-shape',
@@ -43,7 +44,7 @@ const COMMON = [
 // Fields are checked only on the records the adapter reads, plus the usage
 // block, where a new token class would otherwise be dropped without a trace.
 const FIELDS: Record<string, ReadonlySet<string>> = {
-  user: new Set([
+  [RecordType.User]: new Set([
     ...COMMON,
     ...['message', 'promptId', 'isMeta', 'toolUseResult', 'origin', 'permissionDecision'],
     ...['permissionMode', 'promptSource', 'rowSource', 'sandboxed', 'sentAtMs'],
@@ -51,7 +52,7 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
     ...['toolResultFileRefusal', 'toolResultScreened', 'turnCompanion', 'turnOrigin'],
     ...['turnPosition', 'turnPromptId'],
   ]),
-  assistant: new Set([
+  [RecordType.Assistant]: new Set([
     ...COMMON,
     ...['message', 'requestId', 'advisorModel', 'apiBlockIndex', 'attributionAgent'],
     ...['attributionSkill', 'effort', 'madeBy', 'perTurnEffort', 'promptCacheRequested'],
@@ -59,8 +60,15 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
     ...['thinkingDisplay', 'thinkingDurationMs', 'toolInputStreamMs', 'wireIngestContext'],
     ...['wireToolInputs'],
   ]),
-  system: new Set([...COMMON, 'content', 'durationMs', 'isMeta', 'messageCount', 'subtype']),
-  'cost-state': new Set([
+  [RecordType.System]: new Set([
+    ...COMMON,
+    'content',
+    'durationMs',
+    'isMeta',
+    'messageCount',
+    'subtype',
+  ]),
+  [RecordType.CostState]: new Set([
     ...['type', 'sessionId', 'modelUsage', 'hasUnknownModelCost', 'startTime', 'totalCostUSD'],
     ...['totalAPIDuration', 'totalAPIDurationWithoutRetries', 'totalDuration'],
     ...['totalLinesAdded', 'totalLinesRemoved', 'totalToolDuration'],
@@ -76,12 +84,24 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
 // cannot grow the counts without bound.
 const MAX_NAMES = 200;
 
-/** Counts format drift across passes. Names are reported the first time they are seen. */
+// A record type or field key is a short identifier. A corrupt line can put
+// any text in either, and names go to logs and the heartbeat, so anything
+// else is counted under one bucket and never echoed.
+const SAFE_NAME = /^[a-z][\w-]{0,63}$/;
+const OTHER = '(other)';
+const safe = (name: string): string => (SAFE_NAME.test(name) ? name : OTHER);
+
+/**
+ * Counts format drift across passes. Names are reported the first time they
+ * are seen. Every count is cumulative since the adapter was created, so a
+ * reader wanting a per-interval figure diffs two snapshots.
+ */
 export class DriftCounter {
   private readonly counts: DriftCounts = {
     unknownRecordTypes: 0,
     unknownFields: 0,
     unparsableLines: 0,
+    namesDropped: 0,
     names: {},
   };
 
@@ -96,7 +116,7 @@ export class DriftCounter {
     const name = typeof type === 'string' ? type : '(none)';
     if (!RECORD_TYPES.has(name)) {
       this.counts.unknownRecordTypes += 1;
-      this.note(`record:${name.slice(0, 64)}`);
+      this.note(`record:${typeof type === 'string' ? safe(name) : name}`);
       return;
     }
     this.fields(name, keys);
@@ -113,7 +133,7 @@ export class DriftCounter {
     for (const key of keys) {
       if (known.has(key)) continue;
       this.counts.unknownFields += 1;
-      this.note(`field:${scope}.${key.slice(0, 64)}`);
+      this.note(`field:${scope}.${safe(key)}`);
     }
   }
 
@@ -123,6 +143,9 @@ export class DriftCounter {
     else if (Object.keys(this.counts.names).length < MAX_NAMES) {
       this.counts.names[name] = 1;
       this.onNew(name);
+    } else {
+      // Still in the totals above, just without a name of its own.
+      this.counts.namesDropped += 1;
     }
   }
 }
