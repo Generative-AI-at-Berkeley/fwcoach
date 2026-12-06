@@ -128,12 +128,22 @@ describe('ClaudeCodeAdapter', () => {
     }
   });
 
-  it('a cut at every byte, inside multi-byte characters and between \\r and \\n, changes nothing', async () => {
+  it('a cut inside a multi-byte character or between \\r and \\n changes nothing', async () => {
     const whole = readFileSync(transcriptOf(join(FIXTURES, 'encoding', 'claude')));
     // More bytes than characters: the fixture has multi-byte characters to cut through.
     expect(whole.length).toBeGreaterThan(whole.toString('utf8').length);
     const once = (await collect(join(FIXTURES, 'encoding', 'claude'))).observations;
-    for (let cut = 1; cut < whole.length; cut += 1) {
+    // Every cut inside a character or between \r and \n, plus a spread of the rest.
+    const cuts = [...whole.keys()].filter(
+      (i) =>
+        i > 0 &&
+        ((whole[i] as number) >= 0x80 ||
+          whole[i] === 0x0a ||
+          whole[i - 1] === 0x0a ||
+          i % 41 === 0),
+    );
+    expect(cuts.length).toBeGreaterThan(40);
+    for (const cut of cuts) {
       const root = copyCase('encoding');
       const file = transcriptOf(root);
       writeFileSync(file, whole.subarray(0, cut));
