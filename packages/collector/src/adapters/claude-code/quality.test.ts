@@ -102,7 +102,12 @@ describe('format drift', () => {
         'field:usage.future_tokens': 6,
       },
     });
-    expect(warn).toHaveBeenCalledTimes(3);
+    // Once per new drift name, plus one per-file count of the malformed line.
+    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ malformed: 1 }),
+      expect.any(String),
+    );
     expect(JSON.stringify(warn.mock.calls)).not.toContain('CANARY');
   });
 
