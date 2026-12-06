@@ -64,6 +64,42 @@ describe('collectOnce', () => {
   });
 });
 
+describe('collectOnce validation warnings', () => {
+  it('logs which fields failed, never their values', async () => {
+    const lines: string[] = [];
+    const bad: HarnessAdapter = {
+      ...fakeAdapter({}),
+      collect: () =>
+        Promise.resolve({
+          cursor: {},
+          observations: [
+            {
+              type: EventType.ToolFailed,
+              occurredAt: '2026-10-07T11:40:19.000Z',
+              sourceKey: ['s1', 1],
+              msg: 'tool failed',
+              session: { sessionId: 's1' },
+              data: { tool: { name: 42, duration_ms: 'SECRET-VALUE' } },
+            },
+          ],
+        }),
+    };
+    const d = {
+      ...deps([bad]),
+      logger: pino({ level: 'warn' }, { write: (line: string) => void lines.push(line) }),
+    };
+    expect(await collectOnce(d, new AbortController().signal)).toEqual({ buffered: 0, dropped: 1 });
+    const warning = lines.map((l) => JSON.parse(l) as { msg: string; paths?: string[] });
+    expect(warning).toHaveLength(1);
+    expect(warning[0]?.msg).toBe('observation failed validation');
+    expect(warning[0]?.paths).toEqual([
+      '$.data.tool.name (invalid_type)',
+      '$.data.tool.duration_ms (invalid_type)',
+    ]);
+    expect(lines.join('')).not.toContain('SECRET-VALUE');
+  });
+});
+
 describe('runDaemon', () => {
   it('exits promptly when stopped during a pass instead of waiting the interval', async () => {
     const controller = new AbortController();

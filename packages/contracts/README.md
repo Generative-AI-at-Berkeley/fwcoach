@@ -38,13 +38,17 @@ What lives here:
 
 ## JSON Schema
 
-`pnpm contracts:schema` writes `schema/telemetry-event.schema.json` and
+`pnpm gen:contracts-schema` writes `schema/telemetry-event.schema.json` and
 `schema/delivery-message.schema.json` from the Zod schemas, using zod's own
 `toJSONSchema`. Commit the result with any schema change. CI regenerates them
 and fails on a diff. Freshworks can validate their side against these files,
 which are importable as `@fwcoach/contracts/schema/<file>`. Two checks are
 Zod only, because JSON Schema cannot express them: `repo.name` must not be a
 path, and `msg_id` must equal `payload.event_id`.
+
+`json-schema.test.ts` also validates every `fixtures/v2` event against
+`schema/telemetry-event.schema.json` with ajv, without Zod, the way a consumer
+of the export would.
 
 ## Proposed fields
 

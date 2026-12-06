@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 
-import { EventType, Harness, TelemetryEvent } from '@fwcoach/contracts';
+import { EventType, eventId, Harness, PipelineIde, TelemetryEvent } from '@fwcoach/contracts';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
@@ -78,21 +78,42 @@ const context = (h: Harness) => ({
   deviceId: 'dev_PROP',
 });
 
+const pipelineIdes = new Set<string>(Object.values(PipelineIde));
+
+/**
+ * What must hold for any event normalize returns. Re-parsing the output would
+ * prove nothing, since normalize already parsed it, so these check the
+ * mapping itself.
+ */
+function expectInvariants(event: TelemetryEvent, obs: Observation, h: Harness): void {
+  // Idempotency upstream depends on the ID being exactly this hash.
+  expect(event.event_id).toBe(eventId(h, obs.type, ...obs.sourceKey));
+  expect(event.event_type).toBe(obs.type);
+  expect(event.occurred_at).toBe(obs.occurredAt);
+  // source.ide is a PipelineIde, except for Kiro, which has no accepted
+  // equivalent and goes out as itself until AG-4 lands.
+  if (h === Harness.Kiro) expect(event.source.ide).toBe(Harness.Kiro);
+  else expect(pipelineIdes.has(event.source.ide)).toBe(true);
+  if (pipelineIdes.has(h)) expect(event.source.ide).toBe(h);
+  if (h === Harness.CursorAgent) expect(event.source.ide).toBe(PipelineIde.Cursor);
+  // Whenever source.ide is not the harness, its real name is kept in ext.
+  if (event.source.ide !== h) expect(event.ext.fwcoach?.harness).toBe(h);
+}
+
 describe('normalize properties', () => {
-  it('turns every correctly built observation into a schema-valid event', () => {
+  it('keeps the event ID, type, time and ide right for every correctly built observation', () => {
     fc.assert(
       fc.property(validObservation, harness, (obs, h) => {
-        const event = normalize(obs, context(h));
-        expect(TelemetryEvent.safeParse(event).success).toBe(true);
+        expectInvariants(normalize(obs, context(h)), obs, h);
       }),
     );
   });
 
-  it('gives a schema-valid event or a NormalizeError for anything else, never another failure', () => {
+  it('gives a correct event or a NormalizeError for anything else, never another failure', () => {
     fc.assert(
       fc.property(anyObservation, harness, (obs, h) => {
         try {
-          expect(TelemetryEvent.safeParse(normalize(obs, context(h))).success).toBe(true);
+          expectInvariants(normalize(obs, context(h)), obs, h);
         } catch (error) {
           expect(error).toBeInstanceOf(NormalizeError);
           expect((error as NormalizeError).paths.length).toBeGreaterThan(0);
