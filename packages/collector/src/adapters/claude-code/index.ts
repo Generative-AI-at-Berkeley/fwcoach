@@ -9,10 +9,12 @@ import type {
   CollectResult,
   Cursor,
   DetectResult,
+  DriftCounts,
   HarnessAdapter,
   Observation,
 } from '../types.js';
 import type { Logger } from '../../logger.js';
+import { DriftCounter } from './drift.js';
 import { CHUNK_BYTES, fingerprint, readCompleteLines } from './lines.js';
 import { FileState, freshState, parseLines } from './parser.js';
 
@@ -25,7 +27,11 @@ const SAFE_ID = /^[\w-]{1,128}$/;
 export interface ClaudeCodeOptions {
   /** The Claude Code config folder. Defaults to ~/.claude. */
   root?: string;
-  /** Never given a value from a transcript. Only counts, error codes and session IDs. */
+  /**
+   * Warned once per new drift name, and once per file per pass for skipped
+   * lines and names. Never given a value from a transcript: only counts,
+   * format key names, error codes and session IDs.
+   */
   logger?: Pick<Logger, 'warn'>;
   /** Bytes read per step. Tests make it small to split lines and characters. */
   chunkBytes?: number;
@@ -44,11 +50,19 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   private readonly projects: string;
   private readonly logger: Pick<Logger, 'warn'> | undefined;
   private readonly chunkBytes: number;
+  private readonly driftCounter: DriftCounter;
 
   constructor(options: ClaudeCodeOptions = {}) {
     this.projects = join(options.root ?? join(homedir(), '.claude'), 'projects');
     this.logger = options.logger;
     this.chunkBytes = options.chunkBytes ?? CHUNK_BYTES;
+    this.driftCounter = new DriftCounter((name) =>
+      options.logger?.warn({ harness: this.harness, drift: name }, 'unknown Claude Code format'),
+    );
+  }
+
+  drift(): DriftCounts {
+    return this.driftCounter.snapshot();
   }
 
   /**
@@ -125,6 +139,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       state.l += chunk.oversized;
       const parsed = parseLines(chunk.lines, state, {
         ...sessionOf(file, state.x === 1),
+        drift: this.driftCounter,
         agentType: (agentId) => agents.types.get(agentId),
       });
       malformed += chunk.oversized + parsed.malformed;
@@ -143,7 +158,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (unsafeNames > 0) {
       this.logger?.warn(
         { harness: this.harness, session: safeId(file.sessionId), unsafeNames },
-        'skipped Claude Code command names that are not plain names',
+        'refused Claude Code command or skill names that are not plain names',
       );
     }
     for (const observation of found) out.push(observation);
