@@ -211,7 +211,7 @@
   {
     "schema": "fw.ai_builder.event",
     "schema_version": "2.0",
-    "event_id": "970f9deb-3659-569e-a53d-465de60fb43e",
+    "event_id": "fc565b95-536c-51c3-9a8b-b49bb70cde46",
     "occurred_at": "2026-11-02T10:00:42.000Z",
     "sent_at": "2026-11-02T11:00:00.000Z",
     "msg": "session ended",

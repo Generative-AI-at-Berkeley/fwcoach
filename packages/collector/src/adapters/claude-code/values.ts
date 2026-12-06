@@ -8,7 +8,8 @@ export const ArtifactKind = { Command: 'commands', Agent: 'agents', Skill: 'skil
 
 export const InvocationSource = { Typed: 'typed', Tool: 'tool' } as const;
 
-export const FailureType = { Error: 'error', Interrupt: 'interrupt' } as const;
+/** The only failure kind Claude Code records as a field. See docs/formats/claude-code.md. */
+export const FailureType = { Interrupt: 'interrupt' } as const;
 
 /** The tool the model calls to load a skill. Its result names the skill. */
 export const SKILL_TOOL = 'Skill';

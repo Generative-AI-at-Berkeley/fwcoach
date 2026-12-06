@@ -240,8 +240,6 @@
     "data": {
       "tool": {
         "name": "Read",
-        "failure_type": "error",
-        "is_interrupt": false,
         "duration_ms": 0
       }
     }
@@ -289,7 +287,7 @@
     "data": {
       "generation": {
         "id": "msg_03",
-        "loop_count": 1,
+        "loop_count": 2,
         "status": "completed"
       },
       "tokens": {
@@ -458,7 +456,7 @@
   {
     "schema": "fw.ai_builder.event",
     "schema_version": "2.0",
-    "event_id": "2999b70d-13d5-5e10-aca8-a42a22a168b3",
+    "event_id": "7317cbd6-d547-5282-bd2f-824e991a2686",
     "occurred_at": "2026-11-02T10:00:34.000Z",
     "sent_at": "2026-11-02T11:00:00.000Z",
     "msg": "session ended",

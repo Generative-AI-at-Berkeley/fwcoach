@@ -5,12 +5,26 @@ import { type AgentLookup, type Base, isObject, type Json, type Pending, str } f
 import { AGENT_TOOLS, ArtifactKind, FailureType, InvocationSource, SKILL_TOOL } from './values.js';
 
 // An interrupted session never sends some results. Bound what we carry.
-const MAX_PENDING = 500;
+// Pending calls are also cleared at each process exit (parser.ts).
+export const MAX_PENDING = 500;
 
 // A typed slash command is a prompt that starts with these tags. Only the
 // name is read. <command-args> holds what the user typed and is never read.
 const COMMAND_START = /^<command-(?:message|name)>/;
-const COMMAND_NAME = /<command-name>\/?([^<\s]{1,200})<\/command-name>/;
+const COMMAND_TAG = /<command-name>([^<]{0,256})<\/command-name>/;
+// A command name is `name` or `plugin:name`. Anything else, like a path the
+// tag happened to hold, is skipped so it never becomes artifact.name.
+const COMMAND_NAME = /^\/?([\w.:-]{1,200})$/;
+
+// A skill ID is `name` or `plugin:name`. commandName is whatever the model
+// passed to the Skill tool, so a failed call can hold free text or a path.
+const SKILL_NAME = /^[\w.-]{1,128}(:[\w.-]{1,128})?$/;
+
+/** Sent in place of a name that was refused. */
+const UNKNOWN = 'unknown';
+
+/** Called when a name was refused. Counted and logged by the adapter, never with the name. */
+export type OnUnsafeName = () => void;
 
 /** `<plugin>:<name>` IDs name their plugin. A user or project skill has no prefix. */
 function pluginOf(id: string): string | undefined {
@@ -38,11 +52,17 @@ export function onUser(
   pending: Pending,
   agentType: AgentLookup,
   base: Base,
+  onUnsafeName: OnUnsafeName = () => undefined,
 ): Observation[] {
   if (typeof content === 'string') {
     if (rec['isMeta'] === true || !COMMAND_START.test(content)) return [];
-    const name = COMMAND_NAME.exec(content)?.[1];
-    if (name === undefined) return [];
+    const tag = COMMAND_TAG.exec(content)?.[1];
+    if (tag === undefined) return [];
+    const name = COMMAND_NAME.exec(tag)?.[1];
+    if (name === undefined) {
+      onUnsafeName();
+      return [];
+    }
     const plugin = pluginOf(name);
     return [
       {
@@ -63,7 +83,7 @@ export function onUser(
     // A result whose call we never saw cannot be named, so it is skipped.
     if (id === undefined || call === undefined) return;
     Reflect.deleteProperty(pending, id);
-    const result = toolResult(rec, block, call, timestamp, agentType);
+    const result = toolResult(rec, block, call, timestamp, agentType, onUnsafeName);
     out.push({ ...base(result.type, result.msg, index), data: result.data });
   });
   return out;
@@ -75,27 +95,42 @@ function toolResult(
   [name, startedAt]: [string, string],
   finishedAt: string,
   lookupAgent: AgentLookup,
+  onUnsafeName: OnUnsafeName,
 ): Pick<Observation, 'type' | 'msg' | 'data'> {
   const elapsed = Date.parse(finishedAt) - Date.parse(startedAt);
   const duration = elapsed >= 0 ? { duration_ms: elapsed } : {};
   // A failed tool's toolUseResult is its error text. Only read it as an object.
   const detail = isObject(rec['toolUseResult']) ? rec['toolUseResult'] : {};
-  const interrupted = detail['interrupted'] === true;
+  // A boolean only on Bash results that are objects. On a failure the result is
+  // a string, so this is usually missing exactly there (docs/formats/claude-code.md).
+  const interrupted =
+    typeof detail['interrupted'] === 'boolean' ? detail['interrupted'] : undefined;
 
-  if (block['is_error'] === true || interrupted) {
-    const failure = interrupted ? FailureType.Interrupt : FailureType.Error;
+  if (block['is_error'] === true || interrupted === true) {
+    // Claude Code records no failure reason as a field. Leave both out rather
+    // than guess: a missing value means not recorded, never false or "error".
     return {
       type: EventType.ToolFailed,
       msg: 'tool failed',
-      data: { tool: { name, failure_type: failure, is_interrupt: interrupted, ...duration } },
+      data: {
+        tool: {
+          name,
+          ...(interrupted === true && { failure_type: FailureType.Interrupt }),
+          ...(interrupted !== undefined && { is_interrupt: interrupted }),
+          ...duration,
+        },
+      },
     };
   }
 
   // The result repeats the skill ID the model asked for, so the call's input is never read.
   // `<plugin>:<skill>` matches the inventory ID AG-4 joins on.
-  const skill = name === SKILL_TOOL ? str(detail['commandName']) : undefined;
-  if (skill !== undefined) {
-    const plugin = pluginOf(skill);
+  const requested = name === SKILL_TOOL ? str(detail['commandName']) : undefined;
+  if (requested !== undefined) {
+    const safe = SKILL_NAME.test(requested);
+    if (!safe) onUnsafeName();
+    const skill = safe ? requested : UNKNOWN;
+    const plugin = safe ? pluginOf(skill) : undefined;
     return {
       type: EventType.CommandInvoked,
       msg: 'skill invoked',
@@ -123,7 +158,7 @@ function toolResult(
       msg: 'agent invoked',
       data: {
         artifact: {
-          name: agentType ?? 'unknown',
+          name: agentType ?? UNKNOWN,
           type: ArtifactKind.Agent,
           resolved: agentType !== undefined,
         },
