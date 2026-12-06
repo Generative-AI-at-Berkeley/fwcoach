@@ -14,9 +14,11 @@ events it must produce.
 | `skill`         | A plugin skill invoked through the Skill tool                                                |
 | `encoding`      | CRLF line endings, 2, 3 and 4 byte UTF-8 characters, malformed lines, a repeated exit record |
 
-`tokens.json` holds per-session token totals summed by hand from the
-transcripts, one response at a time, with each subagent counted inside its
-parent. It is the independent count for the reconciliation test. Update it
+`tokens.json` holds, per case, every session the case must produce and its
+token totals, summed by hand from the transcripts one response at a time,
+with each subagent counted inside its parent. It is the independent count for
+the reconciliation test, which also fails if a case produces a session that
+is not listed or misses one that is. Update it
 by hand, never from the adapter's output.
 
 Every free-text field, path and tool input contains the word `CANARY`. No
