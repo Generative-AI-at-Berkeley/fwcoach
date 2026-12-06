@@ -47,6 +47,19 @@ erDiagram
 | `device_credential` | `credential_sha256` PK (32 bytes), `device_id` FK, `issued_at`, `expires_at`, `revoked_at`                                                           | Hashes only, checked to be 32 bytes. Valid when `revoked_at` is null and `expires_at` is in the future. Two rows overlap briefly during rotation so a sleeping laptop is not locked out. Deleted with their device.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `retention_run`     | `id` PK, `ran_at`, `dry_run`, `partitions_dropped`, `rows_purged`                                                                                    | One row per retention job run, so deletion is auditable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+### How ingest-mock writes events
+
+`PostgresEventStore` (`services/ingest-mock/src/store/postgres-store.ts`)
+writes each upload in one transaction: claim the batch's distinct `msg_id`s
+in `ingest_msg` in sorted order with `on conflict do nothing`, then insert
+only the claimed events into `event`. Sorting keeps concurrent uploads that
+share IDs from deadlocking. Missing month partitions are created before the
+transaction, so their lock is never held while a batch is written. A
+connection, shutdown, deadlock or serialization error becomes a 503, since
+nothing was committed and a retry is safe. A property test replays random
+batches from concurrent submitters and checks every distinct `msg_id` is
+stored exactly once.
+
 ### Event partitions
 
 `app.ensure_event_partitions(from_month date, months int)` creates the missing

@@ -14,7 +14,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { ServerTimeouts } from './config.js';
 import { createMetrics, observeRequests, RecordOutcome, type IngestMetrics } from './metrics.js';
 import { problem, useProblemHandlers } from './problem.js';
-import type { EventStore } from './store/types.js';
+import { StoreUnavailableError, type EventStore } from './store/types.js';
 
 export interface AppOptions {
   store: EventStore;
@@ -29,6 +29,10 @@ export interface AppOptions {
   /** Defaults from config.ts when omitted. */
   timeouts?: ServerTimeouts;
 }
+
+// Long enough for a database restart, short enough that a laptop's
+// 5-minute flush still lands in the same cycle.
+const STORE_RETRY_AFTER_SECONDS = 5;
 
 /**
  * The mock pipeline. Response shapes follow OTLP/HTTP: 200 with an optional
@@ -62,14 +66,18 @@ export function buildApp({
   observeRequests(app, metrics);
   useProblemHandlers(app, 'No such route. The mock pipeline serves POST /v1/logs.');
 
-  // Liveness: the process is up. Readiness: it can take a batch. Fastify
-  // answers 503 by itself once close() starts, so a draining instance drops
-  // out of rotation. TODO(BE-1): also check Postgres once PostgresEventStore lands.
+  // Liveness: the process is up. Readiness: it can take a batch, so the
+  // store must answer too. Fastify answers 503 by itself once close() starts,
+  // so a draining instance drops out of rotation.
   // `store` lets the e2e suite turn its Postgres checks on when events are
   // really stored there. The tables existing is not enough: migrations merge
   // before the store that writes to them.
   app.get('/healthz', () => ({ status: 'ok' }));
-  app.get('/readyz', () => ({ status: 'ok', store: store.kind }));
+  app.get('/readyz', async (_request, reply) => {
+    if (!(await store.ready()))
+      return reply.status(503).send({ status: 'unavailable', store: store.kind });
+    return { status: 'ok', store: store.kind };
+  });
 
   app.post(OTLP_LOGS_PATH, async (request, reply) => {
     const deviceId = authenticate(request.headers.authorization);
@@ -85,7 +93,17 @@ export function buildApp({
     const accepted = decoded.flatMap((r) => (r.ok ? [r.message] : []));
     const rejected = decoded.filter((r) => !r.ok);
 
-    const result = await store.store(deviceId, accepted);
+    let result;
+    try {
+      result = await store.store(deviceId, accepted);
+    } catch (err) {
+      if (!(err instanceof StoreUnavailableError)) throw err;
+      // 503, not 500: the batch is fine and nothing was committed, so the
+      // collector should keep it and retry. OTLP clients do not retry a 500.
+      request.log.warn({ err, deviceId }, 'store unavailable');
+      void reply.header('retry-after', String(STORE_RETRY_AFTER_SECONDS));
+      return problem(reply, 503, 'Event store unavailable. Keep the batch and retry.');
+    }
     request.log.info({ deviceId, ...result, rejected: rejected.length }, 'batch stored');
     metrics.records.inc({ outcome: RecordOutcome.Accepted }, result.inserted);
     metrics.records.inc({ outcome: RecordOutcome.Duplicate }, result.duplicates);
