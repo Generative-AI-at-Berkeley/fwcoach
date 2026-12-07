@@ -45,6 +45,16 @@ describe('DiskBuffer durability', () => {
     expect(statSync(stateDir).mode & 0o777).toBe(0o700);
   });
 
+  it('flushes the drive cache on commit, as the cursor file does', () => {
+    const buffer = DiskBuffer.open(freshDir(), 1_000_000, silent);
+    // Both pragmas are per connection, so only the buffer's own one can show them.
+    const { db } = buffer as unknown as { db: DatabaseSync };
+
+    expect(db.prepare('PRAGMA fullfsync').get()).toEqual({ fullfsync: 1 });
+    expect(db.prepare('PRAGMA checkpoint_fullfsync').get()).toEqual({ checkpoint_fullfsync: 1 });
+    buffer.close();
+  });
+
   it('keeps every resolved append after kill -9 mid-write', async () => {
     const stateDir = freshDir();
     const writer = spawn(

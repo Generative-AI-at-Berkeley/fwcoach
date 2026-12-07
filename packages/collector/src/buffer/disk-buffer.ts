@@ -12,10 +12,10 @@ export const BUFFER_FILE = 'buffer.sqlite';
 /**
  * The daemon's durable buffer: one SQLite file in stateDir (ADR 0013).
  *
- * WAL with synchronous=FULL fsyncs every commit, so a resolved append
- * survives kill -9 and power loss. A torn final write is a WAL frame without
- * a valid commit, which SQLite discards on the next open, keeping everything
- * before it.
+ * WAL with synchronous=FULL fsyncs every commit, and fullfsync makes that
+ * fsync flush the drive cache on macOS, so a resolved append survives kill -9
+ * and power loss. A torn final write is a WAL frame without a valid commit,
+ * which SQLite discards on the next open, keeping everything before it.
  */
 export class DiskBuffer implements EventBuffer {
   private evicted = 0;
@@ -172,6 +172,11 @@ function openDatabase(path: string): DatabaseSync {
       PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = FULL;
+      -- Without these a macOS fsync stops at the drive cache, while the
+      -- cursor file's fsync (F_FULLFSYNC) does not. Power loss could then
+      -- keep a cursor past events the buffer lost.
+      PRAGMA fullfsync = ON;
+      PRAGMA checkpoint_fullfsync = ON;
       CREATE TABLE IF NOT EXISTS events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         event_id TEXT NOT NULL UNIQUE,
