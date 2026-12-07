@@ -4,8 +4,7 @@ import type { BufferStats, EventBuffer } from './types.js';
 
 /**
  * In-memory buffer for tests and `--dry-run`. Not durable, so it does not meet
- * the first rule in EventBuffer and must never back the real daemon. The
- * daemon uses DiskBuffer.
+ * the first rule in EventBuffer and must never back the real daemon.
  */
 export class MemoryBuffer implements EventBuffer {
   // Map iteration order is insertion order, so the first key is the oldest.
