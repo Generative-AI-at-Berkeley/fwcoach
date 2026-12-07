@@ -4,15 +4,15 @@ Synthetic transcripts for the adapter's golden-file tests. Each folder is one
 case: `claude/` stands in for `~/.claude`, and `expected.json` holds the
 events it must produce.
 
-| Case            | What it covers                                                                               |
-| --------------- | -------------------------------------------------------------------------------------------- |
-| `normal`        | A prompt, tool calls that succeed, fail and are interrupted, a typed slash command, the end  |
-| `subagent`      | An Agent call and the subagent's own transcript and `meta.json`                              |
-| `orphan`        | A subagent transcript whose parent transcript is gone                                        |
-| `truncated`     | A last line Claude Code is still writing                                                     |
-| `missing-usage` | An assistant response with no `usage` block                                                  |
-| `skill`         | A plugin skill invoked through the Skill tool                                                |
-| `encoding`      | CRLF line endings, 2, 3 and 4 byte UTF-8 characters, malformed lines, a repeated exit record |
+| Case            | What it covers                                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `normal`        | A prompt, tool calls that succeed, fail and are interrupted, a typed slash command, the end                          |
+| `subagent`      | An Agent call and the subagent's own transcript and `meta.json`                                                      |
+| `orphan`        | A subagent transcript whose parent transcript is gone                                                                |
+| `truncated`     | A last line Claude Code is still writing                                                                             |
+| `missing-usage` | An assistant response with no `usage` block                                                                          |
+| `skill`         | A plugin skill invoked through the Skill tool, and two canary calls whose skill name is free text or a relative path |
+| `encoding`      | CRLF line endings, 2, 3 and 4 byte UTF-8 characters, malformed lines, a repeated exit record                         |
 
 `tokens.json` holds, per case, every session the case must produce and its
 token totals, summed by hand from the transcripts one response at a time,

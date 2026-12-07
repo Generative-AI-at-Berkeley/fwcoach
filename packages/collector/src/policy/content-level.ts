@@ -63,12 +63,17 @@ function normalizeKey(key: string): string {
 // An absolute path, a home-relative path, or a Windows drive path.
 const PATH_LIKE = /^(\/|~\/|[a-z]:\\)/i;
 
+function canCarryText(value: unknown): boolean {
+  return typeof value === 'string' || (typeof value === 'object' && value !== null);
+}
+
 export function findContent(value: unknown, at = '$'): string[] {
   if (typeof value === 'string') return PATH_LIKE.test(value) ? [`${at} (path-like value)`] : [];
   if (Array.isArray(value)) return value.flatMap((v, i) => findContent(v, `${at}[${i}]`));
   if (value === null || typeof value !== 'object') return [];
   return Object.entries(value).flatMap(([key, child]) => [
-    ...(CONTENT_KEYS.has(normalizeKey(key)) ? [`${at}.${key}`] : []),
+    // A number or boolean cannot carry text, so `tokens.input: 120` is a count, not content.
+    ...(CONTENT_KEYS.has(normalizeKey(key)) && canCarryText(child) ? [`${at}.${key}`] : []),
     ...findContent(child, `${at}.${key}`),
   ]);
 }
