@@ -2,13 +2,12 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
-import { encodeBatch } from '@fwcoach/contracts';
+import type { DeliveryMessage } from '@fwcoach/contracts';
 
 import { defaultAdapters } from './adapters/registry.js';
 import { devCredentials } from './auth/credential-provider.js';
-import { JamfCredentialProvider } from './auth/jamf-credential-provider.js';
+import { JamfCredentialProvider, readDeviceId } from './auth/jamf-credential-provider.js';
 import { DiskBuffer } from './buffer/disk-buffer.js';
-import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { loadConfig } from './config.js';
 import { FileCursorStore } from './cursors.js';
 import {
@@ -18,7 +17,9 @@ import {
   type DaemonDeps,
   type DeviceIdentity,
 } from './daemon.js';
+import { dryRun } from './dry-run.js';
 import { createLogger } from './logger.js';
+import { formatMessages, parseDuration, recordSent, SentLog } from './sent-log.js';
 import { HttpUploader } from './upload/uploader.js';
 
 const { version } = JSON.parse(
@@ -26,9 +27,9 @@ const { version } = JSON.parse(
 ) as { version: string };
 
 /** Local development against ingest-mock with FWCOACH_DEV_TOKEN, and dry runs. */
-function localDevice(devToken: string | undefined): DeviceIdentity {
+function localDevice(devToken: string | undefined, id = 'dev_LOCAL'): DeviceIdentity {
   return {
-    id: () => Promise.resolve('dev_LOCAL'),
+    id: () => Promise.resolve(id),
     // The dev token never expires. Without one there is no credential at all.
     credentialExpiresAt: () =>
       devToken === undefined
@@ -42,8 +43,11 @@ const usage = `fwcoach ${version}
 Usage:
   fwcoach run              Collect and upload every flush interval until stopped.
   fwcoach run --once       One collection pass and one upload, then exit.
-  fwcoach run --dry-run    One collection pass. Prints the exact OTLP request that
-                           would be sent, and sends nothing.
+  fwcoach run --dry-run    Prints what run --once would send now, one message per
+                           line, and sends and writes nothing. Before the device
+                           registers, device_id shows as dev_LOCAL.
+  fwcoach show --last 24h  Prints what was sent in that time (m, h or d, up to 7d),
+                           one message per line, in the same form as --dry-run.
   fwcoach status           Show which harnesses were found and any warnings.
   fwcoach --version
 `;
@@ -55,6 +59,7 @@ async function main(argv: string[]): Promise<number> {
     options: {
       once: { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
+      last: { type: 'string', default: '24h' },
       version: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -75,14 +80,47 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (command !== 'run') {
+  if (command !== 'run' && command !== 'show') {
     print(usage);
     return 2;
   }
 
   const config = loadConfig();
   const logger = createLogger(config.logLevel);
-  const dryRun = values['dry-run'];
+
+  if (command === 'show') {
+    const since = new Date(Date.now() - parseDuration(values.last));
+    return printMessages(
+      new SentLog(config.stateDir).read(since),
+      `Nothing sent in the last ${values.last}.`,
+    );
+  }
+
+  const controller = new AbortController();
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(sig, () => {
+      controller.abort();
+    });
+  }
+
+  // A dry run leaves no trace: nothing buffered on disk, no cursor moved and
+  // no registration, so the next real run sends everything it printed.
+  if (values['dry-run']) {
+    const registered =
+      config.registrationCredentialPath === undefined ? null : readDeviceId(config.stateDir);
+    const messages = await dryRun(
+      {
+        config,
+        adapters,
+        logger,
+        agentVersion: version,
+        device: localDevice(config.devToken, registered ?? undefined),
+      },
+      controller.signal,
+    );
+    return printMessages(messages, 'Nothing to send.');
+  }
+
   const jamf =
     config.registrationCredentialPath === undefined
       ? null
@@ -92,38 +130,23 @@ async function main(argv: string[]): Promise<number> {
           stateDir: config.stateDir,
           logger,
         });
-  // A dry run leaves no trace: nothing buffered on disk, no cursor moved and
-  // no registration, so the next real run sends everything it printed.
-  const disk = dryRun ? null : DiskBuffer.open(config.stateDir, config.bufferMaxBytes, logger);
+  const disk = DiskBuffer.open(config.stateDir, config.bufferMaxBytes, logger);
   const deps: DaemonDeps = {
     config,
     adapters,
-    buffer: disk ?? new MemoryBuffer(config.bufferMaxBytes),
-    uploader: new HttpUploader(config.ingestUrl, jamf ?? devCredentials(config.devToken), version),
+    buffer: disk,
+    uploader: recordSent(
+      new HttpUploader(config.ingestUrl, jamf ?? devCredentials(config.devToken), version),
+      new SentLog(config.stateDir),
+      logger,
+    ),
     logger,
     agentVersion: version,
-    device: jamf === null || dryRun ? localDevice(config.devToken) : jamfDevice(jamf),
-    cursors: dryRun ? new Map() : FileCursorStore.open(config.stateDir, logger),
+    device: jamf === null ? localDevice(config.devToken) : jamfDevice(jamf),
+    cursors: FileCursorStore.open(config.stateDir, logger),
   };
 
-  const controller = new AbortController();
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(sig, () => {
-      controller.abort();
-    });
-  }
-
   try {
-    if (dryRun) {
-      await collectOnce(deps, controller.signal);
-      const events = await deps.buffer.peek({
-        maxEvents: Number.MAX_SAFE_INTEGER,
-        maxBytes: Number.MAX_SAFE_INTEGER,
-      });
-      print(JSON.stringify(encodeBatch(events, { agentVersion: version }), null, 2));
-      return 0;
-    }
-
     if (values.once) {
       await collectOnce(deps, controller.signal);
       await flushOnce(deps, controller.signal);
@@ -133,7 +156,7 @@ async function main(argv: string[]): Promise<number> {
     await runDaemon(deps, controller.signal);
     return 0;
   } finally {
-    disk?.close();
+    disk.close();
   }
 }
 
@@ -149,6 +172,15 @@ function jamfDevice(jamf: JamfCredentialProvider): DeviceIdentity {
 function print(text: string): number {
   process.stdout.write(`${text}\n`);
   return 0;
+}
+
+/** Stdout stays one message per line for piping. The empty case is said on stderr. */
+function printMessages(messages: readonly DeliveryMessage[], empty: string): number {
+  if (messages.length === 0) {
+    process.stderr.write(`${empty}\n`);
+    return 0;
+  }
+  return print(formatMessages(messages));
 }
 
 main(process.argv.slice(2)).then(

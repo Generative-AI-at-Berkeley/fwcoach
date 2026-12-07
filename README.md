@@ -50,6 +50,7 @@ pnpm dev:ingest            # mock ingest on :4318
 pnpm dev:api               # API on :8080
 pnpm dev:dashboard         # dashboard on :3000, mock data until API_BASE_URL is set
 pnpm --filter @fwcoach/collector dry-run    # what the collector would send
+pnpm --filter @fwcoach/collector show       # what it sent in the last 24h
 ```
 
 `docker compose up -d postgres` (not `pnpm dev:infra` on an old volume)

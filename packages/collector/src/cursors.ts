@@ -79,3 +79,23 @@ export class FileCursorStore implements CursorStore {
     renameSync(temp, this.path);
   }
 }
+
+/**
+ * The saved cursors for `--dry-run`, read without touching the file. One that
+ * is missing or does not parse gives no cursors, as `FileCursorStore.open`
+ * would after moving it aside.
+ */
+export function readCursors(stateDir: string): Map<Harness, Cursor> {
+  let raw: string;
+  try {
+    raw = readFileSync(join(stateDir, CURSOR_FILE), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Map();
+    throw error;
+  }
+  try {
+    return new Map(Object.entries(StoredCursors.parse(JSON.parse(raw))) as [Harness, Cursor][]);
+  } catch {
+    return new Map();
+  }
+}

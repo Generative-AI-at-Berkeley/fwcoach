@@ -37,10 +37,14 @@ Collector:
 
 ```sh
 pnpm --filter @fwcoach/collector status
-pnpm --filter @fwcoach/collector dry-run    # prints the OTLP request, sends nothing
+pnpm --filter @fwcoach/collector dry-run    # prints what one pass would send, sends nothing
+pnpm --filter @fwcoach/collector show --last 24h   # prints what was sent
 ```
 
-Every `dev`, `dry-run`, `status` and `job` script loads the root `.env` with
+See [packages/collector/README.md](../../packages/collector/README.md) for what
+they print.
+
+Every `dev`, `dry-run`, `show`, `status` and `job` script loads the root `.env` with
 `--env-file-if-exists`. Variables already exported in your shell win.
 
 `NODE_ENV=development` in `.env` is what lets the API use header auth. Without

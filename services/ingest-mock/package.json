@@ -21,6 +21,7 @@
     "dist"
   ],
   "devDependencies": {
+    "@fwcoach/collector": "workspace:*",
     "@types/pg": "8.23.1"
   }
 }
