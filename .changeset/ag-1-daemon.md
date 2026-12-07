@@ -7,3 +7,5 @@
 Each adapter's cursor is kept in `stateDir/cursors.json` and passed back as `since`. It moves only after that pass's events are in the buffer.
 
 `runDaemon` appends a `daemon_heartbeat` every pass with buffer levels, evictions and drops since the previous heartbeat, the upload state and the credential expiry. `DaemonDeps.deviceId` is replaced by `device`, which is asked for the device ID at use time.
+
+`fwcoach run` keeps its buffer in `stateDir` with `DiskBuffer` and registers with `JamfCredentialProvider` when `FWCOACH_REGISTRATION_CREDENTIAL_PATH` is set. `--dry-run` still buffers in memory, moves no cursor and does not register.

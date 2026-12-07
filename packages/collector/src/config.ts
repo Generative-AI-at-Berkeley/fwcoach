@@ -31,8 +31,8 @@ export const CollectorConfig = z.object({
    */
   registrationCredentialPath: z.string().min(1).optional(),
   /**
-   * Bearer token for ingest-mock in local development. TODO(AG-1): replace
-   * with the Jamf credential flow; then this is only for tests.
+   * Bearer token for ingest-mock in local development. Used only when no
+   * registration credential is configured.
    */
   devToken: z.string().min(1).optional(),
 });

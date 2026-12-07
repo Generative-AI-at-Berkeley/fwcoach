@@ -6,6 +6,8 @@ import { encodeBatch } from '@fwcoach/contracts';
 
 import { defaultAdapters } from './adapters/registry.js';
 import { devCredentials } from './auth/credential-provider.js';
+import { JamfCredentialProvider } from './auth/jamf-credential-provider.js';
+import { DiskBuffer } from './buffer/disk-buffer.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { loadConfig } from './config.js';
 import { FileCursorStore } from './cursors.js';
@@ -23,6 +25,7 @@ const { version } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ) as { version: string };
 
+/** Local development against ingest-mock with FWCOACH_DEV_TOKEN, and dry runs. */
 const localDevice: DeviceIdentity = {
   id: () => Promise.resolve('dev_LOCAL'),
   credentialExpiresAt: () => Promise.resolve(null),
@@ -73,19 +76,28 @@ async function main(argv: string[]): Promise<number> {
 
   const config = loadConfig();
   const logger = createLogger(config.logLevel);
+  const dryRun = values['dry-run'];
+  const jamf =
+    config.registrationCredentialPath === undefined
+      ? null
+      : new JamfCredentialProvider({
+          baseUrl: config.ingestUrl,
+          registrationCredentialPath: config.registrationCredentialPath,
+          stateDir: config.stateDir,
+          logger,
+        });
+  // A dry run leaves no trace: nothing buffered on disk, no cursor moved and
+  // no registration, so the next real run sends everything it printed.
+  const disk = dryRun ? null : DiskBuffer.open(config.stateDir, config.bufferMaxBytes, logger);
   const deps: DaemonDeps = {
     config,
     adapters,
-    // TODO(AG-1): DiskBuffer for the real daemon. MemoryBuffer loses data on exit.
-    buffer: new MemoryBuffer(config.bufferMaxBytes),
-    // TODO(AG-1): the Jamf credential flow. There is deliberately no fallback token.
-    uploader: new HttpUploader(config.ingestUrl, devCredentials(config.devToken), version),
+    buffer: disk ?? new MemoryBuffer(config.bufferMaxBytes),
+    uploader: new HttpUploader(config.ingestUrl, jamf ?? devCredentials(config.devToken), version),
     logger,
     agentVersion: version,
-    // TODO(AG-1): the device ID comes from registration, not a constant.
-    device: localDevice,
-    // A dry run must not move cursors, or the next real run would skip what it printed.
-    cursors: values['dry-run'] ? new Map() : FileCursorStore.open(config.stateDir, logger),
+    device: jamf === null || dryRun ? localDevice : jamfDevice(jamf),
+    cursors: dryRun ? new Map() : FileCursorStore.open(config.stateDir, logger),
   };
 
   const controller = new AbortController();
@@ -95,24 +107,36 @@ async function main(argv: string[]): Promise<number> {
     });
   }
 
-  if (values['dry-run']) {
-    await collectOnce(deps, controller.signal);
-    const events = await deps.buffer.peek({
-      maxEvents: Number.MAX_SAFE_INTEGER,
-      maxBytes: Number.MAX_SAFE_INTEGER,
-    });
-    print(JSON.stringify(encodeBatch(events, { agentVersion: version }), null, 2));
-    return 0;
-  }
+  try {
+    if (dryRun) {
+      await collectOnce(deps, controller.signal);
+      const events = await deps.buffer.peek({
+        maxEvents: Number.MAX_SAFE_INTEGER,
+        maxBytes: Number.MAX_SAFE_INTEGER,
+      });
+      print(JSON.stringify(encodeBatch(events, { agentVersion: version }), null, 2));
+      return 0;
+    }
 
-  if (values.once) {
-    await collectOnce(deps, controller.signal);
-    await flushOnce(deps, controller.signal);
-    return 0;
-  }
+    if (values.once) {
+      await collectOnce(deps, controller.signal);
+      await flushOnce(deps, controller.signal);
+      return 0;
+    }
 
-  await runDaemon(deps, controller.signal);
-  return 0;
+    await runDaemon(deps, controller.signal);
+    return 0;
+  } finally {
+    disk?.close();
+  }
+}
+
+/** Registering again can change the device ID, so it is read from the provider each time. */
+function jamfDevice(jamf: JamfCredentialProvider): DeviceIdentity {
+  return {
+    id: () => jamf.deviceId(),
+    credentialExpiresAt: async () => (await jamf.current()).expiresAt,
+  };
 }
 
 // The CLI's own output is the product here, so it bypasses the logger.
