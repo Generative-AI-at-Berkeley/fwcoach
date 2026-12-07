@@ -23,7 +23,8 @@
     "dev": "tsx --env-file-if-exists=../../.env --conditions=@fwcoach/source src/main.ts run",
     "dry-run": "tsx --env-file-if-exists=../../.env --conditions=@fwcoach/source src/main.ts run --dry-run",
     "status": "tsx --env-file-if-exists=../../.env --conditions=@fwcoach/source src/main.ts status",
-    "gen:notice": "tsx --conditions=@fwcoach/source scripts/gen-collection-notice.ts"
+    "gen:notice": "tsx --conditions=@fwcoach/source scripts/gen-collection-notice.ts",
+    "test:chaos": "tsx --conditions=@fwcoach/source test/chaos/main.ts"
   },
   "dependencies": {
     "@fwcoach/contracts": "workspace:*",
