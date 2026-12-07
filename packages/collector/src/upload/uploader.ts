@@ -62,9 +62,9 @@ const REQUEST_TIMEOUT_MS = 60_000;
  * the client is still writing it, so the client sees ECONNRESET or EPIPE
  * instead of the 413. Above this size a reset is read as too_large, so the
  * daemon splits the batch rather than resending the same body for as long as
- * its backoff lasts. A smaller body fits in the socket buffers before the
- * server can answer, so its 413 arrives as a 413 and a reset is a plain
- * network failure.
+ * its backoff lasts. A small body is rarely refused for size, so a reset on
+ * one is a plain network failure. Reading it as too_large would split
+ * batches, or reject single events, that the server would have taken.
  */
 const RESET_MEANS_TOO_LARGE_BYTES = 64 * 1024;
 
