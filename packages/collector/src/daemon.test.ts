@@ -577,6 +577,35 @@ describe('collectOnce cursors', () => {
     expect(since).toEqual([undefined, undefined]);
   });
 
+  it('keeps the cursor where it was when a later part of a large pass fails to buffer', async () => {
+    const cursors = new Map<Harness, Cursor>();
+    const large: HarnessAdapter = {
+      ...fakeAdapter({}),
+      collect: () =>
+        Promise.resolve({
+          cursor: { offset: 1 },
+          observations: Array.from({ length: 1200 }, (_, n) => ({
+            type: EventType.SessionStart,
+            occurredAt: '2026-10-07T11:40:19.000Z',
+            sourceKey: ['s1', n],
+            msg: 'session started',
+            session: { sessionId: 's1' },
+            data: {},
+          })),
+        }),
+    };
+    const buffer = new MemoryBuffer(1_000_000);
+    const firstAppend = buffer.append.bind(buffer);
+    buffer.append = (events) => {
+      buffer.append = () => Promise.reject(new Error('disk full'));
+      return firstAppend(events);
+    };
+
+    await collectOnce({ ...deps([large]), cursors, buffer }, live());
+
+    expect(cursors.get(Harness.ClaudeCode)).toBeUndefined();
+  });
+
   it('starts from the beginning when the cursor file is unreadable, and keeps it aside', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
     writeFileSync(join(stateDir, CURSOR_FILE), '{"claude-code": ');

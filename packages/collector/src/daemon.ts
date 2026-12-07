@@ -93,6 +93,13 @@ export interface CollectStats {
 }
 
 /**
+ * Events normalized and buffered at a time. A busy harness hands over thousands
+ * of observations in one pass, and holding all of their events at once adds
+ * about 5 MB to the collector's peak memory (issue #10).
+ */
+const APPEND_CHUNK = 500;
+
+/**
  * One collection pass: every adapter, then normalize, then policy, then buffer.
  *
  * Failures are contained at two levels. An adapter that throws is skipped for
@@ -139,16 +146,20 @@ export async function collectOnce(
         since: deps.cursors.get(adapter.harness),
         signal,
       });
-      const events: TelemetryEvent[] = [];
-      for (const obs of observations) {
-        const event = toSendable(deps, state, adapter, deviceId, obs);
-        if (event !== null) events.push(event);
+      let sendable = 0;
+      for (let start = 0; start < observations.length; start += APPEND_CHUNK) {
+        const events: TelemetryEvent[] = [];
+        for (const obs of observations.slice(start, start + APPEND_CHUNK)) {
+          const event = toSendable(deps, state, adapter, deviceId, obs);
+          if (event !== null) events.push(event);
+        }
+        await deps.buffer.append(events);
+        sendable += events.length;
       }
-      await deps.buffer.append(events);
       deps.cursors.set(adapter.harness, cursor);
       // Counted only once the cursor moves, so a pass that is read again does not count twice.
-      stats.dropped += observations.length - events.length;
-      stats.buffered += events.length;
+      stats.dropped += observations.length - sendable;
+      stats.buffered += sendable;
     } catch (error) {
       deps.logger.error({ harness: adapter.harness, err: error }, 'collection failed');
     }
@@ -486,6 +497,11 @@ export async function runDaemon(deps: DaemonDeps, signal: AbortSignal): Promise<
     } catch (error) {
       deps.logger.error({ err: error }, 'flush failed, events stay buffered');
     }
+    // Return the pass's garbage to the OS before sleeping, which keeps RSS
+    // between passes about 8 MB lower (issue #10). V8's memory reducer would do
+    // this, but it also wakes the process every 5 s, so the launch agent turns
+    // it off and passes --expose-gc instead.
+    globalThis.gc?.({ type: 'major', execution: 'sync', flavor: 'last-resort' });
     try {
       // Rejects immediately if the signal is already aborted, so a SIGTERM
       // during a pass never waits out the interval.

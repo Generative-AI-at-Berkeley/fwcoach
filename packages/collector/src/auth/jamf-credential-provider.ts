@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import type { Logger } from '../logger.js';
 import { endpoint } from '../upload/endpoint.js';
+import { post } from '../upload/post.js';
 import type { CredentialProvider, DeviceCredential } from './credential-provider.js';
 
 export const DEVICE_FILE = 'device.json';
@@ -182,19 +183,19 @@ export class JamfCredentialProvider implements CredentialProvider {
   }
 
   private async post(path: string, token: string): Promise<unknown> {
-    const response = await fetch(endpoint(this.options.baseUrl, path), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: '{}',
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!response.ok) {
+    const response = await post(
+      endpoint(this.options.baseUrl, path),
+      { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      '{}',
+      60_000,
+    );
+    if (response.status < 200 || response.status >= 300) {
       const message = `Device credential request to ${path} failed with HTTP ${String(response.status)}. Check the Jamf registration credential, FWCOACH_INGEST_URL, FWCOACH_REGISTER_PATH and FWCOACH_ROTATE_PATH.`;
       throw response.status === 401 || response.status === 403
         ? new RefusedError(message)
         : new Error(message);
     }
-    return response.json();
+    return JSON.parse(response.body);
   }
 
   /** A device file that does not parse is moved aside and the device registers again. */
