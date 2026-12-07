@@ -1,11 +1,32 @@
-import { EventType, Harness } from '@fwcoach/contracts';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { createServer, type ServerResponse } from 'node:http';
+import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import {
+  decodeBatch,
+  EventType,
+  eventId,
+  Harness,
+  OtlpLogsRequest,
+  TelemetryEvent,
+  UploadState,
+} from '@fwcoach/contracts';
 import { pino } from 'pino';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type { HarnessAdapter } from './adapters/types.js';
+import {
+  devCredentials,
+  StaticCredentialProvider,
+  type CredentialProvider,
+} from './auth/credential-provider.js';
+import { DiskBuffer } from './buffer/disk-buffer.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
-import { collectOnce, runDaemon, type DaemonDeps } from './daemon.js';
-import type { Uploader } from './upload/uploader.js';
+import { collectOnce, flushOnce, newDaemonState, runDaemon, type DaemonDeps } from './daemon.js';
+import { HttpUploader, type Uploader } from './upload/uploader.js';
 
 const fakeAdapter = (data: Record<string, unknown>): HarnessAdapter => ({
   harness: Harness.ClaudeCode,
@@ -77,5 +98,239 @@ describe('runDaemon', () => {
     const started = Date.now();
     await runDaemon(deps([slow]), controller.signal);
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+const require = createRequire(import.meta.url);
+const fixture = TelemetryEvent.parse(
+  JSON.parse(
+    readFileSync(require.resolve('@fwcoach/contracts/fixtures/v2/sessionStart.json'), 'utf8'),
+  ),
+);
+const event = (n: number, msg = 'session started'): TelemetryEvent => ({
+  ...fixture,
+  event_id: eventId('daemon-test', n),
+  msg,
+});
+
+const silent = pino({ level: 'silent' });
+const T0 = Date.parse('2026-12-06T12:00:00.000Z');
+const live = () => new AbortController().signal;
+
+type Handler = (events: TelemetryEvent[], res: ServerResponse) => void;
+
+const reply =
+  (status: number, body: unknown = {}, headers: Record<string, string> = {}): Handler =>
+  (_events, res) => {
+    res.writeHead(status, { 'content-type': 'application/json', ...headers });
+    res.end(JSON.stringify(body));
+  };
+
+const closers: (() => void)[] = [];
+afterEach(() => {
+  for (const close of closers.splice(0)) close();
+});
+
+/** A stub ingest that decodes each request and answers with `handler`. */
+async function ingest(handler: Handler) {
+  const requests: { events: TelemetryEvent[]; status: number }[] = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => (body += chunk));
+    req.on('end', () => {
+      const events = decodeBatch(OtlpLogsRequest.parse(JSON.parse(body))).flatMap((r) =>
+        r.ok ? [r.message.payload] : [],
+      );
+      handler(events, res);
+      requests.push({ events, status: res.statusCode });
+    });
+  });
+  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+  closers.push(() => server.close());
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests };
+}
+
+/** Real DiskBuffer and HttpUploader against the stub, with a clock and jitter the test controls. */
+function flushDeps(
+  url: string,
+  {
+    random = (): number => 0.5,
+    credentials = new StaticCredentialProvider('t1'),
+  }: { random?: () => number; credentials?: CredentialProvider } = {},
+) {
+  const clock = { ms: T0 };
+  const buffer = DiskBuffer.open(
+    mkdtempSync(join(tmpdir(), 'fwcoach-daemon-')),
+    10_000_000,
+    silent,
+  );
+  closers.push(() => {
+    buffer.close();
+  });
+  const d: DaemonDeps = {
+    ...deps([]),
+    buffer,
+    uploader: new HttpUploader(url, credentials, '0.1.0'),
+    now: () => new Date(clock.ms),
+    random,
+  };
+  return { d, clock, state: newDaemonState() };
+}
+
+const buffered = async (d: DaemonDeps) => (await d.buffer.stats()).events;
+
+describe('flushOnce', () => {
+  it('drains the buffer in batches until it is empty', async () => {
+    const server = await ingest(reply(200));
+    const { d, state } = flushDeps(server.url);
+    await d.buffer.append(Array.from({ length: 501 }, (_, i) => event(i)));
+
+    await flushOnce(d, live(), state);
+
+    expect(server.requests.map((r) => r.events.length)).toEqual([500, 1]);
+    expect(await buffered(d)).toBe(0);
+  });
+
+  it('acks a partially accepted batch and counts the rejected records as dropped', async () => {
+    const server = await ingest(
+      reply(200, { partialSuccess: { rejectedLogRecords: 1, errorMessage: 'record 0: bad' } }),
+    );
+    const { d, state } = flushDeps(server.url);
+    await d.buffer.append([event(1), event(2)]);
+
+    await flushOnce(d, live(), state);
+
+    expect(await buffered(d)).toBe(0);
+    expect(state.dropped).toBe(1);
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('drops a batch the server refuses as malformed instead of resending it', async () => {
+    const server = await ingest(reply(400, { detail: 'Body is not an OTLP JSON logs request.' }));
+    const { d, state } = flushDeps(server.url);
+    await d.buffer.append([event(1), event(2)]);
+
+    await flushOnce(d, live(), state);
+
+    expect(await buffered(d)).toBe(0);
+    expect(state.dropped).toBe(2);
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('splits a batch that is too large and sends event_rejected for an event too large alone', async () => {
+    const big = event(2, 'x'.repeat(5000));
+    const server = await ingest((events, res) => {
+      reply(events.some((e) => e.event_id === big.event_id) ? 413 : 200)(events, res);
+    });
+    const { d, state } = flushDeps(server.url);
+    await d.buffer.append([event(1), big, event(3)]);
+
+    await flushOnce(d, live(), state);
+
+    const delivered = server.requests.filter((r) => r.status === 200).flatMap((r) => r.events);
+    expect(delivered.map((e) => e.event_id)).toEqual([
+      event(1).event_id,
+      event(3).event_id,
+      expect.any(String),
+    ]);
+    expect(delivered[2]?.data).toEqual({
+      rejected: {
+        event_id: big.event_id,
+        event_type: EventType.SessionStart,
+        bytes: Buffer.byteLength(JSON.stringify(big)),
+        reason: 'too_large',
+      },
+    });
+    expect(await buffered(d)).toBe(0);
+  });
+
+  it('keeps the batch while rate limited and waits at least Retry-After', async () => {
+    let calls = 0;
+    const server = await ingest((events, res) => {
+      calls++;
+      reply(calls === 1 ? 429 : 200, {}, { 'retry-after': '120' })(events, res);
+    });
+    const { d, clock, state } = flushDeps(server.url, { random: () => 0 });
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+    expect(state.upload).toBe(UploadState.RateLimited);
+    clock.ms = T0 + 119_999;
+    await flushOnce(d, live(), state);
+    expect(server.requests).toHaveLength(1);
+    clock.ms = T0 + 120_000;
+    await flushOnce(d, live(), state);
+
+    expect(server.requests).toHaveLength(2);
+    expect(await buffered(d)).toBe(0);
+    expect(state.upload).toBe(UploadState.Ok);
+  });
+
+  it('backs off with full jitter after a server error, doubling the window each time', async () => {
+    const server = await ingest(reply(503));
+    // Half of a window that starts at one flush interval (300 s) and doubles.
+    const { d, clock, state } = flushDeps(server.url, { random: () => 0.5 });
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+    clock.ms = T0 + 149_999;
+    await flushOnce(d, live(), state);
+    expect(server.requests).toHaveLength(1);
+    clock.ms = T0 + 150_000;
+    await flushOnce(d, live(), state);
+    expect(server.requests).toHaveLength(2);
+    clock.ms = T0 + 449_999;
+    await flushOnce(d, live(), state);
+    expect(server.requests).toHaveLength(2);
+    clock.ms = T0 + 450_000;
+    await flushOnce(d, live(), state);
+
+    expect(server.requests).toHaveLength(3);
+    expect(await buffered(d)).toBe(1);
+    expect(state.upload).toBe(UploadState.BackingOff);
+  });
+
+  it('never backs off longer than 30 minutes', async () => {
+    const server = await ingest(reply(503));
+    const { d, clock } = flushDeps(server.url, { random: () => 1 });
+    const state = { ...newDaemonState(), failures: 20 };
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+    clock.ms = T0 + 30 * 60_000 - 1;
+    await flushOnce(d, live(), state);
+    expect(server.requests).toHaveLength(1);
+    clock.ms = T0 + 30 * 60_000;
+    await flushOnce(d, live(), state);
+
+    expect(server.requests).toHaveLength(2);
+  });
+
+  it('keeps the batch and reports unauthorized when a refreshed credential is refused', async () => {
+    const server = await ingest(reply(401));
+    const { d, clock, state } = flushDeps(server.url);
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+    expect(state.upload).toBe(UploadState.Unauthorized);
+    clock.ms = T0 + 150_000;
+    await flushOnce(d, live(), state);
+
+    // The uploader refreshes once per upload, so each attempt is two requests.
+    expect(server.requests).toHaveLength(4);
+    expect(await buffered(d)).toBe(1);
+  });
+
+  it('keeps events and backs off when there is no credential to send with', async () => {
+    const server = await ingest(reply(200));
+    const { d, state } = flushDeps(server.url, { credentials: devCredentials(undefined) });
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+
+    expect(server.requests).toHaveLength(0);
+    expect(await buffered(d)).toBe(1);
+    expect(state.upload).toBe(UploadState.BackingOff);
   });
 });

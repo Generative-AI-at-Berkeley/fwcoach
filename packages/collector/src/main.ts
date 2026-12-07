@@ -93,7 +93,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (values.once) {
     await collectOnce(deps, controller.signal);
-    await flushOnce(deps);
+    await flushOnce(deps, controller.signal);
     return 0;
   }
 

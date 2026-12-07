@@ -1,14 +1,20 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import type { TelemetryEvent } from '@fwcoach/contracts';
+import {
+  CollectorRejectReason,
+  EventType,
+  type TelemetryEvent,
+  UploadState,
+} from '@fwcoach/contracts';
 
 import type { HarnessAdapter, Observation } from './adapters/types.js';
 import type { EventBuffer } from './buffer/types.js';
+import { collectorEvent } from './collector-events.js';
 import type { CollectorConfig } from './config.js';
 import type { Logger } from './logger.js';
 import { normalize } from './normalize/normalizer.js';
 import { applyPolicy } from './policy/content-level.js';
-import type { Uploader } from './upload/uploader.js';
+import type { Uploader, UploadOutcome } from './upload/uploader.js';
 
 export interface DaemonDeps {
   config: CollectorConfig;
@@ -18,6 +24,27 @@ export interface DaemonDeps {
   logger: Logger;
   agentVersion: string;
   deviceId: string;
+  /** Injected in tests. Defaults to the system clock. */
+  now?: () => Date;
+  /** Jitter source, injected in tests. Defaults to Math.random. */
+  random?: () => number;
+}
+
+/** What the daemon carries from one pass to the next. One per process. */
+export interface DaemonState {
+  upload: UploadState;
+  /** Last accepted upload since the collector started. */
+  lastSuccessAt: string | null;
+  /** Consecutive uploads the server pushed back on. Sets the backoff window. */
+  failures: number;
+  /** No upload before this time, in ms since the epoch. */
+  retryAt: number;
+  /** Events lost since the previous heartbeat: dropped observations and records ingest refused. */
+  dropped: number;
+}
+
+export function newDaemonState(): DaemonState {
+  return { upload: UploadState.Ok, lastSuccessAt: null, failures: 0, retryAt: 0, dropped: 0 };
 }
 
 export interface CollectStats {
@@ -90,21 +117,154 @@ function toSendable(
   return null;
 }
 
+/** Under the mock's 5 MB body limit once base64 and the OTLP envelope are added. */
+const BATCH_LIMIT = { maxEvents: 500, maxBytes: 1_000_000 };
+const BACKOFF_CAP_MS = 30 * 60_000;
+
 /**
- * Uploads one batch from the buffer.
- *
- * TODO(AG-1): loop until the buffer is empty or the server pushes back, and
- * handle every UploadOutcome (see upload/uploader.ts): ack on accepted,
- * partial and rejected_request; split on too_large; stop and wait on
- * rate_limited; back off with jitter on retryable; stop on unauthorized.
- * Emit daemon_heartbeat with buffer stats.
+ * Uploads from the buffer until it is empty, the server pushes back, or the
+ * signal aborts. Each outcome decides the batch's fate (docs/contracts/ingest.md,
+ * "Behaviour both sides implement"), so no batch can block the buffer:
+ * accepted and partial are acked, a refused request is acked and counted,
+ * too_large is split, and the rest keep the batch and set when to try again.
+ * While that time has not come, this returns without uploading.
  */
-export async function flushOnce(deps: DaemonDeps): Promise<void> {
-  const batch = await deps.buffer.peek({ maxEvents: 500, maxBytes: 1_000_000 });
-  if (batch.length === 0) return;
-  const outcome = await deps.uploader.upload(batch);
-  if (outcome.kind === 'accepted') await deps.buffer.ack(batch.map((e) => e.event_id));
+export async function flushOnce(
+  deps: DaemonDeps,
+  signal: AbortSignal,
+  state: DaemonState = newDaemonState(),
+): Promise<void> {
+  if (clock(deps).getTime() < state.retryAt) return;
+  while (!signal.aborted) {
+    const batch = await deps.buffer.peek(BATCH_LIMIT);
+    if (batch.length === 0) return;
+    if (!(await deliver(deps, state, batch))) return;
+  }
 }
+
+/** Uploads one batch. False when the server pushed back and the flush should stop. */
+async function deliver(
+  deps: DaemonDeps,
+  state: DaemonState,
+  batch: readonly TelemetryEvent[],
+): Promise<boolean> {
+  const outcome = await deps.uploader.upload(batch).catch((error: unknown): UploadOutcome => {
+    deps.logger.warn({ err: error }, 'upload failed before reaching ingest');
+    return { kind: 'retryable', reason: 'upload failed' };
+  });
+  const ids = batch.map((e) => e.event_id);
+  switch (outcome.kind) {
+    case 'accepted':
+    case 'partial':
+      await deps.buffer.ack(ids);
+      state.upload = UploadState.Ok;
+      state.failures = 0;
+      state.lastSuccessAt = clock(deps).toISOString();
+      if (outcome.kind === 'partial') {
+        // OTLP does not say which records, and resending gets the same answer.
+        state.dropped += outcome.rejectedCount;
+        deps.logger.warn(
+          { rejected: outcome.rejectedCount, of: batch.length, detail: outcome.errorMessage },
+          'ingest rejected part of a batch',
+        );
+      }
+      return true;
+    case 'too_large': {
+      const [only] = batch;
+      if (batch.length === 1 && only !== undefined) {
+        await reject(deps, state, only);
+        return true;
+      }
+      const half = Math.ceil(batch.length / 2);
+      return (
+        (await deliver(deps, state, batch.slice(0, half))) &&
+        (await deliver(deps, state, batch.slice(half)))
+      );
+    }
+    case 'rate_limited':
+      backOff(deps, state, UploadState.RateLimited, outcome.retryAfterMs);
+      return false;
+    case 'retryable':
+      deps.logger.warn({ reason: outcome.reason }, 'upload failed, backing off');
+      backOff(deps, state, UploadState.BackingOff, 0);
+      return false;
+    case 'unauthorized':
+      // Refresh and re-registration were already tried. Keep the events and
+      // keep trying, so a fixed credential on the server side recovers.
+      deps.logger.error('ingest refused the device credential, backing off');
+      backOff(deps, state, UploadState.Unauthorized, 0);
+      return false;
+    case 'rejected_request':
+    default:
+      // A refused request is a collector bug, and resending it as-is gets the
+      // same answer. Any outcome this daemon does not know is treated the
+      // same way, because keeping it could block the buffer forever.
+      await deps.buffer.ack(ids);
+      state.dropped += batch.length;
+      deps.logger.error(
+        { count: batch.length, outcome: outcome.kind },
+        'ingest refused a batch, dropped',
+      );
+      return true;
+  }
+}
+
+/**
+ * Replaces an event that is too large even alone with event_rejected, so the
+ * loss is counted upstream. The replacement is appended before the original is
+ * acked, and its ID comes from the original's, so a crash in between repeats
+ * the same replacement instead of losing it.
+ */
+async function reject(deps: DaemonDeps, state: DaemonState, event: TelemetryEvent): Promise<void> {
+  const bytes = Buffer.byteLength(JSON.stringify(event));
+  // The collector's own events are small. One that is still too large means
+  // the limit is wrong, and replacing it would loop, so it is only counted.
+  if (
+    event.event_type !== EventType.EventRejected &&
+    event.event_type !== EventType.DaemonHeartbeat
+  ) {
+    await deps.buffer.append([
+      collectorEvent({
+        type: EventType.EventRejected,
+        idParts: [event.event_id],
+        msg: 'event rejected',
+        occurredAt: clock(deps),
+        deviceId: event.device.device_id,
+        agentVersion: deps.agentVersion,
+        data: {
+          rejected: {
+            event_id: event.event_id,
+            event_type: event.event_type,
+            bytes,
+            reason: CollectorRejectReason.TooLarge,
+          },
+        },
+      }),
+    ]);
+  } else {
+    state.dropped++;
+  }
+  await deps.buffer.ack([event.event_id]);
+  deps.logger.warn({ type: event.event_type, bytes }, 'event too large for ingest, rejected');
+}
+
+/**
+ * Exponential backoff with full jitter: a random wait up to a window that
+ * starts at one flush interval and doubles per failure, capped at 30 minutes.
+ * A rate limit waits its Retry-After first, then the jittered wait.
+ */
+function backOff(deps: DaemonDeps, state: DaemonState, upload: UploadState, atLeastMs: number) {
+  state.failures++;
+  const window = Math.min(
+    BACKOFF_CAP_MS,
+    deps.config.flushIntervalSeconds * 1000 * 2 ** (state.failures - 1),
+  );
+  state.upload = upload;
+  state.retryAt = clock(deps).getTime() + atLeastMs + random(deps) * window;
+}
+
+const clock = (deps: DaemonDeps) => deps.now?.() ?? new Date();
+const random = (deps: DaemonDeps) => deps.random?.() ?? Math.random();
 
 /**
  * The long-running loop launchd starts. Collects and flushes every
@@ -112,10 +272,11 @@ export async function flushOnce(deps: DaemonDeps): Promise<void> {
  */
 export async function runDaemon(deps: DaemonDeps, signal: AbortSignal): Promise<void> {
   const intervalMs = deps.config.flushIntervalSeconds * 1000;
+  const state = newDaemonState();
   while (!signal.aborted) {
-    await collectOnce(deps, signal);
+    state.dropped += (await collectOnce(deps, signal)).dropped;
     try {
-      await flushOnce(deps);
+      await flushOnce(deps, signal, state);
     } catch (error) {
       deps.logger.error({ err: error }, 'flush failed, events stay buffered');
     }
