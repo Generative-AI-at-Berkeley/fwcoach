@@ -25,6 +25,14 @@ import { BUFFER_FILE, DiskBuffer } from './disk-buffer.js';
 
 const silent = createLogger('silent');
 const freshDir = () => mkdtempSync(join(tmpdir(), 'fwcoach-buffer-'));
+const valid = TelemetryEvent.parse(
+  JSON.parse(
+    readFileSync(
+      createRequire(import.meta.url).resolve('@fwcoach/contracts/fixtures/v2/sessionStart.json'),
+      'utf8',
+    ),
+  ),
+);
 
 bufferContract('DiskBuffer', (maxBytes) =>
   Promise.resolve(DiskBuffer.open(freshDir(), maxBytes, silent)),
@@ -107,32 +115,65 @@ describe('DiskBuffer durability', () => {
     expect(readdirSync(stateDir)).toEqual([BUFFER_FILE]);
   });
 
-  it('drops a buffered event that no longer validates instead of failing every flush', async () => {
+  it('drops a buffered event that no longer validates and counts it', async () => {
     const stateDir = freshDir();
-    const valid = TelemetryEvent.parse(
-      JSON.parse(
-        readFileSync(
-          createRequire(import.meta.url).resolve(
-            '@fwcoach/contracts/fixtures/v2/sessionStart.json',
-          ),
-          'utf8',
-        ),
-      ),
-    );
-    DiskBuffer.open(stateDir, 1_000_000, silent).close();
-    const raw = new DatabaseSync(join(stateDir, BUFFER_FILE));
-    raw
-      .prepare('INSERT INTO events (event_id, body, bytes) VALUES (?, ?, ?)')
-      .run('old-version-event', '{"event_type":"retired_type"}', 30);
-    raw.close();
+    seedRow(stateDir, 'old-version-event', '{"event_type":"retired_type"}');
     const buffer = DiskBuffer.open(stateDir, 1_000_000, silent);
     await buffer.append([valid]);
 
     expect(
       (await buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 })).map((e) => e.event_id),
     ).toEqual([valid.event_id]);
-    expect((await buffer.stats()).events).toBe(1);
+    expect(await buffer.stats()).toMatchObject({ events: 1, evicted: 1 });
     expect(existsSync(join(stateDir, BUFFER_FILE))).toBe(true);
     buffer.close();
   });
+
+  it('drops a buffered event whose body is not JSON and counts it', async () => {
+    const stateDir = freshDir();
+    seedRow(stateDir, 'torn-event', '{"event_type":');
+    const buffer = DiskBuffer.open(stateDir, 1_000_000, silent);
+    await buffer.append([valid]);
+
+    expect(
+      (await buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 })).map((e) => e.event_id),
+    ).toEqual([valid.event_id]);
+    expect(await buffer.stats()).toMatchObject({ events: 1, evicted: 1 });
+    buffer.close();
+  });
+
+  it('waits for another connection to release its write lock', async () => {
+    const stateDir = freshDir();
+    const buffer = DiskBuffer.open(stateDir, 1_000_000, silent);
+    // The lock is held in another process, because append blocks this one's
+    // event loop while it waits.
+    const holder = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const db = new (require('node:sqlite').DatabaseSync)(process.argv[1]);
+        db.exec('BEGIN IMMEDIATE');
+        process.stdout.write('locked\\n');
+        setTimeout(() => db.exec('COMMIT'), 300);`,
+        join(stateDir, BUFFER_FILE),
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    await new Promise((locked) => holder.stdout.once('data', locked));
+
+    await buffer.append([valid]);
+
+    expect((await buffer.stats()).events).toBe(1);
+    await new Promise((exited) => holder.on('exit', exited));
+    buffer.close();
+  });
 });
+
+function seedRow(stateDir: string, eventId: string, body: string): void {
+  DiskBuffer.open(stateDir, 1_000_000, silent).close();
+  const raw = new DatabaseSync(join(stateDir, BUFFER_FILE));
+  raw
+    .prepare('INSERT INTO events (event_id, body, bytes) VALUES (?, ?, ?)')
+    .run(eventId, body, Buffer.byteLength(body));
+  raw.close();
+}

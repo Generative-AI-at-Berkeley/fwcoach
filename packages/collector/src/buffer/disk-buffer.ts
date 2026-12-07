@@ -79,19 +79,21 @@ export class DiskBuffer implements EventBuffer {
     let bytes = 0;
     for (const row of rows) {
       if (out.length > 0 && bytes + row.bytes > maxBytes) break;
-      // A row written by another collector version may no longer validate.
-      // Left in place it would fail every flush, so it is dropped and logged.
-      const parsed = TelemetryEvent.safeParse(JSON.parse(row.body));
-      if (!parsed.success) {
+      // A row written by another collector version may no longer parse or
+      // validate. Left in place it would fail every flush, so it is dropped
+      // and counted with the evictions.
+      const event = parseEvent(row.body);
+      if (event === undefined) {
         invalid.push(row.event_id);
         continue;
       }
-      out.push(parsed.data);
+      out.push(event);
       bytes += row.bytes;
     }
     if (invalid.length > 0) {
       this.logger.warn({ count: invalid.length }, 'buffered events no longer valid, dropped');
       await this.ack(invalid);
+      this.evicted += invalid.length;
     }
     return out;
   }
@@ -150,10 +152,24 @@ export class DiskBuffer implements EventBuffer {
   }
 }
 
+function parseEvent(body: string): TelemetryEvent | undefined {
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  const parsed = TelemetryEvent.safeParse(json);
+  return parsed.success ? parsed.data : undefined;
+}
+
 function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   try {
+    // A second connection (a status command, a dev run beside the daemon)
+    // may hold the write lock briefly. Wait for it instead of failing.
     db.exec(`
+      PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = FULL;
       CREATE TABLE IF NOT EXISTS events (
