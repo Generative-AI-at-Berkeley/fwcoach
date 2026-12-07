@@ -15,11 +15,7 @@
   },
   "event_id": "9a3c5e7b-1d2f-4a6b-8c0e-4f6a8b0c2d35",
   "event_type": "event_rejected",
-  "ext": {
-    "fwcoach": {
-      "source_ide": "fwcoach"
-    }
-  },
+  "ext": {},
   "model": {
     "id": null,
     "name": null,
@@ -46,7 +42,7 @@
   "source": {
     "agent_version": "0.1.0",
     "hook_version": null,
-    "ide": "claude-code",
+    "ide": "fwcoach",
     "ide_version": null,
     "surface": null
   }

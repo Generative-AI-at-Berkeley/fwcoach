@@ -7,7 +7,8 @@
       "max_bytes": 10485760
     },
     "credential": {
-      "expires_at": "2026-11-03T09:00:00.000Z"
+      "expires_at": "2026-11-03T09:00:00.000Z",
+      "state": "present"
     },
     "dropped": 2,
     "upload": {
@@ -23,11 +24,7 @@
   },
   "event_id": "5d1f7a2e-8c3b-4e6a-9f0d-2b4c6e8a0d13",
   "event_type": "daemon_heartbeat",
-  "ext": {
-    "fwcoach": {
-      "source_ide": "fwcoach"
-    }
-  },
+  "ext": {},
   "model": {
     "id": null,
     "name": null,
@@ -54,7 +51,7 @@
   "source": {
     "agent_version": "0.1.0",
     "hook_version": null,
-    "ide": "claude-code",
+    "ide": "fwcoach",
     "ide_version": null,
     "surface": null
   }

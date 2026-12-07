@@ -75,21 +75,49 @@ describe('TelemetryEvent', () => {
     expect(result.error?.issues ?? []).toEqual([]);
   });
 
-  // A collector that never uploaded, running on the dev token, has neither date.
-  it('accepts a heartbeat with no upload yet and no credential expiry', () => {
+  // Not registered yet, or the dev token, which never expires. Neither has a date.
+  it.each(['none', 'present'])(
+    'accepts a heartbeat with no upload yet and credential %s without expiry',
+    (state) => {
+      const event = fixture('daemon_heartbeat');
+      const data = event['data'] as Record<string, Record<string, unknown>>;
+      data['upload'] = { last_success_at: null, state: 'backing_off' };
+      data['credential'] = { state, expires_at: null };
+      const result = TelemetryEvent.safeParse(event);
+      expect(result.error?.issues ?? []).toEqual([]);
+    },
+  );
+
+  it('rejects a heartbeat with an expiry but no credential', () => {
     const event = fixture('daemon_heartbeat');
     const data = event['data'] as Record<string, Record<string, unknown>>;
-    data['upload'] = { last_success_at: null, state: 'backing_off' };
-    data['credential'] = { expires_at: null };
+    data['credential'] = { state: 'none', expires_at: '2026-11-03T09:00:00.000Z' };
+    expect(TelemetryEvent.safeParse(event).success).toBe(false);
+  });
+
+  // A newer collector may add a field before the backend knows it. Rejected
+  // records are never resent, so failing here would lose every heartbeat.
+  it('accepts a heartbeat with a field this schema does not know', () => {
+    const event = fixture('daemon_heartbeat');
+    const data = event['data'] as Record<string, Record<string, unknown>>;
+    data['future_field'] = { value: 1 };
     const result = TelemetryEvent.safeParse(event);
     expect(result.error?.issues ?? []).toEqual([]);
   });
 
-  it('rejects event_rejected carrying the rejected event itself', () => {
+  it('strips the rejected event itself from event_rejected', () => {
     const event = fixture('event_rejected');
     const data = event['data'] as { rejected: Record<string, unknown> };
     data.rejected['payload'] = fixture('postToolUse');
-    expect(TelemetryEvent.safeParse(event).success).toBe(false);
+    const parsed = TelemetryEvent.parse(event);
+    expect(parsed.data).toEqual({
+      rejected: {
+        event_id: 'c71e5b09-4d2a-4f86-8e3c-9b0a1d2e3f47',
+        event_type: 'postToolUse',
+        bytes: 6291456,
+        reason: 'too_large',
+      },
+    });
   });
 
   it('rejects a negative tool duration', () => {
