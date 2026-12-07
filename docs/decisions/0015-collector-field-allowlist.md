@@ -40,4 +40,5 @@ project.
 - Tool error categories need a fixed list per harness. An unknown error is
   sent as `other`.
 - The tables are `FIELD_ALLOWLIST` in `packages/contracts`, next to the
-  schemas, so both teams review a change to what is sent.
+  schemas, so both teams review a change to what is sent, and the collection
+  notice is generated from them.
