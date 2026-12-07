@@ -16,7 +16,7 @@
     "@freshworks/dew-styles": "1.0.0",
     "@fwcoach/contracts": "workspace:*",
     "@tanstack/react-query": "5.108.4",
-    "next": "16.4.6",
+    "next": "16.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "0.0.1",
