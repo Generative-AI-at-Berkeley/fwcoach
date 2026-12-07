@@ -10,8 +10,10 @@ export type {
 export { defaultAdapters } from './adapters/registry.js';
 export type { EventBuffer, BufferStats } from './buffer/types.js';
 export { MemoryBuffer } from './buffer/memory-buffer.js';
+export { DiskBuffer } from './buffer/disk-buffer.js';
+export { FileCursorStore } from './cursors.js';
 export type { CredentialProvider, DeviceCredential } from './auth/credential-provider.js';
-export { StaticCredentialProvider } from './auth/credential-provider.js';
+export { devCredentials, StaticCredentialProvider } from './auth/credential-provider.js';
 export { JamfCredentialProvider } from './auth/jamf-credential-provider.js';
 export { CollectorConfig, loadConfig } from './config.js';
 export { createLogger, type Logger } from './logger.js';
