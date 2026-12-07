@@ -15,12 +15,14 @@ TODO: one paragraph, plain language.
 
 ## What it collects
 
-| Collected                       | Example                          | Not collected                    |
-| ------------------------------- | -------------------------------- | -------------------------------- |
-| Which AI tools you use and when | "Cursor, 14 sessions on Tuesday" | Your prompts or the AI's replies |
-| Token, credit and cost totals   | "1.2M tokens, 40 credits"        | File contents                    |
-| Tool and skill names            | "used the review skill"          | File paths (only the extension)  |
-| Repository folder name          | "payments-api"                   | Full paths, branch names         |
+| Collected                       | Example                          | Not collected                                 |
+| ------------------------------- | -------------------------------- | --------------------------------------------- |
+| Which AI tools you use and when | "Cursor, 14 sessions on Tuesday" | Your prompts or the AI's replies              |
+| Token, credit and cost totals   | "1.2M tokens, 40 credits"        | File contents                                 |
+| Tool names                      | "Bash, Edit"                     | File paths (only the extension)               |
+| Skill names from the catalog    | "used the review skill"          | Names of your own skills (sent as "custom")   |
+| Tool error category             | "interrupted"                    | Error messages                                |
+|                                 |                                  | Repository folder names, full paths, branches |
 
 ## Who can see it
 

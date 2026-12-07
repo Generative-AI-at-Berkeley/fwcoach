@@ -1,0 +1,399 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+import { TelemetryEvent } from '@fwcoach/contracts';
+import { describe, expect, it } from 'vitest';
+
+import { applyPolicy, type ContentLevel } from './content-level.js';
+
+const require = createRequire(import.meta.url);
+
+function fixture(name: string): TelemetryEvent {
+  const path = require.resolve(`@fwcoach/contracts/fixtures/v2/${name}.json`);
+  return TelemetryEvent.parse(JSON.parse(readFileSync(path, 'utf8')));
+}
+
+function sent(event: TelemetryEvent, level: ContentLevel, knownNames?: ReadonlySet<string>) {
+  const result = applyPolicy(event, level, knownNames);
+  if (result.action !== 'send') throw new Error(`expected send, got drop: ${result.reason}`);
+  return result.event;
+}
+
+const FIXTURES = [
+  'agent_invoked',
+  'artifact_first_seen',
+  'command_invoked',
+  'inventory_snapshot',
+  'postToolUse',
+  'sessionEnd',
+  'sessionStart',
+  'token_usage',
+  'tool_failed',
+];
+
+// Expected `data` per fixture, written from ADR 0015, not from the tables.
+// L0: no names. L1: tool names, catalog names only (none known here, so
+// `custom`), failure category. Plugin, BU and version go only with a catalog name.
+const EXPECTED_DATA: [string, ContentLevel, unknown][] = [
+  [
+    'agent_invoked',
+    'L0',
+    {
+      artifact: { name: 'withheld', resolved: false, type: 'agents' },
+      invocation: { source: 'tool' },
+      subagent: {
+        duration_ms: 4685,
+        model: 'example-model',
+        status: 'completed',
+        tokens: 25979,
+        tool_calls: 0,
+      },
+      tool: { name: 'withheld' },
+    },
+  ],
+  [
+    'agent_invoked',
+    'L1',
+    {
+      artifact: { name: 'custom', resolved: false, type: 'agents' },
+      invocation: { source: 'tool' },
+      subagent: {
+        duration_ms: 4685,
+        model: 'example-model',
+        status: 'completed',
+        tokens: 25979,
+        tool_calls: 0,
+      },
+      tool: { name: 'Agent' },
+    },
+  ],
+  ['artifact_first_seen', 'L0', { artifact: { name: 'withheld', scope: 'user', type: 'rule' } }],
+  ['artifact_first_seen', 'L1', { artifact: { name: 'custom', scope: 'user', type: 'rule' } }],
+  [
+    'command_invoked',
+    'L0',
+    {
+      artifact: { name: 'withheld', resolved: true, type: 'commands' },
+      invocation: { source: 'typed' },
+    },
+  ],
+  [
+    'command_invoked',
+    'L1',
+    {
+      artifact: { name: 'custom', resolved: true, type: 'commands' },
+      invocation: { source: 'typed' },
+    },
+  ],
+  [
+    'postToolUse',
+    'L0',
+    {
+      artifacts: [
+        { name: 'withheld', scope: 'repo', type: 'skill' },
+        { name: 'withheld', type: 'skill' },
+      ],
+      tool: { duration_ms: 12, name: 'withheld' },
+    },
+  ],
+  [
+    'postToolUse',
+    'L1',
+    {
+      artifacts: [
+        { name: 'custom', scope: 'repo', type: 'skill' },
+        { name: 'custom', type: 'skill' },
+      ],
+      tool: { duration_ms: 12, name: 'Read' },
+    },
+  ],
+  ['tool_failed', 'L0', { tool: { duration_ms: 88.833, is_interrupt: false, name: 'withheld' } }],
+  [
+    'tool_failed',
+    'L1',
+    { tool: { duration_ms: 88.833, failure_type: 'error', is_interrupt: false, name: 'Shell' } },
+  ],
+];
+
+// Types with no names in `data`: the same at both levels as in the fixture.
+const UNCHANGED_DATA: [string, ContentLevel][] = [
+  ['inventory_snapshot', 'L0'],
+  ['inventory_snapshot', 'L1'],
+  ['sessionEnd', 'L0'],
+  ['sessionEnd', 'L1'],
+  ['sessionStart', 'L0'],
+  ['sessionStart', 'L1'],
+  ['token_usage', 'L0'],
+  ['token_usage', 'L1'],
+];
+
+describe('applyPolicy allowlist (ADR 0015)', () => {
+  it.each(EXPECTED_DATA)('sends only the allowed %s data at %s', (name, level, data) => {
+    expect(sent(fixture(name), level).data).toEqual(data);
+  });
+
+  it.each(UNCHANGED_DATA)('sends %s data unchanged at %s', (name, level) => {
+    const event = fixture(name);
+    expect(sent(event, level).data).toEqual(event.data);
+  });
+
+  it.each(['L0', 'L1'] as const)('never sends the repo name, at %s', (level) => {
+    expect(sent(fixture('agent_invoked'), level).repo).toEqual({ name: null });
+  });
+
+  it.each(['L0', 'L1'] as const)(
+    'replaces msg, which can carry a name, with the event type at %s',
+    (level) => {
+      expect(sent(fixture('agent_invoked'), level).msg).toBe('agent_invoked');
+    },
+  );
+
+  it('keeps the shared blocks the pipeline needs', () => {
+    const event = fixture('token_usage');
+    const out = sent(event, 'L0');
+    expect(out).toMatchObject({
+      event_id: event.event_id,
+      occurred_at: event.occurred_at,
+      sent_at: event.sent_at,
+      source: event.source,
+      device: event.device,
+      session: event.session,
+      model: event.model,
+      pdlc: { active: false },
+      ext: {},
+    });
+  });
+
+  it.each(FIXTURES.flatMap((name) => [[name, 'L0'] as const, [name, 'L1'] as const]))(
+    'still sends a valid v2 event for %s at %s',
+    (name, level) => {
+      expect(() => TelemetryEvent.parse(sent(fixture(name), level))).not.toThrow();
+    },
+  );
+
+  it('sends a catalog name, with its plugin, at L1', () => {
+    const out = sent(fixture('command_invoked'), 'L1', new Set(['example-command']));
+    expect(out.data).toMatchObject({
+      artifact: { name: 'example-command', plugin: 'example-plugin' },
+    });
+  });
+
+  it('withholds a catalog name at L0', () => {
+    const out = sent(fixture('agent_invoked'), 'L0', new Set(['general-purpose']));
+    expect(out.data).toMatchObject({ artifact: { name: 'withheld' } });
+  });
+
+  it('sends an unknown tool failure as other, never its text', () => {
+    const event = fixture('tool_failed');
+    const leaky = {
+      ...event,
+      data: { tool: { name: 'Shell', failure_type: 'ENOENT: no such file, open /etc/x' } },
+    } as TelemetryEvent;
+    expect(sent(leaky, 'L1').data).toEqual({ tool: { name: 'Shell', failure_type: 'other' } });
+  });
+
+  it('leaves a missing failure type out rather than calling it other', () => {
+    const event = fixture('tool_failed');
+    const bare = { ...event, data: { tool: { name: 'Bash' } } } as TelemetryEvent;
+    expect(sent(bare, 'L1').data).toEqual({ tool: { name: 'Bash' } });
+  });
+
+  it('keeps credits and the subagent link in ext', () => {
+    const ext = {
+      fwcoach: {
+        harness: 'kiro',
+        is_subagent: true,
+        subagent_id: 'sub-1',
+        credits: {
+          amount: 0.0668,
+          unit: 'credit',
+          source: 'kiro:messages.jsonl#usage_summary',
+          spent_at: '2026-12-01T07:17:56.383Z',
+        },
+      },
+    };
+    const event = { ...fixture('token_usage'), ext } as TelemetryEvent;
+    expect(sent(event, 'L0').ext).toEqual(ext);
+  });
+
+  it('drops an event with text in an allowed field, and does not echo it', () => {
+    const event = fixture('sessionEnd');
+    const leaky = {
+      ...event,
+      model: { ...event.model, name: 'please summarise the merger memo' },
+    } as TelemetryEvent;
+    const result = applyPolicy(leaky, 'L1');
+    expect(result.action).toBe('drop');
+    expect(JSON.stringify(result)).not.toContain('merger');
+  });
+
+  it('drops an event with a path as a tool name', () => {
+    const event = fixture('tool_failed');
+    const leaky = {
+      ...event,
+      data: { tool: { name: '/Users/someone/bin/tool' } },
+    } as TelemetryEvent;
+    expect(applyPolicy(leaky, 'L1').action).toBe('drop');
+  });
+
+  it('removes pdlc keys and data for the pdlc types until they have tables', () => {
+    const event = {
+      ...fixture('sessionStart'),
+      event_type: 'pdlc_stage_started',
+      pdlc: { active: true, stage: 'design-review' },
+      data: { stage: 'design-review' },
+    } as TelemetryEvent;
+    const out = sent(event, 'L1');
+    expect([out.pdlc, out.data]).toEqual([{ active: true }, {}]);
+  });
+});
+
+describe('applyPolicy pass-through types', () => {
+  const heartbeat = (data: Record<string, unknown>) =>
+    ({ ...fixture('sessionStart'), event_type: 'daemon_heartbeat', data }) as TelemetryEvent;
+
+  it('sends heartbeat data in full', () => {
+    const data = { buffer: { events: 12, bytes: 4096 }, dropped: 1, adapters: ['claude-code'] };
+    expect(sent(heartbeat(data), 'L0').data).toEqual(data);
+  });
+
+  it.each([
+    ['prompt text', { reason: 'user asked to refactor billing' }],
+    ['a path', { last_file: '/Users/someone/app/main.ts' }],
+    ['file contents', { sample: 'const x = 1;\nexport default x;' }],
+    ['a content key', { command: 'ls' }],
+  ])('drops a heartbeat that carries %s', (_what, data) => {
+    expect(applyPolicy(heartbeat(data), 'L1').action).toBe('drop');
+  });
+});
+
+// Fuzz. A seeded PRNG keeps every run reproducible: a failure names its seed.
+function mulberry32(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const MARKER = 'CANARY';
+
+// What must never leave the machine: prompt-like text, three path styles, and
+// multi-line file contents. Every one carries the marker.
+const LEAKS = [
+  `${MARKER} please refactor the billing service and keep it quiet`,
+  `/Users/dev/${MARKER}/app/main.ts`,
+  `~/${MARKER}/notes.md`,
+  `C:\\work\\${MARKER}\\app.ts`,
+  `import x from './a';\nconst ${MARKER} = 1;\nexport default x;\n`,
+];
+
+function pick<T>(rand: () => number, items: readonly T[]): T {
+  return items[Math.floor(rand() * items.length)] as T;
+}
+
+function randomPayload(rand: () => number, depth: number): unknown {
+  const kind = Math.floor(rand() * (depth > 1 ? 3 : 5));
+  if (kind === 0) return pick(rand, LEAKS);
+  if (kind === 1) return Math.floor(rand() * 1000);
+  if (kind === 2) return rand() < 0.5;
+  if (kind === 3) return [pick(rand, LEAKS), randomPayload(rand, depth + 1)];
+  return { [`${MARKER}_k`]: randomPayload(rand, depth + 1), text: pick(rand, LEAKS) };
+}
+
+/** Adds a marker-named key with a random payload to every object, at every depth. */
+function injectKeys(value: unknown, rand: () => number): unknown {
+  if (Array.isArray(value)) return value.map((v) => injectKeys(v, rand));
+  if (value === null || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) out[key] = injectKeys(child, rand);
+  out[`x${MARKER}${Math.floor(rand() * 1e6)}`] = randomPayload(rand, 0);
+  return out;
+}
+
+/**
+ * Replaces string leaves, except the type the policy dispatches on, with a
+ * leak. Rarely enough that some events keep every identifier intact.
+ */
+function injectValues(value: unknown, rand: () => number, key = ''): unknown {
+  if (typeof value === 'string') {
+    return key !== 'event_type' && rand() < 0.1 ? pick(rand, LEAKS) : value;
+  }
+  if (Array.isArray(value)) return value.map((v) => injectValues(v, rand));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([k, child]) => [k, injectValues(child, rand, k)]),
+  );
+}
+
+function objectCount(value: unknown): number {
+  if (Array.isArray(value)) return value.reduce((n: number, v) => n + objectCount(v), 0);
+  if (value === null || typeof value !== 'object') return 0;
+  return 1 + Object.values(value).reduce((n: number, v) => n + objectCount(v), 0);
+}
+
+/** Every key path in a JSON value, with array indexes collapsed to []. */
+function keyPaths(value: unknown, at = '$'): string[] {
+  if (Array.isArray(value)) return value.flatMap((v) => keyPaths(v, `${at}[]`));
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([k, v]) => [`${at}.${k}`, ...keyPaths(v, `${at}.${k}`)]);
+}
+
+const ALL_NAMES = new Set([
+  'general-purpose',
+  'example-rule',
+  'example-command',
+  'example-skill',
+  'example-skill-two',
+]);
+
+function fuzzCase(seed: number) {
+  const rand = mulberry32(seed);
+  const name = pick(rand, FIXTURES);
+  const level = pick(rand, ['L0', 'L1'] as const);
+  const knownNames = rand() < 0.5 ? ALL_NAMES : new Set<string>();
+  return { rand, name, level, knownNames, clean: fixture(name) };
+}
+
+const SEEDS = Array.from({ length: 400 }, (_, i) => i + 1);
+
+describe('applyPolicy fuzz', () => {
+  it('generates inputs that carry the marker at every depth', () => {
+    const { rand, clean } = fuzzCase(1);
+    const input = injectKeys(clean, rand);
+    const marked = keyPaths(input).filter((p) => p.split('.').pop()?.startsWith(`x${MARKER}`));
+    expect(marked).toHaveLength(objectCount(clean));
+  });
+
+  it('strips every key outside the tables, at every depth, and still sends', () => {
+    for (const seed of SEEDS) {
+      const { rand, name, level, knownNames, clean } = fuzzCase(seed);
+      const input = injectKeys(clean, rand) as TelemetryEvent;
+      const result = applyPolicy(input, level, knownNames);
+      expect(result, `seed ${seed}`).toMatchObject({ action: 'send' });
+      const out = result.action === 'send' ? result.event : null;
+      expect(JSON.stringify(out), `seed ${seed}`).not.toContain(MARKER);
+      const allowed = new Set(keyPaths(fixture(name)));
+      expect(
+        keyPaths(out).filter((p) => !allowed.has(p)),
+        `seed ${seed}`,
+      ).toEqual([]);
+    }
+  });
+
+  it('never sends prompt text, paths or file contents put in allowed fields', () => {
+    const outcomes = { send: 0, drop: 0 };
+    for (const seed of SEEDS) {
+      const { rand, level, knownNames, clean } = fuzzCase(seed);
+      const input = injectValues(injectKeys(clean, rand), rand) as TelemetryEvent;
+      const result = applyPolicy(input, level, knownNames);
+      outcomes[result.action]++;
+      expect(JSON.stringify(result), `seed ${seed}`).not.toContain(MARKER);
+    }
+    // Both paths ran: some events were cleaned and sent, some refused.
+    expect(outcomes.send).toBeGreaterThan(0);
+    expect(outcomes.drop).toBeGreaterThan(0);
+  });
+});

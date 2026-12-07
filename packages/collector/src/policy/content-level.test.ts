@@ -14,28 +14,20 @@ const fixture = TelemetryEvent.parse(
 );
 
 describe('applyPolicy', () => {
-  it('sends a clean event unchanged at L1', () => {
-    expect(applyPolicy(fixture, 'L1')).toEqual({ action: 'send', event: fixture });
-  });
-
-  it('drops an event that carries prompt text, at any level', () => {
+  it('removes a prompt field, at any level', () => {
     const leaky = {
       ...fixture,
       data: { ...fixture.data, prompt: 'secret plan' },
     } as TelemetryEvent;
     for (const level of ['L0', 'L1'] as const) {
-      expect(applyPolicy(leaky, level).action).toBe('drop');
+      expect(JSON.stringify(applyPolicy(leaky, level))).not.toContain('secret plan');
     }
   });
 
-  it('drops an event whose msg carries a path', () => {
+  it('never sends the msg an adapter wrote', () => {
     const leaky = { ...fixture, msg: '/Users/someone/secret.txt' };
-    expect(applyPolicy(leaky, 'L1').action).toBe('drop');
-  });
-
-  it('removes the repo name at L0', () => {
-    const result = applyPolicy(fixture, 'L0');
-    expect(result.action === 'send' && result.event.repo.name).toBeNull();
+    const result = applyPolicy(leaky, 'L1');
+    expect(result.action === 'send' && result.event.msg).toBe('agent_invoked');
   });
 
   it('refuses L2 until it is built and reviewed', () => {
