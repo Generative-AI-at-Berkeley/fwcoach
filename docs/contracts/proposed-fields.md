@@ -16,7 +16,7 @@ Status: **draft.** Not sent until AG-2 and AG-3 have added their rows below.
 | `kiro`, `cursor-agent`       | new `source.ide` values                     | Two harnesses the pipeline cannot name today                                              |
 | `is_subagent`, `subagent_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable                           |
 | `credits`                    | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other                 |
-| `token_usage` for Kiro turns | existing event type, `data.tokens` left out | One event per completed turn, carrying credits                                            |
+| `token_usage` for Kiro turns | existing event type, `data.tokens` is empty | One event per completed turn, carrying credits                                            |
 | `skills`                     | `inventory_snapshot`                        | The v2 inventory has counts only. Skill adoption needs to know which skills are installed |
 
 A missing key means not measured, as in the payload document. We never send
@@ -121,7 +121,8 @@ from events the pipeline already accepts.
     "generation": {
       "id": "00000000-0000-4000-8000-0000000000a1",
       "status": "completed"
-    }
+    },
+    "tokens": {}
   },
   "ext": {
     "fwcoach": {
@@ -136,8 +137,9 @@ from events the pipeline already accepts.
 }
 ```
 
-`data.tokens` is left out because Kiro does not record tokens. A consumer
-that sums tokens must treat this event as "not measured", never as zero.
+`data.tokens` is an empty object because Kiro does not record tokens and the
+schema requires the key. Each token class is left out, so a consumer that sums
+tokens must treat this event as "not measured", never as zero.
 
 ### `agent_invoked` from inside a subagent run
 
