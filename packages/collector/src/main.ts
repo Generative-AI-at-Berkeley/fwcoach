@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { encodeBatch } from '@fwcoach/contracts';
 
 import { defaultAdapters } from './adapters/registry.js';
+import { devCredentials } from './auth/credential-provider.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { loadConfig } from './config.js';
 import { collectOnce, flushOnce, runDaemon, type DaemonDeps } from './daemon.js';
@@ -65,9 +66,8 @@ async function main(argv: string[]): Promise<number> {
     adapters,
     // TODO(AG-1): DiskBuffer for the real daemon. MemoryBuffer loses data on exit.
     buffer: new MemoryBuffer(config.bufferMaxBytes),
-    // TODO(AG-1): pass a CredentialProvider (Jamf flow, or config.devToken
-    // against ingest-mock). There is deliberately no fallback token.
-    uploader: new HttpUploader(config.ingestUrl),
+    // TODO(AG-1): the Jamf credential flow. There is deliberately no fallback token.
+    uploader: new HttpUploader(config.ingestUrl, devCredentials(config.devToken), version),
     logger,
     agentVersion: version,
     // TODO(AG-1): the device ID comes from registration, not a constant.
