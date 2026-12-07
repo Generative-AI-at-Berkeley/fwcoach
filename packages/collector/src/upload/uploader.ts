@@ -2,28 +2,39 @@ import { encodeBatch, OTLP_LOGS_PATH, type TelemetryEvent } from '@fwcoach/contr
 import { z } from 'zod';
 
 import type { CredentialProvider } from '../auth/credential-provider.js';
+import { endpoint } from './endpoint.js';
 
 /**
  * What happened to one upload. Every outcome says what to do with the batch,
  * so the daemon never has to guess, and no batch can block the buffer
  * forever.
+ *
+ * Retryable: 408, 5xx, network errors, timeouts and credential failures.
+ * Permanent: every other 4xx except 401, 413 and 429, which have their own
+ * outcomes. Resending a permanent failure gets the same answer, so it is
+ * acked as rejected_request rather than left to evict newer events.
  */
 export type UploadOutcome =
-  /** 200 with no partialSuccess. Ack the batch. */
+  /** Any 2xx with no partialSuccess, including an empty or non-JSON body. Ack the batch. */
   | { kind: 'accepted' }
   /**
-   * 200 with partialSuccess. OTLP reports only a count and free text, not
+   * 2xx with partialSuccess. OTLP reports only a count and free text, not
    * which records, so ack the whole batch and log the message. Resending
    * would be rejected the same way.
    */
   | { kind: 'partial'; rejectedCount: number; errorMessage: string }
-  /** 400: the request as a whole is malformed. Ack it, log it, count it. A collector bug, not a retry case. */
+  /**
+   * 400, or another permanent 4xx such as 403, 404 or 415. Ack it, log it,
+   * count it, and surface the reason in the heartbeat. A collector bug or a
+   * misconfigured ingestUrl, not a retry case. `reason` is the server's
+   * detail on a 400 and `HTTP <status>` otherwise.
+   */
   | { kind: 'rejected_request'; reason: string }
   /** 413: too big. Split the batch in half and upload each half. A single event that is still too big becomes event_rejected. */
   | { kind: 'too_large' }
   /** 429. Keep the batch and wait at least `retryAfterMs`. */
   | { kind: 'rate_limited'; retryAfterMs: number }
-  /** Network error or 5xx. Keep the batch and back off. */
+  /** 408, 5xx, network error, timeout or credential failure. Keep the batch and back off. */
   | { kind: 'retryable'; reason: string }
   /** 401 after one credential refresh. Stop uploading and report in the heartbeat. */
   | { kind: 'unauthorized' };
@@ -50,13 +61,19 @@ export class HttpUploader implements Uploader {
     private readonly ingestUrl: string,
     private readonly credentials: CredentialProvider,
     private readonly agentVersion: string,
+    private readonly timeoutMs: number = REQUEST_TIMEOUT_MS,
   ) {}
 
   async upload(events: readonly TelemetryEvent[]): Promise<UploadOutcome> {
     const body = JSON.stringify(encodeBatch(events, { agentVersion: this.agentVersion }));
     let response = await this.post(body);
     if (response instanceof Response && response.status === 401) {
-      await this.credentials.invalidate();
+      await response.body?.cancel();
+      try {
+        await this.credentials.invalidate();
+      } catch (error) {
+        return { kind: 'retryable', reason: `credential refresh failed: ${failureCode(error)}` };
+      }
       response = await this.post(body);
     }
     if (!(response instanceof Response)) return { kind: 'retryable', reason: response.reason };
@@ -64,40 +81,58 @@ export class HttpUploader implements Uploader {
   }
 
   private async post(body: string): Promise<Response | { reason: string }> {
-    const { token } = await this.credentials.current();
+    let token: string;
     try {
-      return await fetch(new URL(OTLP_LOGS_PATH, this.ingestUrl), {
+      ({ token } = await this.credentials.current());
+    } catch (error) {
+      return { reason: `credential unavailable: ${failureCode(error)}` };
+    }
+    try {
+      return await fetch(endpoint(this.ingestUrl, OTLP_LOGS_PATH), {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body,
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
-      // fetch puts the cause (ECONNREFUSED, timeout) on `cause`, not the message.
-      const cause = (error as { cause?: { code?: unknown } }).cause?.code;
-      return { reason: typeof cause === 'string' ? cause : (error as Error).name };
+      return { reason: failureCode(error) };
     }
   }
 }
 
+/**
+ * A short code for a failure, safe to log: the `cause.code` (fetch puts
+ * ECONNREFUSED there, not in the message) or the error's name. Never the
+ * message, which a credential provider could fill with anything.
+ */
+function failureCode(error: unknown): string {
+  const cause = (error as { cause?: { code?: unknown } }).cause?.code;
+  if (typeof cause === 'string') return cause;
+  return error instanceof Error ? error.name : 'unknown';
+}
+
 async function toOutcome(response: Response): Promise<UploadOutcome> {
-  switch (response.status) {
-    case 200: {
-      const parsed = OtlpExportResponse.safeParse(await response.json().catch(() => ({})));
-      const partial = parsed.success ? parsed.data.partialSuccess : undefined;
-      if (partial !== undefined && partial.rejectedLogRecords > 0) {
-        return {
-          kind: 'partial',
-          rejectedCount: partial.rejectedLogRecords,
-          errorMessage: partial.errorMessage ?? '',
-        };
-      }
-      return { kind: 'accepted' };
+  const { status } = response;
+  if (status >= 200 && status < 300) {
+    // An empty or non-JSON body still means the server took the batch.
+    const parsed = OtlpExportResponse.safeParse(await response.json().catch(() => ({})));
+    const partial = parsed.success ? parsed.data.partialSuccess : undefined;
+    if (partial !== undefined && partial.rejectedLogRecords > 0) {
+      return {
+        kind: 'partial',
+        rejectedCount: partial.rejectedLogRecords,
+        errorMessage: partial.errorMessage ?? '',
+      };
     }
-    case 400: {
-      const detail = ProblemDetail.safeParse(await response.json().catch(() => ({})));
-      return { kind: 'rejected_request', reason: detail.data?.detail ?? 'HTTP 400' };
-    }
+    return { kind: 'accepted' };
+  }
+  if (status === 400) {
+    const detail = ProblemDetail.safeParse(await response.json().catch(() => ({})));
+    return { kind: 'rejected_request', reason: detail.data?.detail ?? 'HTTP 400' };
+  }
+  // Release the keep-alive socket now rather than at garbage collection.
+  await response.body?.cancel();
+  switch (status) {
     case 401:
       return { kind: 'unauthorized' };
     case 413:
@@ -107,10 +142,12 @@ async function toOutcome(response: Response): Promise<UploadOutcome> {
         kind: 'rate_limited',
         retryAfterMs: retryAfterMs(response.headers.get('retry-after')),
       };
+    case 408:
+      return { kind: 'retryable', reason: 'HTTP 408' };
     default:
-      // 5xx, and any status the pipeline should not send (404 from a wrong
-      // URL, 403). Keeping the batch and backing off loses nothing.
-      return { kind: 'retryable', reason: `HTTP ${String(response.status)}` };
+      return status >= 400 && status < 500
+        ? { kind: 'rejected_request', reason: `HTTP ${String(status)}` }
+        : { kind: 'retryable', reason: `HTTP ${String(status)}` };
   }
 }
 

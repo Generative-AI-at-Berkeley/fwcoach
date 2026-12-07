@@ -17,6 +17,7 @@ const event = TelemetryEvent.parse(
 );
 
 interface Seen {
+  path: string | undefined;
   authorization: string | undefined;
   body: string;
 }
@@ -36,7 +37,7 @@ async function stub(...handlers: Handler[]): Promise<{ url: string; seen: Seen[]
     req.setEncoding('utf8');
     req.on('data', (chunk: string) => (body += chunk));
     req.on('end', () => {
-      const entry = { authorization: req.headers.authorization, body };
+      const entry = { path: req.url, authorization: req.headers.authorization, body };
       seen.push(entry);
       const handler = handlers[Math.min(seen.length, handlers.length) - 1];
       handler?.(entry, res);
@@ -61,14 +62,45 @@ const reply =
     res.end(JSON.stringify(body));
   };
 
+/** Never answers, so the client's timeout decides. */
+const hang: Handler = () => undefined;
+
+/** Drops the connection without a response. */
+const drop: Handler = (_seen, res) => {
+  res.socket?.destroy();
+};
+
 const uploader = (
   url: string,
   credentials: CredentialProvider = new StaticCredentialProvider('t1'),
-) => new HttpUploader(url, credentials, '0.1.0');
+  timeoutMs?: number,
+) => new HttpUploader(url, credentials, '0.1.0', timeoutMs);
+
+const failingCredentials = (failing: 'current' | 'invalidate'): CredentialProvider => ({
+  current: () =>
+    failing === 'current'
+      ? Promise.reject(new TypeError('fetch failed'))
+      : Promise.resolve({ token: 't1', expiresAt: new Date(8.64e15) }),
+  invalidate: () => Promise.reject(new TypeError('fetch failed')),
+});
 
 describe('HttpUploader', () => {
   it.each([
     ['accepted', reply(200), { kind: 'accepted' }],
+    ['accepted on 202', reply(202), { kind: 'accepted' }],
+    [
+      'accepted on a non-JSON 200',
+      (_seen: Seen, res: ServerResponse) => {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end('ok');
+      },
+      { kind: 'accepted' },
+    ],
+    [
+      'partial when rejectedLogRecords is an int64 string',
+      reply(200, { partialSuccess: { rejectedLogRecords: '3' } }),
+      { kind: 'partial', rejectedCount: 3, errorMessage: '' },
+    ],
     [
       'partial',
       reply(200, { partialSuccess: { rejectedLogRecords: 1, errorMessage: 'record 0: bad' } }),
@@ -86,6 +118,10 @@ describe('HttpUploader', () => {
       { kind: 'rate_limited', retryAfterMs: 120_000 },
     ],
     ['retryable on 5xx', reply(503), { kind: 'retryable', reason: 'HTTP 503' }],
+    ['retryable on 408', reply(408), { kind: 'retryable', reason: 'HTTP 408' }],
+    ['rejected_request on 403', reply(403), { kind: 'rejected_request', reason: 'HTTP 403' }],
+    ['rejected_request on 404', reply(404), { kind: 'rejected_request', reason: 'HTTP 404' }],
+    ['rejected_request on 415', reply(415), { kind: 'rejected_request', reason: 'HTTP 415' }],
   ])('maps the response to %s', async (_name, handler, expected) => {
     const { url } = await stub(handler);
     expect(await uploader(url).upload([event])).toEqual(expected);
@@ -98,6 +134,44 @@ describe('HttpUploader', () => {
       kind: 'retryable',
       reason: 'ECONNREFUSED',
     });
+  });
+
+  it('reports a request that outlives the timeout as retryable', async () => {
+    const { url } = await stub(hang);
+    expect(await uploader(url, undefined, 50).upload([event])).toEqual({
+      kind: 'retryable',
+      reason: 'TimeoutError',
+    });
+  });
+
+  it('keeps the path prefix on ingestUrl', async () => {
+    const { url, seen } = await stub(reply(200));
+    await uploader(`${url}/telemetry`).upload([event]);
+    expect(seen[0]?.path).toBe('/telemetry/v1/logs');
+  });
+
+  it('reports a credential that cannot be fetched as retryable', async () => {
+    const { url, seen } = await stub(reply(200));
+    expect(await uploader(url, failingCredentials('current')).upload([event])).toEqual({
+      kind: 'retryable',
+      reason: 'credential unavailable: TypeError',
+    });
+    expect(seen).toHaveLength(0);
+  });
+
+  it('reports a failed credential refresh after a 401 as retryable', async () => {
+    const { url, seen } = await stub(reply(401));
+    expect(await uploader(url, failingCredentials('invalidate')).upload([event])).toEqual({
+      kind: 'retryable',
+      reason: 'credential refresh failed: TypeError',
+    });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('reports a network error on the retry after a 401 as retryable', async () => {
+    const { url, seen } = await stub(reply(401), drop);
+    expect(await uploader(url).upload([event])).toMatchObject({ kind: 'retryable' });
+    expect(seen).toHaveLength(2);
   });
 
   it('refreshes the credential once after a 401 and retries with the new token', async () => {
