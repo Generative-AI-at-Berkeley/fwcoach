@@ -20,4 +20,18 @@ export interface StoreResult {
 export interface EventStore {
   readonly kind: StoreKind;
   store(deviceId: string, messages: readonly DeliveryMessage[]): Promise<StoreResult>;
+  /** False when the store cannot take a batch right now. /readyz reports it. */
+  ready(): Promise<boolean>;
+}
+
+/**
+ * The store is down (database unreachable, shutting down, out of
+ * connections), not broken. The app answers 503 so the collector keeps the
+ * batch and retries. Any other store error is a bug and answers 500.
+ */
+export class StoreUnavailableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('Event store unavailable.', options);
+    this.name = 'StoreUnavailableError';
+  }
 }

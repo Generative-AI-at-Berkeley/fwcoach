@@ -59,16 +59,18 @@ invention. The real pipeline's paths are configuration.
 
 ## Behaviour both sides implement
 
-| Situation                 | Receiver                                 | Collector                                          |
-| ------------------------- | ---------------------------------------- | -------------------------------------------------- |
-| Same `msg_id` twice       | Store once, answer 200                   | Retries reuse IDs, so this is the normal case      |
-| Some records invalid      | 200 with `partialSuccess`, keep the rest | Ack all, log rejected IDs, never resend them as-is |
-| Event over the size limit | Reject the record                        | Replace it with `event_rejected` before sending    |
-| Too many requests         | 429 with `Retry-After`                   | Keep the batch, wait at least that long, jitter    |
-| 408, 5xx or network error | n/a                                      | Keep the batch, exponential backoff with jitter    |
-| Other 4xx (403, 404, 415) | n/a                                      | Ack the batch, log it, report it in the heartbeat  |
-| 401                       | n/a                                      | Refresh the credential once, then stop and report  |
-| Buffer full on the device | n/a                                      | Evict oldest, count evictions in daemon_heartbeat  |
+| Situation                  | Receiver                                        | Collector                                          |
+| -------------------------- | ----------------------------------------------- | -------------------------------------------------- |
+| Same `msg_id` twice        | Store once, answer 200                          | Retries reuse IDs, so this is the normal case      |
+| Some records invalid       | 200 with `partialSuccess`, keep the rest        | Ack all, log rejected IDs, never resend them as-is |
+| Event over the size limit  | Reject the record                               | Replace it with `event_rejected` before sending    |
+| Too many requests          | 429 with `Retry-After`                          | Keep the batch, wait at least that long, jitter    |
+| Event store down           | 503 with `Retry-After`, nothing stored          | Keep the batch, wait at least that long, jitter    |
+| `occurred_at` out of range | Record rejected (13 months back to 1 day ahead) | Drop it. Check the device clock                    |
+| 408, 5xx or network error  | n/a                                             | Keep the batch, exponential backoff with jitter    |
+| Other 4xx (403, 404, 415)  | n/a                                             | Ack the batch, log it, report it in the heartbeat  |
+| 401                        | n/a                                             | Refresh the credential once, then stop and report  |
+| Buffer full on the device  | n/a                                             | Evict oldest, count evictions in daemon_heartbeat  |
 
 ## Open questions for Freshworks
 
