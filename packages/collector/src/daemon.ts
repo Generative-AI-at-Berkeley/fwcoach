@@ -335,8 +335,9 @@ async function deliver(
       if (outcome.kind === 'partial') {
         // OTLP does not say which records, and resending gets the same answer.
         // Ingest records the refusals itself, so they stay out of `dropped`.
+        // The server's message is left out: it may echo record values.
         deps.logger.warn(
-          { rejected: outcome.rejectedCount, of: batch.length, detail: outcome.errorMessage },
+          { rejected: outcome.rejectedCount, of: batch.length },
           'ingest rejected part of a batch',
         );
       }
@@ -371,9 +372,11 @@ async function deliver(
       // A refused request is a collector bug, and resending it as-is gets the
       // same answer. Any outcome this daemon does not know is treated the
       // same way, because keeping it could block the buffer forever.
+      // The reason is left out: on a 400 it is the server's detail, which may
+      // echo record values.
       await deps.buffer.ack(ids);
       deps.logger.error(
-        { count: batch.length, outcome: outcome.kind, reason: outcome.reason },
+        { count: batch.length, outcome: outcome.kind },
         'ingest refused a batch, dropped',
       );
       return true;

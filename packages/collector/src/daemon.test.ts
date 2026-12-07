@@ -259,7 +259,9 @@ describe('flushOnce', () => {
   // heartbeat's `dropped` leaves them out and the collector only logs them.
   it('acks a partially accepted batch and logs the rejected count, not as dropped', async () => {
     const server = await ingest(
-      reply(200, { partialSuccess: { rejectedLogRecords: 1, errorMessage: 'record 0: bad' } }),
+      reply(200, {
+        partialSuccess: { rejectedLogRecords: 1, errorMessage: 'record 0: echoed-record-value' },
+      }),
     );
     const { d, state } = flushDeps(server.url);
     const lines = captureLogs(d);
@@ -271,10 +273,12 @@ describe('flushOnce', () => {
     expect(state.dropped).toBe(0);
     expect(server.requests).toHaveLength(1);
     expect(lines).toContainEqual(expect.objectContaining({ rejected: 1, of: 2 }));
+    // The message is server text and may echo record values.
+    expect(JSON.stringify(lines)).not.toContain('echoed-record-value');
   });
 
   it('acks a batch the server refuses as malformed instead of resending it', async () => {
-    const server = await ingest(reply(400, { detail: 'Body is not an OTLP JSON logs request.' }));
+    const server = await ingest(reply(400, { detail: 'echoed-record-value is not valid' }));
     const { d, state } = flushDeps(server.url);
     const lines = captureLogs(d);
     await d.buffer.append([event(1), event(2)]);
@@ -285,6 +289,7 @@ describe('flushOnce', () => {
     expect(state.dropped).toBe(0);
     expect(server.requests).toHaveLength(1);
     expect(lines).toContainEqual(expect.objectContaining({ count: 2 }));
+    expect(JSON.stringify(lines)).not.toContain('echoed-record-value');
   });
 
   it('splits a batch that is too large and sends event_rejected for an event too large alone', async () => {
