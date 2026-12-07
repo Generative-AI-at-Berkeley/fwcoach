@@ -319,9 +319,10 @@ const BATCHES_PER_FLUSH = 10;
  * Uploads from the buffer until it is empty, the flush has sent its share of
  * batches, the server pushes back, or the signal aborts. Each outcome decides
  * the batch's fate, so no batch can block the buffer: accepted and partial are
- * acked, a refused request is acked and logged, too_large is split, and the
- * rest keep the batch and set when to try again. While that time has not
- * come, this returns without uploading.
+ * acked, a 400 is acked and logged by count, too_large is split, and the rest
+ * (every other 4xx, 5xx, network and credential failure) keep the batch and
+ * set when to try again, no sooner than any Retry-After. While that time has
+ * not come, this returns without uploading.
  *
  * A 429 also lowers the batches per flush to what the server let through, so
  * the rest of a backlog drains at the server's pace without sleeping between
@@ -391,16 +392,13 @@ async function deliver(
     case 'rate_limited':
       backOff(deps, state, UploadState.RateLimited, outcome.retryAfterMs);
       return false;
-    case 'retryable': {
-      // shortcut: the cast reads retryAfterMs before UploadOutcome declares
-      // it on retryable. Drop the cast once PR #58 lands.
-      const { retryAfterMs = 0 } = outcome as { retryAfterMs?: number };
+    case 'retryable':
       deps.logger.warn({ reason: outcome.reason }, 'upload failed, backing off');
-      backOff(deps, state, UploadState.BackingOff, retryAfterMs);
+      backOff(deps, state, UploadState.BackingOff, outcome.retryAfterMs ?? 0);
       return false;
-    }
     case 'unauthorized':
-      // Refresh and re-registration were already tried. Keep the events and
+      // The uploader already refreshed the credential once, which rotates and,
+      // outside the register cooldown, registers again. Keep the events and
       // keep trying, so a fixed credential on the server side recovers.
       deps.logger.error('ingest refused the device credential, backing off');
       backOff(deps, state, UploadState.Unauthorized, 0);

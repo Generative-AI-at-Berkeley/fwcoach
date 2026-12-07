@@ -447,23 +447,26 @@ describe('flushOnce', () => {
     expect(server.requests).toHaveLength(2);
   });
 
-  it('waits at least the retryAfterMs a retryable outcome carries', async () => {
-    // shortcut: a fake uploader, because HttpUploader sets retryAfterMs only
-    // from PR #58 on. Answer 503 with Retry-After: 900 from a stub once it does.
-    const outcome = { kind: 'retryable', reason: 'HTTP 503', retryAfterMs: 900_000 };
-    const d: DaemonDeps = {
-      ...deps([]),
-      uploader: { upload: () => Promise.resolve(outcome as UploadOutcome) },
-      now: () => new Date(T0),
-      random: () => 0,
-    };
-    const state = newDaemonState();
+  it('waits at least the Retry-After on a 503', async () => {
+    let calls = 0;
+    const server = await ingest((events, res) => {
+      calls++;
+      reply(calls === 1 ? 503 : 200, {}, { 'retry-after': '900' })(events, res);
+    });
+    const { d, clock, state } = flushDeps(server.url, { random: () => 0 });
     await d.buffer.append([event(1)]);
 
     await flushOnce(d, live(), state);
-
     expect(state.upload).toBe(UploadState.BackingOff);
-    expect(state.retryAt).toBe(T0 + 900_000);
+    clock.ms = T0 + 899_999;
+    await flushOnce(d, live(), state);
+    expect(server.requests).toHaveLength(1);
+    clock.ms = T0 + 900_000;
+    await flushOnce(d, live(), state);
+
+    expect(server.requests).toHaveLength(2);
+    expect(await buffered(d)).toBe(0);
+    expect(state.upload).toBe(UploadState.Ok);
   });
 
   it('keeps the batch and backs off without registering again when a new credential is refused', async () => {
@@ -503,6 +506,52 @@ describe('flushOnce', () => {
       ROTATE_PATH,
     ]);
     expect(state.upload).toBe(UploadState.BackingOff);
+    expect(await buffered(d)).toBe(1);
+  });
+
+  it('reports unauthorized when the credential from a new registration is refused too', async () => {
+    const now = Date.now();
+    const jwt = (name: string) =>
+      `h.${Buffer.from(JSON.stringify({ sub: name, exp: Math.floor(now / 1000) + 86_400 })).toString('base64url')}.s`;
+    // Uploads and rotation are refused; registration succeeds.
+    const server = await ingest((events, res, path) => {
+      if (path === REGISTER_PATH)
+        reply(200, { device_id: 'dev_JAMF2', credential: jwt('new') })(events, res);
+      else reply(401)(events, res);
+    });
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-jamf-'));
+    writeFileSync(join(stateDir, 'registration'), 'synthetic-registration');
+    // Registered two days ago, so the register cooldown has passed.
+    writeFileSync(
+      join(stateDir, 'device.json'),
+      JSON.stringify({
+        device_id: 'dev_JAMF',
+        credential: jwt('old'),
+        received_at: new Date(now).toISOString(),
+        registered_at: new Date(now - 2 * 86_400_000).toISOString(),
+      }),
+    );
+    const credentials = new JamfCredentialProvider({
+      baseUrl: server.url,
+      registerPath: REGISTER_PATH,
+      rotatePath: ROTATE_PATH,
+      registrationCredentialPath: join(stateDir, 'registration'),
+      stateDir,
+      logger: silent,
+    });
+    const { d, state } = flushDeps(server.url, { credentials });
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+
+    // Upload, refused; rotate, refused; register; upload, refused.
+    expect(server.requests.map((r) => r.path)).toEqual([
+      OTLP_LOGS_PATH,
+      ROTATE_PATH,
+      REGISTER_PATH,
+      OTLP_LOGS_PATH,
+    ]);
+    expect(state.upload).toBe(UploadState.Unauthorized);
     expect(await buffered(d)).toBe(1);
   });
 

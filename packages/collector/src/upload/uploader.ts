@@ -22,14 +22,16 @@ export type UploadOutcome =
   | { kind: 'accepted' }
   /**
    * 2xx with partialSuccess. OTLP reports only a count and free text, not
-   * which records, so ack the whole batch and log the message. Resending
-   * would be rejected the same way.
+   * which records, so ack the whole batch. Resending would be rejected the
+   * same way. The daemon logs the count, never `errorMessage`, which may echo
+   * record values.
    */
   | { kind: 'partial'; rejectedCount: number; errorMessage: string }
   /**
-   * 400. Ack it and log it with the reason. The server records what it
-   * refuses, so the heartbeat's `dropped` does not count it. A collector bug,
-   * not a retry case. `reason` is the server's detail, or `HTTP 400`.
+   * 400. Ack it. The server records what it refuses, so the heartbeat's
+   * `dropped` does not count it. A collector bug, not a retry case. `reason`
+   * is the server's detail, or `HTTP 400`. The daemon logs the count and kind
+   * only, because the detail may echo record values.
    */
   | { kind: 'rejected_request'; reason: string }
   /**
@@ -88,8 +90,9 @@ function cutWhileSending(error: unknown): boolean {
  * every outcome. The same events always encode to the same body, so a retry
  * reuses their IDs.
  *
- * Nothing from the request or the response body reaches a log line or an
- * outcome, except the server's own error detail on a 400.
+ * Nothing from the request or the response body reaches a log line. Only the
+ * server's own error detail on a 400 and the partialSuccess message reach an
+ * outcome, and the daemon does not log either.
  */
 export class HttpUploader implements Uploader {
   constructor(
