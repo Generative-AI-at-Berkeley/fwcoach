@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   closeDb,
   DAY,
+  INJECTED,
   query,
   replayContaminated,
   replayDay,
@@ -114,6 +115,15 @@ describe('end to end', () => {
       expect(contaminated.uploaded.length).toBeGreaterThan(0);
       expect(new Set(contaminated.outcomes.map((o) => o.kind))).toEqual(new Set(['accepted']));
       expect(contaminated.uploaded.filter((id) => !stored.has(id))).toEqual([]);
+      // msg is neither a content key nor path-like, so the scan below would miss
+      // prompt text there. Look for each injected string verbatim instead.
+      const fromContaminated = new Set(contaminated.uploaded);
+      expect(
+        rows
+          .filter((r) => fromContaminated.has(r.msg_id))
+          .flatMap((r) => INJECTED.filter((s) => JSON.stringify(r.payload).includes(s)))
+          .map((s) => `${s} survived`),
+      ).toEqual([]);
       expect(rows.length).toBeGreaterThanOrEqual(new Set(replayed.map((e) => e.event_id)).size);
       expect(rows.flatMap((r) => contentIn(r.payload).map((at) => `${r.msg_id} ${at}`))).toEqual(
         [],

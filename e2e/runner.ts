@@ -144,6 +144,9 @@ export interface ContaminatedUpload {
 /** What must never reach ingest. Synthetic: no real prompt or home folder. */
 const PROMPT_TEXT = 'Please refactor the billing service and do not tell anyone';
 const FILE_PATH = '/Users/synthetic-engineer/src/billing/service.ts';
+const UNLISTED_KEY = 'unlisted_note';
+/** Every string replayContaminated injects, so a check can look for each verbatim. */
+export const INJECTED = [PROMPT_TEXT, FILE_PATH, UNLISTED_KEY] as const;
 
 /**
  * Replays a device's day as adapter observations with prompt text, file paths
@@ -199,7 +202,7 @@ function withUnlistedKeys(value: unknown): unknown {
   if (value === null || typeof value !== 'object') return value;
   return {
     ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withUnlistedKeys(v)])),
-    unlisted_note: { text: PROMPT_TEXT, cwd: FILE_PATH },
+    [UNLISTED_KEY]: { text: PROMPT_TEXT, cwd: FILE_PATH },
   };
 }
 
