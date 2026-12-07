@@ -75,6 +75,23 @@ describe('TelemetryEvent', () => {
     expect(result.error?.issues ?? []).toEqual([]);
   });
 
+  // A collector that never uploaded, running on the dev token, has neither date.
+  it('accepts a heartbeat with no upload yet and no credential expiry', () => {
+    const event = fixture('daemon_heartbeat');
+    const data = event['data'] as Record<string, Record<string, unknown>>;
+    data['upload'] = { last_success_at: null, state: 'backing_off' };
+    data['credential'] = { expires_at: null };
+    const result = TelemetryEvent.safeParse(event);
+    expect(result.error?.issues ?? []).toEqual([]);
+  });
+
+  it('rejects event_rejected carrying the rejected event itself', () => {
+    const event = fixture('event_rejected');
+    const data = event['data'] as { rejected: Record<string, unknown> };
+    data.rejected['payload'] = fixture('postToolUse');
+    expect(TelemetryEvent.safeParse(event).success).toBe(false);
+  });
+
   it('rejects a negative tool duration', () => {
     const event = fixture('tool_failed');
     (event['data'] as { tool: Record<string, unknown> }).tool['duration_ms'] = -1;

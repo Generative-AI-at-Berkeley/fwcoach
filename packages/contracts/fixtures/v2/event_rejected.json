@@ -1,0 +1,53 @@
+{
+  "data": {
+    "rejected": {
+      "bytes": 6291456,
+      "event_id": "c71e5b09-4d2a-4f86-8e3c-9b0a1d2e3f47",
+      "event_type": "postToolUse",
+      "reason": "too_large"
+    }
+  },
+  "device": {
+    "device_id": "dev_SYNTHETIC0001",
+    "machine_id": null,
+    "os": "darwin",
+    "os_version": "25.5.0"
+  },
+  "event_id": "9a3c5e7b-1d2f-4a6b-8c0e-4f6a8b0c2d35",
+  "event_type": "event_rejected",
+  "ext": {
+    "fwcoach": {
+      "source_ide": "fwcoach"
+    }
+  },
+  "model": {
+    "id": null,
+    "name": null,
+    "resolved": null,
+    "session": null
+  },
+  "msg": "event rejected: too_large",
+  "occurred_at": "2026-10-07T11:40:22.000Z",
+  "pdlc": {
+    "active": false
+  },
+  "repo": {
+    "name": null
+  },
+  "schema": "fw.ai_builder.event",
+  "schema_version": "2.0",
+  "sent_at": "2026-10-07T11:45:02.118Z",
+  "session": {
+    "conversation_id": null,
+    "prompt_id": null,
+    "session_id": null,
+    "source": null
+  },
+  "source": {
+    "agent_version": "0.1.0",
+    "hook_version": null,
+    "ide": "claude-code",
+    "ide_version": null,
+    "surface": null
+  }
+}
