@@ -37,9 +37,12 @@ export type UploadOutcome =
   | { kind: 'rate_limited'; retryAfterMs: number }
   /**
    * Any other 4xx (403, 404, 408, 415 and so on), 5xx, network error, timeout
-   * or credential failure. Keep the batch and back off.
+   * or credential failure. Keep the batch and back off. `retryAfterMs` is the
+   * response's Retry-After, such as on the 503 ingest sends while its event
+   * store is down: wait at least that long even when the backoff is shorter.
+   * It is absent when there was no response or no readable header.
    */
-  | { kind: 'retryable'; reason: string }
+  | { kind: 'retryable'; reason: string; retryAfterMs?: number }
   /** 401 after one credential refresh. Keep the batch, back off and retry; the heartbeat reports `unauthorized`. */
   | { kind: 'unauthorized' };
 
@@ -146,8 +149,14 @@ async function toOutcome(response: Response): Promise<UploadOutcome> {
         kind: 'rate_limited',
         retryAfterMs: retryAfterMs(response.headers.get('retry-after')),
       };
-    default:
-      return { kind: 'retryable', reason: `HTTP ${String(status)}` };
+    default: {
+      const wait = retryAfterMs(response.headers.get('retry-after'));
+      return {
+        kind: 'retryable',
+        reason: `HTTP ${String(status)}`,
+        ...(wait > 0 ? { retryAfterMs: wait } : {}),
+      };
+    }
   }
 }
 

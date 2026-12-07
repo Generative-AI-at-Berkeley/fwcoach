@@ -119,6 +119,16 @@ describe('HttpUploader', () => {
     ],
     ['retryable on 5xx', reply(503), { kind: 'retryable', reason: 'HTTP 503' }],
     ['retryable on 408', reply(408), { kind: 'retryable', reason: 'HTTP 408' }],
+    [
+      'retryable with a minimum wait on 503 with Retry-After',
+      reply(503, {}, { 'retry-after': '5' }),
+      { kind: 'retryable', reason: 'HTTP 503', retryAfterMs: 5_000 },
+    ],
+    [
+      'retryable with a minimum wait on 403 with Retry-After',
+      reply(403, {}, { 'retry-after': '30' }),
+      { kind: 'retryable', reason: 'HTTP 403', retryAfterMs: 30_000 },
+    ],
     ['retryable on 403', reply(403), { kind: 'retryable', reason: 'HTTP 403' }],
     ['retryable on 404', reply(404), { kind: 'retryable', reason: 'HTTP 404' }],
     ['retryable on 415', reply(415), { kind: 'retryable', reason: 'HTTP 415' }],
