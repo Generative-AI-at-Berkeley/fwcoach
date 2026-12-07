@@ -527,6 +527,20 @@ describe('collectOnce cursors', () => {
     expect(statSync(join(stateDir, CURSOR_FILE)).mode & 0o777).toBe(0o600);
   });
 
+  it('writes the cursor file at 0600 over a leftover temp file from a crash', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
+    writeFileSync(join(stateDir, `${CURSOR_FILE}.tmp`), '{}', { mode: 0o644 });
+    const { adapter } = cursorAdapter();
+
+    await collectOnce(
+      { ...deps([adapter]), cursors: FileCursorStore.open(stateDir, silent) },
+      live(),
+    );
+
+    expect(statSync(join(stateDir, CURSOR_FILE)).mode & 0o777).toBe(0o600);
+    expect(readdirSync(stateDir)).toEqual([CURSOR_FILE]);
+  });
+
   it('keeps the cursor where it was when the buffer append fails', async () => {
     const cursors = new Map<Harness, Cursor>();
     const { adapter, since } = cursorAdapter();

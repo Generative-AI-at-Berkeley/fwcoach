@@ -5,6 +5,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -28,12 +29,13 @@ const StoredCursors = z.record(z.string(), z.record(z.string(), z.union([z.strin
 
 /**
  * Cursors in stateDir/cursors.json, mode 0600. Every write goes to a temp
- * file, is fsynced and renamed, so a crash leaves the old cursors or the new
- * ones, never half. Losing the file costs only a re-read: event IDs are
+ * file, is fsynced and renamed, and the directory is fsynced, so a crash
+ * leaves the old cursors or the new ones, never half. Losing the file costs only a re-read: event IDs are
  * stable, so the server drops the duplicates.
  */
 export class FileCursorStore implements CursorStore {
   private constructor(
+    private readonly stateDir: string,
     private readonly path: string,
     private readonly cursors: Record<string, Cursor>,
   ) {}
@@ -46,11 +48,12 @@ export class FileCursorStore implements CursorStore {
     try {
       raw = readFileSync(path, 'utf8');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new FileCursorStore(path, {});
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        return new FileCursorStore(stateDir, path, {});
       throw error;
     }
     try {
-      return new FileCursorStore(path, StoredCursors.parse(JSON.parse(raw)));
+      return new FileCursorStore(stateDir, path, StoredCursors.parse(JSON.parse(raw)));
     } catch {
       const aside = `${path}.corrupt-${String(Date.now())}`;
       renameSync(path, aside);
@@ -58,7 +61,7 @@ export class FileCursorStore implements CursorStore {
         { movedTo: aside },
         'cursor file unreadable, moved aside, reading from the start',
       );
-      return new FileCursorStore(path, {});
+      return new FileCursorStore(stateDir, path, {});
     }
   }
 
@@ -69,7 +72,10 @@ export class FileCursorStore implements CursorStore {
   set(harness: Harness, cursor: Cursor): void {
     this.cursors[harness] = cursor;
     const temp = `${this.path}.tmp`;
-    const fd = openSync(temp, 'w', 0o600);
+    // `open` sets the mode only when it creates the file, so a 0644 leftover
+    // from a crash would carry over to cursors.json.
+    rmSync(temp, { force: true });
+    const fd = openSync(temp, 'wx', 0o600);
     try {
       writeSync(fd, JSON.stringify(this.cursors));
       fsyncSync(fd);
@@ -77,6 +83,13 @@ export class FileCursorStore implements CursorStore {
       closeSync(fd);
     }
     renameSync(temp, this.path);
+    // The rename is durable only once the directory entry is on disk.
+    const dir = openSync(this.stateDir, 'r');
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
   }
 }
 
