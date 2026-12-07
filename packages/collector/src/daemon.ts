@@ -11,6 +11,7 @@ import type { HarnessAdapter, Observation } from './adapters/types.js';
 import type { EventBuffer } from './buffer/types.js';
 import { collectorEvent } from './collector-events.js';
 import type { CollectorConfig } from './config.js';
+import type { CursorStore } from './cursors.js';
 import type { Logger } from './logger.js';
 import { normalize } from './normalize/normalizer.js';
 import { applyPolicy } from './policy/content-level.js';
@@ -24,6 +25,7 @@ export interface DaemonDeps {
   logger: Logger;
   agentVersion: string;
   deviceId: string;
+  cursors: CursorStore;
   /** Injected in tests. Defaults to the system clock. */
   now?: () => Date;
   /** Jitter source, injected in tests. Defaults to Math.random. */
@@ -59,11 +61,12 @@ export interface CollectStats {
  * Failures are contained at two levels. An adapter that throws is skipped for
  * this pass, so one broken harness does not stop the others. A single bad
  * observation is dropped and counted, so one malformed record cannot stop its
- * harness from reporting forever once cursors persist.
+ * harness from reporting forever.
  *
- * TODO(AG-1): persist each adapter's cursor in stateDir and pass it back as
- * `since`, so a pass only reads new data. Save the cursor after the buffer
- * append succeeds, never before. Put the dropped count in daemon_heartbeat.
+ * Each adapter reads from its saved cursor, and the new cursor is saved only
+ * after the pass's events are durably in the buffer. A crash or failure in
+ * between re-reads the same records next time, which is safe because their
+ * event IDs do not change.
  */
 export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promise<CollectStats> {
   const stats: CollectStats = { buffered: 0, dropped: 0 };
@@ -76,14 +79,19 @@ export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promis
       }
       if (!detected.installed) continue;
 
-      const { observations } = await adapter.collect({ since: undefined, signal });
+      const { observations, cursor } = await adapter.collect({
+        since: deps.cursors.get(adapter.harness),
+        signal,
+      });
       const events: TelemetryEvent[] = [];
       for (const obs of observations) {
         const event = toSendable(deps, adapter, obs);
-        if (event === null) stats.dropped++;
-        else events.push(event);
+        if (event !== null) events.push(event);
       }
       await deps.buffer.append(events);
+      deps.cursors.set(adapter.harness, cursor);
+      // Counted only once the cursor moves, so a pass that is read again does not count twice.
+      stats.dropped += observations.length - events.length;
       stats.buffered += events.length;
     } catch (error) {
       deps.logger.error({ harness: adapter.harness, err: error }, 'collection failed');

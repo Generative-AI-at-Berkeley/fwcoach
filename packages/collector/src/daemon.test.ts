@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -17,7 +17,7 @@ import {
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { HarnessAdapter } from './adapters/types.js';
+import type { Cursor, HarnessAdapter } from './adapters/types.js';
 import {
   devCredentials,
   StaticCredentialProvider,
@@ -25,6 +25,7 @@ import {
 } from './auth/credential-provider.js';
 import { DiskBuffer } from './buffer/disk-buffer.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
+import { CURSOR_FILE, FileCursorStore } from './cursors.js';
 import { collectOnce, flushOnce, newDaemonState, runDaemon, type DaemonDeps } from './daemon.js';
 import { HttpUploader, type Uploader } from './upload/uploader.js';
 
@@ -70,6 +71,7 @@ function deps(adapters: HarnessAdapter[]): DaemonDeps {
     logger: pino({ level: 'silent' }),
     agentVersion: '0.1.0',
     deviceId: 'dev_TEST',
+    cursors: new Map(),
   };
 }
 
@@ -332,5 +334,66 @@ describe('flushOnce', () => {
     expect(server.requests).toHaveLength(0);
     expect(await buffered(d)).toBe(1);
     expect(state.upload).toBe(UploadState.BackingOff);
+  });
+});
+
+/** An adapter that records the cursor it was given and returns the pass number as the next one. */
+function cursorAdapter() {
+  const since: (Cursor | undefined)[] = [];
+  const base = fakeAdapter({});
+  const adapter: HarnessAdapter = {
+    ...base,
+    collect: async (ctx) => {
+      since.push(ctx.since);
+      return { ...(await base.collect(ctx)), cursor: { offset: since.length } };
+    },
+  };
+  return { adapter, since };
+}
+
+describe('collectOnce cursors', () => {
+  it('passes the saved cursor back on the next pass, also after a restart', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
+    const { adapter, since } = cursorAdapter();
+
+    await collectOnce(
+      { ...deps([adapter]), cursors: FileCursorStore.open(stateDir, silent) },
+      live(),
+    );
+    await collectOnce(
+      { ...deps([adapter]), cursors: FileCursorStore.open(stateDir, silent) },
+      live(),
+    );
+
+    expect(since).toEqual([undefined, { offset: 1 }]);
+    expect(statSync(join(stateDir, CURSOR_FILE)).mode & 0o777).toBe(0o600);
+  });
+
+  it('keeps the cursor where it was when the buffer append fails', async () => {
+    const cursors = new Map<Harness, Cursor>();
+    const { adapter, since } = cursorAdapter();
+    const full = new MemoryBuffer(1_000_000);
+    full.append = () => Promise.reject(new Error('disk full'));
+
+    await collectOnce({ ...deps([adapter]), cursors, buffer: full }, live());
+    await collectOnce({ ...deps([adapter]), cursors }, live());
+
+    expect(since).toEqual([undefined, undefined]);
+  });
+
+  it('starts from the beginning when the cursor file is unreadable, and keeps it aside', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
+    writeFileSync(join(stateDir, CURSOR_FILE), '{"claude-code": ');
+    const { adapter, since } = cursorAdapter();
+
+    await collectOnce(
+      { ...deps([adapter]), cursors: FileCursorStore.open(stateDir, silent) },
+      live(),
+    );
+
+    expect(since).toEqual([undefined]);
+    expect(
+      readdirSync(stateDir).filter((f) => f.startsWith(`${CURSOR_FILE}.corrupt-`)),
+    ).toHaveLength(1);
   });
 });
