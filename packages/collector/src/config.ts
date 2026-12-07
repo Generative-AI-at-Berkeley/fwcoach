@@ -26,6 +26,11 @@ export const CollectorConfig = z.object({
   contentLevel: z.enum([ContentLevel.L0, ContentLevel.L1]).default(ContentLevel.L1),
   logLevel: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /**
+   * The one-time credential Jamf installs with the package. The collector
+   * registers with it on first run (docs/contracts/ingest.md).
+   */
+  registrationCredentialPath: z.string().min(1).optional(),
+  /**
    * Bearer token for ingest-mock in local development. TODO(AG-1): replace
    * with the Jamf credential flow; then this is only for tests.
    */
@@ -41,6 +46,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollectorConfi
     bufferMaxBytes: env['FWCOACH_BUFFER_MAX_BYTES'],
     contentLevel: env['FWCOACH_CONTENT_LEVEL'],
     logLevel: env['FWCOACH_LOG_LEVEL'],
+    registrationCredentialPath: env['FWCOACH_REGISTRATION_CREDENTIAL_PATH'],
     devToken: env['FWCOACH_DEV_TOKEN'],
   });
   if (!parsed.success) {
