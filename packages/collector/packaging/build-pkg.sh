@@ -76,7 +76,7 @@ fi
 )
 # pnpm hoists a link from the deploy back to the collector's source folder.
 # Nothing resolves through it, and on an engineer's Mac it would dangle.
-rm "$work/app/node_modules/.pnpm/node_modules/@fwcoach/collector"
+rm -f "$work/app/node_modules/.pnpm/node_modules/@fwcoach/collector"
 mv "$work/app" "$support/app"
 broken=$(find -L "$support/app" -type l)
 if [ -n "$broken" ]; then

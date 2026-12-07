@@ -133,7 +133,9 @@ On the machine, as the engineer:
 
 This prints the exact OTLP request one collection pass would send, and sends
 nothing. It needs the same `FWCOACH_*` variables in the shell, so copy them
-from the plist.
+from the plist, and
+`export FWCOACH_STATE_DIR="$HOME/Library/Application Support/fwcoach/state"`,
+which the launcher normally sets.
 
 ## Upgrade
 
