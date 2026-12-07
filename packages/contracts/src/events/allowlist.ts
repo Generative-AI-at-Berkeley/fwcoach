@@ -4,7 +4,8 @@ import { EventType } from '../event-type.js';
  * ADR 0015: per event type, every field whose value may leave the device.
  * The collector removes any field not listed for the level it runs at, at any
  * depth. docs/privacy/collection-notice.md is generated from these tables
- * (`pnpm gen:notice`), so add a field here and regenerate in the same PR.
+ * (`pnpm --filter @fwcoach/collector gen:notice`), so add a field here and
+ * regenerate in the same PR.
  *
  * A path is dot-separated keys from the event root. `[]` steps into every
  * item of a list. A final `*` allows any key below it, at any depth, holding

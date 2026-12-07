@@ -6,7 +6,7 @@ import { NOTICE_PATH, renderNotice } from './notice.js';
 
 describe('collection notice', () => {
   // CI runs this, so the committed notice cannot drift from the allowlist.
-  it('matches what pnpm gen:notice writes from the contracts allowlist', () => {
+  it('matches what gen:notice writes from the contracts allowlist', () => {
     const committed = readFileSync(NOTICE_PATH, 'utf8');
     expect(committed).toBe(renderNotice(committed));
   });

@@ -1,6 +1,7 @@
 /**
- * pnpm gen:notice: writes the field table in docs/privacy/collection-notice.md
- * from the contracts allowlist. See src/policy/notice.ts.
+ * pnpm --filter @fwcoach/collector gen:notice: writes the field table in
+ * docs/privacy/collection-notice.md from the contracts allowlist. See
+ * src/policy/notice.ts.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 
