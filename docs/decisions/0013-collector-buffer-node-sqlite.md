@@ -33,9 +33,12 @@ reads Cursor's databases with `node:sqlite` too.
   WAL files, and the buffer starts empty. The daemon logs a warning and keeps
   running. Any other open error (permissions, full disk) is thrown, so a
   healthy buffer is never discarded.
-- A buffered event that no longer validates (written by another collector
-  version) is dropped with a warning when `peek` reaches it, so it cannot
-  fail every flush.
+- A buffered event that no longer parses or validates (written by another
+  collector version) is dropped with a warning when `peek` reaches it, so it
+  cannot fail every flush. It is counted in `evicted`, so the heartbeat
+  shows the loss.
+- `busy_timeout = 5000`, so a second connection holding the write lock
+  delays an append instead of failing it.
 
 ## Consequences
 
