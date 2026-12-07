@@ -14,28 +14,34 @@ const fixture = TelemetryEvent.parse(
 );
 
 describe('applyPolicy', () => {
-  it('sends a clean event unchanged at L1', () => {
-    expect(applyPolicy(fixture, 'L1')).toEqual({ action: 'send', event: fixture });
-  });
-
-  it('drops an event that carries prompt text, at any level', () => {
+  it('removes a prompt field, at any level', () => {
     const leaky = {
       ...fixture,
       data: { ...fixture.data, prompt: 'secret plan' },
     } as TelemetryEvent;
     for (const level of ['L0', 'L1'] as const) {
-      expect(applyPolicy(leaky, level).action).toBe('drop');
+      const result = applyPolicy(leaky, level);
+      expect(result.action).toBe('send');
+      expect(result.action === 'send' && result.event.data).not.toHaveProperty('prompt');
     }
   });
 
-  it('drops an event whose msg carries a path', () => {
+  it('never sends the msg an adapter wrote', () => {
     const leaky = { ...fixture, msg: '/Users/someone/secret.txt' };
-    expect(applyPolicy(leaky, 'L1').action).toBe('drop');
+    const result = applyPolicy(leaky, 'L1');
+    expect(result.action === 'send' && result.event.msg).toBe('agent_invoked');
   });
 
-  it('removes the repo name at L0', () => {
-    const result = applyPolicy(fixture, 'L0');
-    expect(result.action === 'send' && result.event.repo.name).toBeNull();
+  // `input` is a content key elsewhere, but here it holds a token count.
+  it.each(['L0', 'L1'] as const)('sends token counts intact at %s', (level) => {
+    const tokens = { input: 1200, output: 340, cache_read: 9000, cache_write: 50, total: 10590 };
+    const usage = {
+      ...fixture,
+      event_type: 'token_usage',
+      data: { generation: { id: 'gen-1', loop_count: 1, status: 'completed' }, tokens },
+    } as TelemetryEvent;
+    const result = applyPolicy(usage, level);
+    expect(result.action === 'send' && result.event.data).toEqual({ ...usage.data, tokens });
   });
 
   it('refuses L2 until it is built and reviewed', () => {

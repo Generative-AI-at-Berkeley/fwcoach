@@ -1,11 +1,16 @@
-import type { TelemetryEvent } from '@fwcoach/contracts';
+import { FIELD_ALLOWLIST, type TelemetryEvent } from '@fwcoach/contracts';
+
+import { allowlist } from './allowlist.js';
 
 /**
  * How much of the engineer's work product may leave the machine (spec 7.3).
  * The engineer is identified at every level. This only governs content.
  *
- *   L0  metrics: counts, durations, harness, model, tokens, credits, cost
- *   L1  L0 plus tool names, skill IDs, file extensions, repo folder name
+ *   L0  metrics: counts, durations, timestamps, harness, model, tokens,
+ *       credits. No names.
+ *   L1  L0 plus tool names, skill, command and subagent names that are in
+ *       the catalog (any other goes out as `custom`), tool error categories
+ *       and file extensions. The repo folder name is never sent (ADR 0015).
  *   L2  L1 plus prompt and response text. Off unless the engineer opts in,
  *       time-boxed. Not implemented, and must not be until the privacy review
  *       signs off. config.ts refuses it.
@@ -17,11 +22,10 @@ export type ContentLevel = (typeof ContentLevel)[keyof typeof ContentLevel];
 
 /**
  * Keys that carry content, paths or tool arguments, compared lowercased with
- * `_` and `-` removed. If one shows up in an event, an adapter mapped the
- * wrong field, and the event is dropped rather than sent. This is a backstop,
- * not the policy: TODO(AG-1) replace it with a per-event-type allowlist
- * once every event type has a schema. Until then, add a harness's names for
- * the same things here when you find them.
+ * `_` and `-` removed. The allowlist (FIELD_ALLOWLIST in contracts) is the
+ * policy. This scan is the second line: it runs on what the allowlist kept,
+ * and if one of these keys or a path-like value shows up, the event is
+ * dropped rather than sent.
  */
 const CONTENT_KEYS = new Set(
   [
@@ -73,32 +77,48 @@ export function findContent(value: unknown, at = '$'): string[] {
   ]);
 }
 
-export type PolicyResult =
-  { action: 'send'; event: TelemetryEvent } | { action: 'drop'; reason: string };
+/**
+ * Whether a key hit from findContent is a field the table lists, or on the
+ * way to one. The table already decided those keys: `input` under
+ * data.tokens is a token count. A path-like value hit never matches, and
+ * neither does a key under a `*` path.
+ */
+function listed(paths: readonly string[], hit: string): boolean {
+  const path = hit.replace(/^\$\./, '').replace(/\[\d+\]/g, '[]');
+  return paths.some((p) => p === path || p.startsWith(`${path}.`) || p.startsWith(`${path}[]`));
+}
 
 /**
- * Last check before an event enters the buffer. Scans everything an adapter
- * controls: `data`, `ext`, `msg`, and the session and repo blocks.
- *
- * TODO(AG-1): L0 should also strip tool names, skill IDs and file extensions
- * from `data`. Do it per event type once the data schemas exist (AG-2, AG-3).
+ * `withheld` lists the table paths whose value had the wrong shape and went
+ * out as a placeholder. Paths only, never values, so it is safe to count or log.
  */
-export function applyPolicy(event: TelemetryEvent, level: ContentLevel): PolicyResult {
+export type PolicyResult =
+  | { action: 'send'; event: TelemetryEvent; withheld: string[] }
+  | { action: 'drop'; reason: string };
+
+/**
+ * Last check before an event enters the buffer. Rebuilds the event from its
+ * type's allowlist (allowlist.ts), so a field no table lists never leaves.
+ *
+ * `knownNames` are the catalog's skill, command and subagent names. Until the
+ * collector reads the catalog it is empty, and every such name goes out as
+ * `custom` (ADR 0015).
+ */
+export function applyPolicy(
+  event: TelemetryEvent,
+  level: ContentLevel,
+  knownNames: ReadonlySet<string> = new Set(),
+): PolicyResult {
   if (level === ContentLevel.L2) {
     return { action: 'drop', reason: 'L2 collection is not implemented' };
   }
-  const found = findContent({
-    msg: event.msg,
-    session: event.session,
-    repo: event.repo,
-    data: event.data,
-    ext: event.ext,
-  });
+  const allowed = allowlist(event, { names: level === ContentLevel.L1, knownNames });
+  if (!allowed.ok) return { action: 'drop', reason: allowed.reason };
+  const found = findContent(allowed.event).filter(
+    (hit) => !listed(FIELD_ALLOWLIST[event.event_type][level], hit),
+  );
   if (found.length > 0) {
     return { action: 'drop', reason: `content present at ${found.join(', ')}` };
   }
-  if (level === ContentLevel.L0) {
-    return { action: 'send', event: { ...event, repo: { name: null } } };
-  }
-  return { action: 'send', event };
+  return { action: 'send', event: allowed.event, withheld: allowed.withheld };
 }
