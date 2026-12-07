@@ -19,6 +19,11 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...minimal, FWCOACH_CONTENT_LEVEL: 'L2' })).toThrow(/FWCOACH_/);
   });
 
+  it('reads the Jamf registration credential path', () => {
+    const config = loadConfig({ ...minimal, FWCOACH_REGISTRATION_CREDENTIAL_PATH: '/x/jamf' });
+    expect(config.registrationCredentialPath).toBe('/x/jamf');
+  });
+
   it('fails with the variable name when something is missing', () => {
     expect(() => loadConfig({})).toThrow(/FWCOACH_/);
   });

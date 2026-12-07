@@ -26,11 +26,8 @@ export interface CredentialProvider {
 }
 
 /**
- * Fixed token for local development against services/ingest-mock.
- *
- * TODO(AG-1): JamfCredentialProvider, which registers with the mock's
- * /v1/devices/register using the provisioned registration credential and
- * stores the rotating credential in stateDir with mode 0600.
+ * Fixed token for local development against services/ingest-mock. Real
+ * devices use JamfCredentialProvider.
  */
 export class StaticCredentialProvider implements CredentialProvider {
   constructor(private readonly token: string) {}

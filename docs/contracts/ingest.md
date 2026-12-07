@@ -57,6 +57,26 @@ sequenceDiagram
 The mock's `/v1/devices/register` and `/v1/devices/credential` paths are our
 invention. The real pipeline's paths are configuration.
 
+### Device flow messages (proposed by AG-1, for BE-1's mock)
+
+| Step     | Request                                                                                   | Success response                                    |
+| -------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Register | `POST /v1/devices/register`, `Authorization: Bearer <registration credential>`, body `{}` | `200 { "device_id": "...", "credential": "<JWT>" }` |
+| Rotate   | `POST /v1/devices/credential`, `Authorization: Bearer <current credential>`, body `{}`    | `200 { "credential": "<JWT>" }`                     |
+
+- The registration credential is a text file Jamf installs. Its path is
+  `FWCOACH_REGISTRATION_CREDENTIAL_PATH`. The collector reads it and never
+  modifies or deletes it, because it lives outside `stateDir`.
+- The device credential is a JWT. The collector reads its expiry from the
+  `exp` claim and does not check the signature. That is the pipeline's job.
+- The collector keeps `{ device_id, credential, received_at }` in
+  `stateDir/device.json`, mode 0600, written to a temp file and renamed.
+- It rotates once less than a tenth of the credential's lifetime is left, so
+  a daily credential and a 27-day one both work. If rotation fails while the
+  credential is still valid, it keeps using it and tries again next time.
+- After a 401 it rotates, and if rotation is refused too, it registers again.
+- Any non-2xx answer is an error. The collector retries on its next flush.
+
 ## Behaviour both sides implement
 
 | Situation                 | Receiver                                 | Collector                                          |
@@ -84,3 +104,8 @@ invention. The real pipeline's paths are configuration.
 5. **Claude Code token usage.** The doc lists `token_usage` as Cursor only.
    We plan to read Claude Code usage from local transcripts. Confirm that
    sending it as `token_usage` is acceptable.
+6. **Registration credential reuse.** The flow calls it one-time. The
+   collector registers again with it after a refused rotation or a corrupt
+   `device.json`, and each macOS user on a machine registers separately. If
+   the credential is single-use, all three lock the device out. Confirm
+   whether it can be reused, or how a device recovers without it.
