@@ -1,17 +1,111 @@
-import { describe, it } from 'vitest';
+import { generateDay, type DayTraffic, type SyntheticPerson } from '@fwcoach/testkit';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  closeDb,
+  DAY,
+  query,
+  replayDay,
+  SEED,
+  syntheticOrg,
+  waitForStack,
+  type DeviceUpload,
+} from './runner.js';
 
 /**
  * The spec 7.7 acceptance run, automated. Assumes the compose stack is up:
- * `docker compose up -d --wait`. AG-1 owns the runner and the synthetic day
- * of traffic every block below starts from.
+ * `docker compose up -d --wait`. AG-1 owns the runner (./runner.ts) and the
+ * synthetic day of traffic every block below starts from: `beforeAll` uploads
+ * it once, through the collector's buffer and uploader, before any check runs.
  *
  * Each todo is one acceptance criterion, tagged with the ticket that owns it.
  * The owner turns it into a real test as part of their ticket. Do not delete one.
  */
+
+/** Keys whose string value would be prompt or response text, or a path. */
+const CONTENT_KEYS = new Set([
+  'prompt',
+  'prompt_text',
+  'response',
+  'response_text',
+  'text',
+  'content',
+  'message',
+  'file_path',
+  'filepath',
+  'path',
+  'cwd',
+  'workspace_root',
+  'notebook_path',
+]);
+// An absolute or home-relative POSIX path, or a Windows drive path.
+const PATH_LIKE = /^(\/|~\/|[a-z]:\\)/i;
+
+/** Where in `value` a string carries text or a path, as `$.a.b` paths. */
+function contentIn(value: unknown, at = '$', key = ''): string[] {
+  if (typeof value === 'string') {
+    return CONTENT_KEYS.has(key.toLowerCase()) || PATH_LIKE.test(value) ? [at] : [];
+  }
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([k, child]) =>
+    contentIn(child, `${at}.${k}`, Array.isArray(value) ? key : k),
+  );
+}
+
+let org: readonly SyntheticPerson[];
+let traffic: DayTraffic;
+let uploads: DeviceUpload[];
+
+beforeAll(async () => {
+  await waitForStack();
+  org = syntheticOrg();
+  traffic = generateDay(org, DAY, SEED);
+  uploads = await replayDay(traffic);
+}, 180_000);
+afterAll(closeDb);
+
 describe('end to end', () => {
   describe('collector and ingest', () => {
-    it.todo('AG-1: ten synthetic engineers in three departments upload a day of traffic');
-    it.todo('AG-1: no event in Postgres carries prompt text or a file path');
+    it('AG-1: ten synthetic engineers in three departments upload a day of traffic', async () => {
+      const engineers = [...new Set(org.map((p) => p.employeeId))].sort();
+      const departmentOf = new Map(org.map((p) => [p.employeeId, p.departmentId]));
+      const employeeOf = new Map(uploads.map((u) => [u.deviceId, u.employeeId]));
+      const sent = traffic.devices.flatMap((d) => d.events.map((e) => e.event_id));
+
+      const rows = await query<{ device_id: string; events: number }>(
+        `select device_id, count(*)::int as events from app.event
+         where msg_id = any($1::uuid[]) group by device_id`,
+        [sent],
+      );
+
+      expect(engineers.length).toBeGreaterThanOrEqual(10);
+      expect(uploads.map((u) => u.employeeId).sort()).toEqual(engineers);
+      expect(new Set(uploads.flatMap((u) => u.outcomes.map((o) => o.kind)))).toEqual(
+        new Set(['accepted']),
+      );
+      // Each device's events stored once, under the device its token maps to.
+      // The two retried events in the first device's day count once.
+      expect(Object.fromEntries(rows.map((r) => [r.device_id, r.events]))).toEqual(
+        Object.fromEntries(
+          traffic.devices.map((d) => [d.deviceId, new Set(d.events.map((e) => e.event_id)).size]),
+        ),
+      );
+      expect(
+        new Set(rows.map((r) => departmentOf.get(employeeOf.get(r.device_id) ?? ''))).size,
+      ).toBe(3);
+    });
+
+    it('AG-1: no event in Postgres carries prompt text or a file path', async () => {
+      const rows = await query<{ msg_id: string; payload: unknown }>(
+        'select msg_id, payload from app.event',
+      );
+      const replayed = traffic.devices.flatMap((d) => d.events);
+
+      expect(rows.length).toBeGreaterThanOrEqual(new Set(replayed.map((e) => e.event_id)).size);
+      expect(rows.flatMap((r) => contentIn(r.payload).map((at) => `${r.msg_id} ${at}`))).toEqual(
+        [],
+      );
+    });
     it.todo('BE-1: a replayed batch creates no duplicate rows');
     it.todo('BE-1: an oversized event arrives as event_rejected, and the rest of its batch lands');
   });
