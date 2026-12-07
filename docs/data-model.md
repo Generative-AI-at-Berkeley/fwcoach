@@ -70,6 +70,16 @@ stored exactly once.
 - The store caches months it knows exist. If one turns out to be gone
   (retention dropped it), the insert fails with `23514`, the store forgets
   those months and retries once, recreating the partition.
+- Each upload also writes one `ingest_batch` row with its counts and one
+  `ingest_rejection` row per record the app turned away, in the same
+  transaction, and every stored event gets that `batch_id`. The batch row is
+  written last, once the counts are known; the rejection foreign key is
+  checked at commit. An upload where every record was rejected still gets a
+  batch row, with `status = 'rejected'`.
+- Rejection reasons: `not_base64`, `not_json` and `invalid_schema` repeat
+  the decoder's checks in order, and `out_of_window` is the date window
+  above. The payload hash is SHA-256 of the record's `bytesValue` exactly as
+  sent, so a collector can match a rejection by hashing what it sent.
 - The pool has an `error` listener. Without one, Postgres dropping an idle
   connection (restart, idle timeout) is an unhandled error and the process
   exits.
