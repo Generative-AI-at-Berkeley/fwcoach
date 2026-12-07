@@ -24,7 +24,9 @@ runtime needs no new build tooling and runs the same `dist` the tests run.
   (`/Library/LaunchAgents/com.fwcoach.collector.plist`), so each engineer's
   collector runs as that engineer, reads only their files and needs no root.
 - `stateDir` is `~/Library/Application Support/fwcoach/state` and logs go to
-  `~/Library/Logs/fwcoach/collector.log`.
+  `~/Library/Logs/fwcoach/collector.log`. launchd does not expand `~` in a
+  plist, so the plist runs a small launcher script installed next to Node,
+  which builds both paths from `HOME` and then runs `fwcoach run`.
 - Jamf delivers configuration as the plist's environment variables
   (`FWCOACH_*`, see `packages/collector/src/config.ts`), and the registration
   credential as a file whose path is `FWCOACH_REGISTRATION_CREDENTIAL_PATH`.
@@ -40,3 +42,5 @@ runtime needs no new build tooling and runs the same `dist` the tests run.
   with its own device registration.
 - The registration credential file must be readable by the engineer's
   account, because the collector does not run as root.
+- Installing the package replaces the plist, including the values Jamf
+  wrote into it. Jamf has to write them again after every install or upgrade.

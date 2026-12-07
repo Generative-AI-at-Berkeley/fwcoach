@@ -98,7 +98,96 @@ jobs:
           name: sbom-${{ matrix.image }}
           path: sbom-${{ matrix.image }}.cdx.json
 
-  # TODO(AG-1): build the collector pkg for Jamf here, sign it with the
-  # Developer ID Installer cert and notarize it, then attest it with
-  # attest-build-provenance (subject-path) and attach it to the release. That
-  # job needs a macOS runner and the signing secrets in a protected environment.
+  # The collector's Jamf package (ADR 0014). Secrets and variables are listed
+  # in docs/runbooks/collector-rollout.md.
+  collector-pkg:
+    name: collector macOS package
+    runs-on: macos-15
+    timeout-minutes: 45
+    # Holds the signing and notarization secrets. Restrict it to v* tags.
+    environment: release-macos
+    permissions:
+      # Creating the release and attaching the package.
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The package version is the collector's own, the one it reports as
+      # agent version, not the repo tag.
+      - id: pkg
+        run: |
+          version=$(node -p "require('./packages/collector/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "path=fwcoach-collector-$version-darwin-arm64.pkg" >> "$GITHUB_OUTPUT"
+      - id: keychain
+        name: import installer certificate
+        env:
+          CERT_P12_BASE64: ${{ secrets.MACOS_INSTALLER_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -base64 24)
+          # A new keychain starts open. -lut keeps it open for the whole job.
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+          security import "$RUNNER_TEMP/installer.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/pkgbuild
+          rm "$RUNNER_TEMP/installer.p12"
+          # Lets pkgbuild use the key without a UI prompt.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          echo "path=$keychain" >> "$GITHUB_OUTPUT"
+      - name: build and sign
+        env:
+          VERSION: ${{ steps.pkg.outputs.version }}
+          PKG: ${{ steps.pkg.outputs.path }}
+          PKG_ARCH: arm64
+          PKG_SIGN_IDENTITY: ${{ vars.MACOS_INSTALLER_IDENTITY }}
+          PKG_KEYCHAIN: ${{ steps.keychain.outputs.path }}
+        run: |
+          test -n "$PKG_SIGN_IDENTITY" || { echo "::error::Set MACOS_INSTALLER_IDENTITY in the release-macos environment."; exit 1; }
+          packages/collector/packaging/build-pkg.sh "$VERSION" "$PKG"
+          pkgutil --check-signature "$PKG"
+      - name: notarize and staple
+        env:
+          PKG: ${{ steps.pkg.outputs.path }}
+          NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          key="$RUNNER_TEMP/notary.p8"
+          printf '%s' "$NOTARY_KEY_P8" > "$key"
+          # On a rejection, `xcrun notarytool log <id>` with the same key says why.
+          xcrun notarytool submit "$PKG" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m
+          rm "$key"
+          # Fails unless Apple accepted the package.
+          xcrun stapler staple "$PKG"
+          xcrun stapler validate "$PKG"
+      - name: remove keychain
+        if: always() && steps.keychain.outputs.path != ''
+        env:
+          KEYCHAIN: ${{ steps.keychain.outputs.path }}
+        run: security delete-keychain "$KEYCHAIN"
+      # After stapling, which changes the file, so the attestation covers the
+      # bytes Jamf installs.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.pkg.outputs.path }}
+      - name: attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PKG: ${{ steps.pkg.outputs.path }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          gh release upload "$TAG" "$PKG" --repo "$GITHUB_REPOSITORY" --clobber
