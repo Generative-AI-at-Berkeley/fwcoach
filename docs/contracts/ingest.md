@@ -69,12 +69,20 @@ invention. The real pipeline's paths are configuration.
   modifies or deletes it, because it lives outside `stateDir`.
 - The device credential is a JWT. The collector reads its expiry from the
   `exp` claim and does not check the signature. That is the pipeline's job.
+- Both paths are joined onto `FWCOACH_INGEST_URL` keeping any path prefix,
+  so `https://host/telemetry` posts to `https://host/telemetry/v1/devices/...`.
 - The collector keeps `{ device_id, credential, received_at }` in
-  `stateDir/device.json`, mode 0600, written to a temp file and renamed.
+  `stateDir/device.json`, mode 0600. It removes any leftover temp file,
+  writes a new one, renames it over `device.json` and fsyncs the directory.
 - It rotates once less than a tenth of the credential's lifetime is left, so
   a daily credential and a 27-day one both work. If rotation fails while the
   credential is still valid, it keeps using it and tries again next time.
-- After a 401 it rotates, and if rotation is refused too, it registers again.
+- After a 401 it rotates. Whenever a rotation is answered 401 or 403, after
+  an upload 401 or on schedule, it registers again and `device_id` changes.
+  That includes a credential that expired while the machine was asleep. Any
+  other rotation failure is an error and never registers, so a timeout or
+  5xx does not mint a new `device_id`.
+- Concurrent callers share one register or rotate request.
 - Any non-2xx answer is an error. The collector retries on its next flush.
 
 ## Behaviour both sides implement
@@ -106,7 +114,8 @@ invention. The real pipeline's paths are configuration.
    We plan to read Claude Code usage from local transcripts. Confirm that
    sending it as `token_usage` is acceptable.
 6. **Registration credential reuse.** The flow calls it one-time. The
-   collector registers again with it after a refused rotation or a corrupt
-   `device.json`, and each macOS user on a machine registers separately. If
+   collector registers again with it after a refused rotation (including
+   one with an expired credential, such as after a weekend asleep) or a
+   corrupt `device.json`, and each macOS user on a machine registers separately. If
    the credential is single-use, all three lock the device out. Confirm
    whether it can be reused, or how a device recovers without it.

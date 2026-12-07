@@ -5,6 +5,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -12,6 +13,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 
 import type { Logger } from '../logger.js';
+import { endpoint } from '../upload/endpoint.js';
 import type { CredentialProvider, DeviceCredential } from './credential-provider.js';
 
 export const DEVICE_FILE = 'device.json';
@@ -52,6 +54,8 @@ export interface JamfCredentialOptions {
 export class JamfCredentialProvider implements CredentialProvider {
   private device: StoredDevice | null = null;
   private invalidated = false;
+  /** Shared by concurrent callers, so a first run registers once and a rotation runs once. */
+  private pending: Promise<StoredDevice> | null = null;
   private readonly now: () => Date;
 
   constructor(private readonly options: JamfCredentialOptions) {
@@ -73,21 +77,28 @@ export class JamfCredentialProvider implements CredentialProvider {
     return (await this.ensure()).device_id;
   }
 
-  private async ensure(): Promise<StoredDevice> {
+  private ensure(): Promise<StoredDevice> {
+    this.pending ??= this.refresh().finally(() => {
+      this.pending = null;
+    });
+    return this.pending;
+  }
+
+  private async refresh(): Promise<StoredDevice> {
     this.device ??= this.load();
     if (this.device === null) return this.save(await this.register());
 
     if (this.invalidated) {
+      // Cleared only on success, so after a failed rotation the next call
+      // tries again instead of handing out the refused credential.
+      const device = this.save(await this.rotateOrRegister(this.device));
       this.invalidated = false;
-      // The server refused this credential, so rotating with it may be
-      // refused too. Registration is the way back in.
-      const rotated = await this.rotate(this.device).catch(() => null);
-      return this.save(rotated ?? (await this.register()));
+      return device;
     }
 
     if (this.dueForRotation(this.device)) {
       try {
-        return this.save(await this.rotate(this.device));
+        return this.save(await this.rotateOrRegister(this.device));
       } catch (error) {
         // A failed rotation is not fatal while the old credential still works.
         // The next call tries again.
@@ -96,6 +107,20 @@ export class JamfCredentialProvider implements CredentialProvider {
       }
     }
     return this.device;
+  }
+
+  /**
+   * Registers again only when the pipeline refuses the credential. A timeout
+   * or 5xx is rethrown, because registering then would mint a new device_id
+   * and may spend a single-use registration credential.
+   */
+  private async rotateOrRegister(device: StoredDevice): Promise<StoredDevice> {
+    try {
+      return await this.rotate(device);
+    } catch (error) {
+      if (!(error instanceof RefusedError)) throw error;
+      return this.register();
+    }
   }
 
   private dueForRotation(device: StoredDevice): boolean {
@@ -117,16 +142,17 @@ export class JamfCredentialProvider implements CredentialProvider {
   }
 
   private async post(path: string, token: string): Promise<unknown> {
-    const response = await fetch(new URL(path, this.options.baseUrl), {
+    const response = await fetch(endpoint(this.options.baseUrl, path), {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: '{}',
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) {
-      throw new Error(
-        `Device credential request to ${path} failed with HTTP ${String(response.status)}. Check the Jamf registration credential and FWCOACH_INGEST_URL.`,
-      );
+      const message = `Device credential request to ${path} failed with HTTP ${String(response.status)}. Check the Jamf registration credential and FWCOACH_INGEST_URL.`;
+      throw response.status === 401 || response.status === 403
+        ? new RefusedError(message)
+        : new Error(message);
     }
     return response.json();
   }
@@ -153,12 +179,19 @@ export class JamfCredentialProvider implements CredentialProvider {
     }
   }
 
-  /** Write to a temp file and rename, so a crash leaves the old file or the new one, never half. */
+  /**
+   * Write to a temp file and rename, so a crash leaves the old file or the new
+   * one, never half. A leftover temp file is removed first because `open` sets
+   * the mode only when it creates the file, and a 0644 leftover would carry
+   * over to device.json.
+   */
   private save(device: StoredDevice): StoredDevice {
-    const path = join(this.options.stateDir, DEVICE_FILE);
+    const { stateDir } = this.options;
+    const path = join(stateDir, DEVICE_FILE);
     const temp = `${path}.tmp`;
-    mkdirSync(this.options.stateDir, { recursive: true, mode: 0o700 });
-    const fd = openSync(temp, 'w', 0o600);
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    rmSync(temp, { force: true });
+    const fd = openSync(temp, 'wx', 0o600);
     try {
       writeSync(fd, JSON.stringify(device));
       fsyncSync(fd);
@@ -166,10 +199,20 @@ export class JamfCredentialProvider implements CredentialProvider {
       closeSync(fd);
     }
     renameSync(temp, path);
+    // The rename is durable only once the directory entry is on disk.
+    const dir = openSync(stateDir, 'r');
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
     this.device = device;
     return device;
   }
 }
+
+/** The pipeline answered 401 or 403: it no longer accepts the credential sent. */
+class RefusedError extends Error {}
 
 const JwtClaims = z.object({ exp: z.number() });
 
