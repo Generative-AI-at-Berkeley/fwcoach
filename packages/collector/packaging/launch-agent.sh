@@ -12,6 +12,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 log_dir="$HOME/Library/Logs/fwcoach"
 mkdir -p "$log_dir"
+log="$log_dir/collector.log"
+
+# Nothing else trims the log, so it is rotated each time launchd starts the
+# daemon, keeping one old file. The arithmetic drops the padding wc adds.
+if [ -f "$log" ] && [ $(($(wc -c <"$log"))) -gt 10485760 ]; then
+  mv -f "$log" "$log.1"
+fi
 
 if [ -z "${FWCOACH_STATE_DIR:-}" ]; then
   FWCOACH_STATE_DIR="$HOME/Library/Application Support/fwcoach/state"
@@ -22,4 +29,4 @@ mkdir -p "$FWCOACH_STATE_DIR"
 chmod 700 "$FWCOACH_STATE_DIR"
 
 # exec, so launchd's SIGTERM reaches node and the daemon stops cleanly.
-exec "$here/node" "$here/app/dist/main.js" run >>"$log_dir/collector.log" 2>&1
+exec "$here/node" "$here/app/dist/main.js" run >>"$log" 2>&1

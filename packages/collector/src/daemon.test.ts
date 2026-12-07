@@ -627,6 +627,31 @@ describe('collectOnce warnings', () => {
     expect(lines).toHaveLength(20);
     expect(lines[10]).toMatchObject({ suppressed: 4990 });
   });
+
+  it('logs at most 10 errors an hour for each step that fails every pass', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const d: DaemonDeps = {
+      ...deps([]),
+      config: { ...deps([]).config, flushIntervalSeconds: 0.001 },
+      device: {
+        // Two calls a pass, from collection and the heartbeat. Stop after 30 passes.
+        id: () => {
+          if (++calls === 60) controller.abort();
+          return Promise.reject(new Error('registration failed'));
+        },
+        credentialExpiresAt: () => Promise.reject(new Error('registration failed')),
+      },
+      now: () => new Date(T0),
+    };
+    const lines = captureLogs(d);
+
+    await runDaemon(d, controller.signal);
+
+    const count = (msg: string) => lines.filter((line) => line['msg'] === msg).length;
+    expect(count('no device ID yet, collection skipped')).toBe(10);
+    expect(count('heartbeat failed')).toBe(10);
+  });
 });
 
 describe('runDaemon with a full buffer', () => {

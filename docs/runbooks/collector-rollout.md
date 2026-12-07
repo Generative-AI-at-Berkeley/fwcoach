@@ -27,8 +27,9 @@ The collector writes nothing outside its state folder and log file.
 launchd does not expand `~` or `$HOME` in a plist, so the plist has no
 `StandardErrorPath`. It runs `launch-agent.sh`, which creates the log folder
 and the state folder under the user's `HOME`, sets `FWCOACH_STATE_DIR` unless
-Jamf set it, and `exec`s Node with output appended to `collector.log`. Nothing
-rotates that log yet.
+Jamf set it, and `exec`s Node with output appended to `collector.log`. If the
+log is over 10 MB when it starts, it first moves it to `collector.log.1`,
+replacing the one there.
 
 ## Build a package locally
 

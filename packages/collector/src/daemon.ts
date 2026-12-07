@@ -69,7 +69,7 @@ export interface DaemonState {
   dropped: number;
   /** The buffer's eviction count at the previous heartbeat. */
   evictedReported: number;
-  /** Per warning key, the current window of warnLimited. */
+  /** Per key, the current window of warnLimited and errorLimited. */
   warnings: Map<string, { start: number; logged: number; suppressed: number }>;
 }
 
@@ -117,7 +117,7 @@ export async function collectOnce(
   } catch (error) {
     // Every event carries the device ID. Without one, leave the harness data
     // where it is: the cursors have not moved, so the next pass reads it.
-    deps.logger.error({ err: error }, 'no device ID yet, collection skipped');
+    errorLimited(deps, state, 'device-id', { err: error }, 'no device ID yet, collection skipped');
     return stats;
   }
   for (const adapter of deps.adapters) {
@@ -184,7 +184,7 @@ function toSendable(
   return null;
 }
 
-/** Repeats of one warning logged per hour. A broken adapter warns once per observation. */
+/** Repeats of one warning or error logged per hour. A broken adapter warns per observation. */
 const WARNINGS_PER_HOUR = 10;
 const HOUR_MS = 3_600_000;
 
@@ -201,6 +201,29 @@ function warnLimited(
   fields: Record<string, unknown>,
   msg: string,
 ): void {
+  const limited = rateLimit(deps, state, key, fields);
+  if (limited !== null) deps.logger.warn(limited, msg);
+}
+
+/** warnLimited for a step that fails every pass while the device is broken. */
+function errorLimited(
+  deps: DaemonDeps,
+  state: DaemonState,
+  key: string,
+  fields: Record<string, unknown>,
+  msg: string,
+): void {
+  const limited = rateLimit(deps, state, key, fields);
+  if (limited !== null) deps.logger.error(limited, msg);
+}
+
+/** The fields to log, with the count skipped last hour, or null when this one is skipped. */
+function rateLimit(
+  deps: DaemonDeps,
+  state: DaemonState,
+  key: string,
+  fields: Record<string, unknown>,
+): Record<string, unknown> | null {
   const now = clock(deps).getTime();
   let window = state.warnings.get(key);
   let suppressed = 0;
@@ -211,10 +234,10 @@ function warnLimited(
   }
   if (window.logged >= WARNINGS_PER_HOUR) {
     window.suppressed++;
-    return;
+    return null;
   }
   window.logged++;
-  deps.logger.warn(suppressed > 0 ? { ...fields, suppressed } : fields, msg);
+  return suppressed > 0 ? { ...fields, suppressed } : fields;
 }
 
 /**
@@ -451,7 +474,7 @@ export async function runDaemon(deps: DaemonDeps, signal: AbortSignal): Promise<
     try {
       await emitHeartbeat(deps, signal, state);
     } catch (error) {
-      deps.logger.error({ err: error }, 'heartbeat failed');
+      errorLimited(deps, state, 'heartbeat', { err: error }, 'heartbeat failed');
     }
     try {
       await flushOnce(deps, signal, state);
