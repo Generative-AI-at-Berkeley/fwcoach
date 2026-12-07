@@ -124,7 +124,6 @@ const failureType: Rule = (v, s) => {
 // artifact just as well, so they go out only with a catalog name.
 const artifactKind = object({ type: token, resolved: bool, scope: token });
 const catalogArtifact = object({
-  name: token,
   type: token,
   resolved: bool,
   scope: token,
@@ -133,11 +132,15 @@ const catalogArtifact = object({
   version: token,
 });
 const artifact: Rule = (v, s, at) => {
-  if (s.names && isRecord(v) && typeof v['name'] === 'string' && s.knownNames.has(v['name'])) {
-    return catalogArtifact(v, s, at);
+  const name = isRecord(v) ? v['name'] : undefined;
+  // Catalog membership is the whole check: the catalog is published, so its names are safe.
+  if (s.names && typeof name === 'string' && s.knownNames.has(name)) {
+    return { ...(catalogArtifact(v, s, at) as object), name };
   }
-  const name = s.names ? NamePlaceholder.Custom : NamePlaceholder.Withheld;
-  return { ...(artifactKind(v, s, at) as object), name };
+  return {
+    ...(artifactKind(v, s, at) as object),
+    name: s.names ? NamePlaceholder.Custom : NamePlaceholder.Withheld,
+  };
 };
 
 const invocation = object({ source: token });

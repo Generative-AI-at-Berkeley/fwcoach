@@ -20,7 +20,9 @@ describe('applyPolicy', () => {
       data: { ...fixture.data, prompt: 'secret plan' },
     } as TelemetryEvent;
     for (const level of ['L0', 'L1'] as const) {
-      expect(JSON.stringify(applyPolicy(leaky, level))).not.toContain('secret plan');
+      const result = applyPolicy(leaky, level);
+      expect(result.action).toBe('send');
+      expect(result.action === 'send' && result.event.data).not.toHaveProperty('prompt');
     }
   });
 

@@ -127,6 +127,39 @@ const UNCHANGED_DATA: [string, ContentLevel][] = [
   ['token_usage', 'L1'],
 ];
 
+const CREDITS_EXT = {
+  fwcoach: {
+    harness: 'kiro',
+    is_subagent: true,
+    subagent_id: 'sub-1',
+    credits: {
+      amount: 0.0668,
+      unit: 'credit',
+      source: 'kiro:messages.jsonl#usage_summary',
+      spent_at: '2026-12-01T07:17:56.383Z',
+    },
+  },
+};
+
+const withCredits = () => ({ ...fixture('token_usage'), ext: CREDITS_EXT }) as TelemetryEvent;
+
+const pdlcStage = () =>
+  ({
+    ...fixture('sessionStart'),
+    event_type: 'pdlc_stage_started',
+    pdlc: { active: true, stage: 'design-review' },
+    data: { stage: 'design-review' },
+  }) as TelemetryEvent;
+
+const heartbeat = (data: Record<string, unknown>) =>
+  ({ ...fixture('sessionStart'), event_type: 'daemon_heartbeat', data }) as TelemetryEvent;
+
+const HEARTBEAT_DATA = {
+  buffer: { events: 12, bytes: 4096 },
+  dropped: 1,
+  adapters: ['claude-code'],
+};
+
 describe('applyPolicy allowlist (ADR 0015)', () => {
   it.each(EXPECTED_DATA)('sends only the allowed %s data at %s', (name, level, data) => {
     expect(sent(fixture(name), level).data).toEqual(data);
@@ -199,21 +232,7 @@ describe('applyPolicy allowlist (ADR 0015)', () => {
   });
 
   it('keeps credits and the subagent link in ext', () => {
-    const ext = {
-      fwcoach: {
-        harness: 'kiro',
-        is_subagent: true,
-        subagent_id: 'sub-1',
-        credits: {
-          amount: 0.0668,
-          unit: 'credit',
-          source: 'kiro:messages.jsonl#usage_summary',
-          spent_at: '2026-12-01T07:17:56.383Z',
-        },
-      },
-    };
-    const event = { ...fixture('token_usage'), ext } as TelemetryEvent;
-    expect(sent(event, 'L0').ext).toEqual(ext);
+    expect(sent(withCredits(), 'L0').ext).toEqual(CREDITS_EXT);
   });
 
   it('drops an event with text in an allowed field, and does not echo it', () => {
@@ -237,24 +256,14 @@ describe('applyPolicy allowlist (ADR 0015)', () => {
   });
 
   it('removes pdlc keys and data for the pdlc types until they have tables', () => {
-    const event = {
-      ...fixture('sessionStart'),
-      event_type: 'pdlc_stage_started',
-      pdlc: { active: true, stage: 'design-review' },
-      data: { stage: 'design-review' },
-    } as TelemetryEvent;
-    const out = sent(event, 'L1');
+    const out = sent(pdlcStage(), 'L1');
     expect([out.pdlc, out.data]).toEqual([{ active: true }, {}]);
   });
 });
 
 describe('applyPolicy pass-through types', () => {
-  const heartbeat = (data: Record<string, unknown>) =>
-    ({ ...fixture('sessionStart'), event_type: 'daemon_heartbeat', data }) as TelemetryEvent;
-
   it('sends heartbeat data in full', () => {
-    const data = { buffer: { events: 12, bytes: 4096 }, dropped: 1, adapters: ['claude-code'] };
-    expect(sent(heartbeat(data), 'L0').data).toEqual(data);
+    expect(sent(heartbeat(HEARTBEAT_DATA), 'L0').data).toEqual(HEARTBEAT_DATA);
   });
 
   it.each([
@@ -334,6 +343,13 @@ function objectCount(value: unknown): number {
   return 1 + Object.values(value).reduce((n: number, v) => n + objectCount(v), 0);
 }
 
+function stringValues(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(stringValues);
+  if (value === null || typeof value !== 'object') return [];
+  return Object.values(value).flatMap(stringValues);
+}
+
 /** Every key path in a JSON value, with array indexes collapsed to []. */
 function keyPaths(value: unknown, at = '$'): string[] {
   if (Array.isArray(value)) return value.flatMap((v) => keyPaths(v, `${at}[]`));
@@ -349,12 +365,16 @@ const ALL_NAMES = new Set([
   'example-skill-two',
 ]);
 
+// Every contract fixture, plus the shapes no fixture has: ext.fwcoach with
+// credits, and a pdlc type with extra pdlc keys.
+const CORPUS = [...FIXTURES.map(fixture), withCredits(), pdlcStage()];
+
 function fuzzCase(seed: number) {
   const rand = mulberry32(seed);
-  const name = pick(rand, FIXTURES);
+  const clean = pick(rand, CORPUS);
   const level = pick(rand, ['L0', 'L1'] as const);
   const knownNames = rand() < 0.5 ? ALL_NAMES : new Set<string>();
-  return { rand, name, level, knownNames, clean: fixture(name) };
+  return { rand, level, knownNames, clean };
 }
 
 const SEEDS = Array.from({ length: 400 }, (_, i) => i + 1);
@@ -369,13 +389,13 @@ describe('applyPolicy fuzz', () => {
 
   it('strips every key outside the tables, at every depth, and still sends', () => {
     for (const seed of SEEDS) {
-      const { rand, name, level, knownNames, clean } = fuzzCase(seed);
+      const { rand, level, knownNames, clean } = fuzzCase(seed);
       const input = injectKeys(clean, rand) as TelemetryEvent;
       const result = applyPolicy(input, level, knownNames);
       expect(result, `seed ${seed}`).toMatchObject({ action: 'send' });
       const out = result.action === 'send' ? result.event : null;
       expect(JSON.stringify(out), `seed ${seed}`).not.toContain(MARKER);
-      const allowed = new Set(keyPaths(fixture(name)));
+      const allowed = new Set(keyPaths(clean));
       expect(
         keyPaths(out).filter((p) => !allowed.has(p)),
         `seed ${seed}`,
@@ -395,5 +415,21 @@ describe('applyPolicy fuzz', () => {
     // Both paths ran: some events were cleaned and sent, some refused.
     expect(outcomes.send).toBeGreaterThan(0);
     expect(outcomes.drop).toBeGreaterThan(0);
+  });
+
+  // Heartbeat keys pass through, so a marker-named key with a number may
+  // survive. What must not survive is a leak in a value.
+  it('never sends prompt text, paths or file contents in heartbeat data', () => {
+    for (const seed of SEEDS) {
+      const rand = mulberry32(seed);
+      const level = pick(rand, ['L0', 'L1'] as const);
+      const input = injectValues(injectKeys(heartbeat(HEARTBEAT_DATA), rand), rand);
+      const result = applyPolicy(input as TelemetryEvent, level);
+      const out = result.action === 'send' ? result.event : null;
+      expect(
+        stringValues(out).filter((v) => v.includes(MARKER)),
+        `seed ${seed}`,
+      ).toEqual([]);
+    }
   });
 });

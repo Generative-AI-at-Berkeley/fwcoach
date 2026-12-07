@@ -16,7 +16,7 @@ flowchart TB
     direction TB
     CC[Claude Code] & CU[Cursor IDE and Agent] & KI[Kiro] --> AD
     AD[adapters<br/>one per harness, read only] --> NO[normalizer<br/>Observation to v2 event]
-    NO --> PO[content policy<br/>L0 / L1, drops content keys]
+    NO --> PO[content policy<br/>L0 / L1, per-type field allowlist]
     PO --> BU[(disk buffer<br/>bounded, durable)]
     BU --> UP[uploader<br/>5 min flush, retry, 429]
     SK[skill scanner] --> NO
