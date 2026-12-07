@@ -20,7 +20,9 @@ import {
   FileCursorStore,
   HttpUploader,
   loadConfig,
+  recordSent,
   runDaemon,
+  SentLog,
   type HarnessAdapter,
   type Observation,
 } from '@fwcoach/collector';
@@ -81,7 +83,11 @@ try {
       config,
       adapters: [busy],
       buffer,
-      uploader: new HttpUploader(config.ingestUrl, devCredentials(config.devToken), version),
+      uploader: recordSent(
+        new HttpUploader(config.ingestUrl, devCredentials(config.devToken), version),
+        new SentLog(config.stateDir),
+        logger,
+      ),
       logger,
       agentVersion: version,
       device: {
