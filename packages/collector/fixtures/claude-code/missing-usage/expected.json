@@ -40,5 +40,53 @@
     "ext": {},
     "event_type": "sessionStart",
     "data": {}
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
+    "event_id": "e248711b-18a0-56f9-bab8-497c83ed0442",
+    "occurred_at": "2026-11-02T10:00:03.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "tool used",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c5",
+      "conversation_id": null,
+      "prompt_id": "20000000-0000-4000-8000-000000000063",
+      "source": null
+    },
+    "model": {
+      "name": null,
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {},
+    "event_type": "postToolUse",
+    "data": {
+      "artifacts": [],
+      "tool": {
+        "name": "Edit",
+        "duration_ms": 1000
+      }
+    }
   }
 ]
