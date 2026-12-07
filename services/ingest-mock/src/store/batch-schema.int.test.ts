@@ -80,7 +80,7 @@ describe.runIf(url)('batch and audit schema', () => {
   });
 
   describe('ingest_rejection', () => {
-    it.each(['invalid_schema', 'not_base64', 'not_json', 'too_large'])(
+    it.each(['invalid_schema', 'not_base64', 'not_json', 'too_large', 'out_of_window'])(
       'accepts reason %s',
       async (reason) => {
         const batch = await insertBatch({ records: 1, accepted: 0, duplicates: 0, rejected: 1 });
