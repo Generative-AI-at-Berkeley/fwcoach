@@ -104,3 +104,8 @@ invention. The real pipeline's paths are configuration.
 5. **Claude Code token usage.** The doc lists `token_usage` as Cursor only.
    We plan to read Claude Code usage from local transcripts. Confirm that
    sending it as `token_usage` is acceptable.
+6. **Registration credential reuse.** The flow calls it one-time. The
+   collector registers again with it after a refused rotation or a corrupt
+   `device.json`, and each macOS user on a machine registers separately. If
+   the credential is single-use, all three lock the device out. Confirm
+   whether it can be reused, or how a device recovers without it.
