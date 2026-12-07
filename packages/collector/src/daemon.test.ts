@@ -573,6 +573,63 @@ describe('collectOnce without a device ID', () => {
   });
 });
 
+/** An adapter that returns `count` distinct observations in one pass, oldest first. */
+const manyAdapter = (count: number): HarnessAdapter => ({
+  ...fakeAdapter({}),
+  collect: () =>
+    Promise.resolve({
+      cursor: {},
+      observations: Array.from({ length: count }, (_, i) => ({
+        type: EventType.SessionStart,
+        occurredAt: new Date(T0 + i * 1000).toISOString(),
+        sourceKey: [`s${String(i)}`, 0],
+        msg: 'session started',
+        session: { sessionId: `s${String(i)}` },
+        data: {},
+      })),
+    }),
+});
+
+describe('runDaemon with a full buffer', () => {
+  it('evicts the oldest events past bufferMaxBytes and reports the count in the heartbeat', async () => {
+    const controller = new AbortController();
+    // Stop after the first upload, so the run is one pass: collect, heartbeat, flush.
+    const server = await ingest((events, res) => {
+      controller.abort();
+      reply(200)(events, res);
+    });
+    const { d } = flushDeps(server.url);
+    const maxBytes = 20_000;
+    const buffer = DiskBuffer.open(mkdtempSync(join(tmpdir(), 'fwcoach-evict-')), maxBytes, silent);
+    closers.push(() => {
+      buffer.close();
+    });
+    const collected = 100;
+
+    await runDaemon(
+      {
+        ...d,
+        adapters: [manyAdapter(collected)],
+        buffer,
+        config: { ...d.config, bufferMaxBytes: maxBytes },
+      },
+      controller.signal,
+    );
+
+    const delivered = server.requests.flatMap((r) => r.events);
+    const sessions = delivered.filter((e) => e.event_type === EventType.SessionStart);
+    expect(sessions.length).toBeGreaterThan(0);
+    expect(sessions.map((e) => e.session.session_id)).toEqual(
+      Array.from({ length: collected }, (_, i) => `s${String(i)}`).slice(-sessions.length),
+    );
+    const heartbeat = delivered.find((e) => e.event_type === EventType.DaemonHeartbeat);
+    // The heartbeat's own append can evict one more event, counted in the next heartbeat.
+    const survivors = (heartbeat?.data as { buffer: { events: number; evicted: number } }).buffer;
+    expect(survivors.evicted).toBeGreaterThan(0);
+    expect(survivors.evicted).toBe(collected - survivors.events);
+  });
+});
+
 describe('emitHeartbeat', () => {
   const heartbeatDeps = (clock: { ms: number }): DaemonDeps => ({
     ...deps([]),
