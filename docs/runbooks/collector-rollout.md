@@ -30,6 +30,15 @@ Jamf set it, and `exec`s Node with output appended to `collector.log`. If the
 log is over 10 MB when it starts, it first moves it to `collector.log.1`,
 replacing the one there.
 
+It runs Node with `--jitless --optimize-for-size --no-memory-reducer
+--expose-gc`, which keep the collector under its 80 MB and wakeup budget. The
+resource soak (`pnpm --filter @fwcoach/collector soak`) runs with the same
+flags, and `packages/collector/test/soak/main.ts` says what each one saves.
+They are passed as arguments because `NODE_OPTIONS` refuses some of them, so
+do not move them into the plist. `--jitless` also removes WebAssembly, which
+`fetch` needs for its HTTP parser. That is why the collector must not use
+`fetch`: it sends with `node:http` (`src/upload/post.ts`).
+
 ## Build a package locally
 
 On a Mac, from the repo root, after `pnpm install`:
