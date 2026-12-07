@@ -5,11 +5,10 @@ roll back and remove it. Packaging decision: [ADR 0014](../decisions/0014-collec
 
 Status: **draft.** The package build, the LaunchAgent and the postinstall
 reload are built (`packages/collector/packaging/`, the `collector-pkg` job in
-`.github/workflows/release.yml`). Signing and notarization have not run yet,
-because the release secrets are not set. The daemon's disk buffer, Jamf
-registration (`FWCOACH_REGISTRATION_CREDENTIAL_PATH` is not read yet) and its
-heartbeat and registration log lines are not built. Steps that depend on
-those are marked "not built".
+`.github/workflows/release.yml`), and so are the daemon's disk buffer, Jamf
+registration and its heartbeat. Signing and notarization have not run yet,
+because the release secrets are not set. Steps that depend on work outside
+the collector are marked "not built".
 
 ## Installed files
 
@@ -112,11 +111,13 @@ gh attestation verify fwcoach-collector-<version>-darwin-arm64.pkg --repo <org>/
    listed in a comment in the plist. Leave a key out rather than setting it
    to an empty string, which fails validation.
 
-3. Deliver the registration credential file. It must be readable by the
-   engineer's account. Not built: the collector does not read it yet.
+3. Deliver the registration credential file to the path in
+   `FWCOACH_REGISTRATION_CREDENTIAL_PATH`. It must be readable by the
+   engineer's account. The collector reads it to register and never changes
+   or deletes it.
 4. Scope the policy to a pilot group first.
 5. Check a pilot machine: `launchctl print gui/$(id -u)/com.fwcoach.collector`
-   shows it running. Not built: the log line `device registered`.
+   shows it running, and `collector.log` has the line `device registered`.
 6. Not built: in the dashboard, fleet health shows the new devices and their
    agent version within one flush interval (5 minutes).
 
@@ -132,9 +133,11 @@ On the machine, as the engineer:
 "/Library/Application Support/fwcoach/node" "/Library/Application Support/fwcoach/app/dist/main.js" run --dry-run
 ```
 
-This prints the exact OTLP request one collection pass would send, and sends
-nothing. It needs the same `FWCOACH_*` variables in the shell, so copy them
-from the plist, and
+This prints what `run --once` would send now, one delivery message per line:
+what is still buffered, then what the adapters find past their saved cursors.
+It sends nothing and writes nothing. The heartbeat a running daemon adds is
+not predicted. It needs the same `FWCOACH_*` variables in the shell, so copy
+them from the plist, and
 `export FWCOACH_STATE_DIR="$HOME/Library/Application Support/fwcoach/state"`,
 which the launcher normally sets.
 
@@ -168,12 +171,13 @@ it says so in its changelog and is not safe to roll back past.
 - **`Invalid collector config` in the log:** a required `FWCOACH_*` value is
   missing or malformed. Check the plist's `EnvironmentVariables`, then reload
   the agent.
-- **No `device registered` in the log (not built):** the registration
+- **No `device registered` in the log:** the registration
   credential path or file is wrong, or the ingest URL is unreachable. See
   [device-credential.md](device-credential.md).
-- **`buffer unreadable, moved aside` (not built):** the buffer was corrupt.
+- **`buffer unreadable, moved aside`:** the buffer was corrupt.
   The collector started a new one and keeps running. Its old contents are
   lost.
-- **Heartbeat shows `unauthorized` (not built):** the device credential was
-  refused after one refresh. Uploads stop until the collector restarts and
-  registers again.
+- **Heartbeat shows `unauthorized`:** ingest refused the device credential,
+  and rotating it or registering again did not help. The collector keeps the
+  events and retries with backoff, so it recovers on its own once ingest
+  accepts the credential or a new registration credential is delivered.
