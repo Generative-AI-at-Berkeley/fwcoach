@@ -157,9 +157,10 @@ const heartbeat = (data: Record<string, unknown>) =>
   ({ ...fixture('sessionStart'), event_type: 'daemon_heartbeat', data }) as TelemetryEvent;
 
 const HEARTBEAT_DATA = {
-  buffer: { events: 12, bytes: 4096 },
+  buffer: { events: 12, bytes: 4096, max_bytes: 52_428_800, evicted: 0 },
   dropped: 1,
-  adapters: ['claude-code'],
+  upload: { last_success_at: '2026-10-07T11:40:19.000Z', state: 'ok' },
+  credential: { state: 'present', expires_at: '2026-10-08T11:40:19.000Z' },
 };
 
 describe('applyPolicy allowlist (ADR 0015)', () => {
@@ -267,22 +268,24 @@ describe('applyPolicy allowlist (ADR 0015)', () => {
   });
 });
 
-describe('applyPolicy pass-through types', () => {
-  it('sends heartbeat data in full', () => {
-    expect(sent(heartbeat(HEARTBEAT_DATA), 'L0').data).toEqual(HEARTBEAT_DATA);
+describe('applyPolicy daemon-written types', () => {
+  it.each(['L0', 'L1'] as const)('sends heartbeat data in full at %s', (level) => {
+    expect(sent(heartbeat(HEARTBEAT_DATA), level).data).toEqual(HEARTBEAT_DATA);
   });
 
   it.each([
     ['prompt text', 'user asked to refactor billing'],
     ['a path', '/Users/someone/app/main.ts'],
     ['file contents', 'const x = 1;\nexport default x;'],
-  ])('withholds %s in heartbeat data and sends the rest', (_what, leak) => {
-    const out = sent(heartbeat({ dropped: 1, detail: leak }), 'L1');
-    expect(out.data).toEqual({ dropped: 1, detail: 'withheld' });
+  ])('withholds %s in a heartbeat field and sends the rest', (_what, leak) => {
+    const out = sent(heartbeat({ ...HEARTBEAT_DATA, upload: { state: leak } }), 'L1');
+    expect(out.data).toEqual({ ...HEARTBEAT_DATA, upload: { state: 'withheld' } });
   });
 
-  it('drops a heartbeat that carries a content key', () => {
-    expect(applyPolicy(heartbeat({ command: 'ls' }), 'L1').action).toBe('drop');
+  it('removes a heartbeat key the table does not list', () => {
+    expect(sent(heartbeat({ ...HEARTBEAT_DATA, command: 'ls' }), 'L1').data).toEqual(
+      HEARTBEAT_DATA,
+    );
   });
 });
 
@@ -457,8 +460,8 @@ describe('applyPolicy fuzz', () => {
     }
   });
 
-  // Heartbeat keys pass through, so a marker-named key with a number may
-  // survive. What must not survive is a leak in a value.
+  // The daemon writes heartbeats itself, so they get the same check as
+  // adapter events: no leak in a value survives.
   it('never sends prompt text, paths or file contents in heartbeat data', () => {
     for (const seed of SEEDS) {
       const rand = mulberry32(seed);

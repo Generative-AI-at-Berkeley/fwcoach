@@ -16,6 +16,10 @@ function resolves(schema: z.ZodType, steps: string[]): boolean {
   if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) {
     return resolves(schema.unwrap() as z.ZodType, steps);
   }
+  // daemon_heartbeat's credential is a discriminated union. A path that any option has resolves.
+  if (schema instanceof z.ZodUnion) {
+    return (schema.options as z.ZodType[]).some((option) => resolves(option, steps));
+  }
   const [step, ...rest] = steps;
   if (step === undefined) return true;
   if (step === '*') return rest.length === 0 && schema instanceof z.ZodRecord;
