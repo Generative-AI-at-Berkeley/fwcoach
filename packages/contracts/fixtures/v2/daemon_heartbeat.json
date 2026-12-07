@@ -1,0 +1,58 @@
+{
+  "data": {
+    "buffer": {
+      "bytes": 48213,
+      "events": 37,
+      "evicted": 0,
+      "max_bytes": 10485760
+    },
+    "credential": {
+      "expires_at": "2026-11-03T09:00:00.000Z",
+      "state": "present"
+    },
+    "dropped": 2,
+    "upload": {
+      "last_success_at": "2026-10-07T11:40:02.311Z",
+      "state": "ok"
+    }
+  },
+  "device": {
+    "device_id": "dev_SYNTHETIC0001",
+    "machine_id": null,
+    "os": "darwin",
+    "os_version": "25.5.0"
+  },
+  "event_id": "5d1f7a2e-8c3b-4e6a-9f0d-2b4c6e8a0d13",
+  "event_type": "daemon_heartbeat",
+  "ext": {},
+  "model": {
+    "id": null,
+    "name": null,
+    "resolved": null,
+    "session": null
+  },
+  "msg": "collector heartbeat",
+  "occurred_at": "2026-10-07T11:40:22.000Z",
+  "pdlc": {
+    "active": false
+  },
+  "repo": {
+    "name": null
+  },
+  "schema": "fw.ai_builder.event",
+  "schema_version": "2.0",
+  "sent_at": "2026-10-07T11:45:02.118Z",
+  "session": {
+    "conversation_id": null,
+    "prompt_id": null,
+    "session_id": null,
+    "source": null
+  },
+  "source": {
+    "agent_version": "0.1.0",
+    "hook_version": null,
+    "ide": "fwcoach",
+    "ide_version": null,
+    "surface": null
+  }
+}
