@@ -18,8 +18,8 @@ export type UploadState = (typeof UploadState)[keyof typeof UploadState];
 /** Whether the collector holds a credential to upload with. */
 export const CredentialState = {
   /**
-   * Not registered yet, or registration is failing. A credential without an
-   * `exp` claim is refused at registration, so it also shows up here.
+   * Not registered yet, or registration is failing. The collector cannot use
+   * a credential without an `exp` claim, so that also reports none.
    */
   None: 'none',
   Present: 'present',
