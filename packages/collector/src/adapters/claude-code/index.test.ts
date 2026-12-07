@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { Harness } from '@fwcoach/contracts';
+import { EventType, Harness } from '@fwcoach/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { normalize } from '../../normalize/normalizer.js';
@@ -233,6 +233,23 @@ describe('ClaudeCodeAdapter', () => {
       resolved: false,
     });
     expect(JSON.stringify(observations)).not.toContain('CANARY');
+  });
+
+  it('reads new lines at once after the holds run out on a meta.json that never parses', async () => {
+    const root = copyCase('subagent');
+    writeFileSync(metaOf(root), '{"agentType": "CANARY');
+    let cursor: Cursor | undefined;
+    let observations: Observation[] = [];
+    for (let pass = 0; pass < 10 && observations.length === 0; pass += 1) {
+      ({ cursor, observations } = await collect(root, cursor));
+    }
+    expect(observations.length).toBeGreaterThan(0);
+
+    const exit = JSON.stringify({ type: 'cost-state', startTime: 999, totalDuration: 1000 });
+    appendFileSync(transcriptOf(root), `${exit}\n`);
+    const next = await collect(root, cursor);
+    expect(next.observations.map((o) => o.type)).toEqual([EventType.SessionEnd]);
+    expect(JSON.parse(Object.values(next.cursor)[0] as string)).toMatchObject({ w: 5 });
   });
 
   it('forgets pending tool calls at a process exit', async () => {
