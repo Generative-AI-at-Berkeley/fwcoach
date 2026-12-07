@@ -84,8 +84,8 @@ export interface CollectStats {
 
 /**
  * Events normalized and buffered at a time. A busy harness hands over thousands
- * of observations in one pass, and holding all of their events at once is most
- * of the collector's peak memory (issue #10).
+ * of observations in one pass, and holding all of their events at once adds
+ * about 5 MB to the collector's peak memory (issue #10).
  */
 const APPEND_CHUNK = 500;
 
@@ -393,6 +393,11 @@ export async function runDaemon(deps: DaemonDeps, signal: AbortSignal): Promise<
     } catch (error) {
       deps.logger.error({ err: error }, 'flush failed, events stay buffered');
     }
+    // Return the pass's garbage to the OS before sleeping, which keeps RSS
+    // between passes about 8 MB lower (issue #10). V8's memory reducer would do
+    // this, but it also wakes the process every 5 s, so the launch agent turns
+    // it off and passes --expose-gc instead.
+    globalThis.gc?.({ type: 'major', execution: 'sync', flavor: 'last-resort' });
     try {
       // Rejects immediately if the signal is already aborted, so a SIGTERM
       // during a pass never waits out the interval.
