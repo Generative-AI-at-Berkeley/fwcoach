@@ -1,4 +1,4 @@
-import { type DeliveryMessage, wrap } from '@fwcoach/contracts';
+import { type DeliveryMessage, TelemetryEvent, wrap } from '@fwcoach/contracts';
 
 import type { HarnessAdapter } from './adapters/types.js';
 import { readBuffered } from './buffer/disk-buffer.js';
@@ -40,5 +40,8 @@ export async function dryRun(
     maxEvents: Number.MAX_SAFE_INTEGER,
     maxBytes: Number.MAX_SAFE_INTEGER,
   });
-  return events.map(wrap);
+  // The policy rebuilds events in its own key order. DiskBuffer parses each
+  // event on the way out, which puts the keys in schema order, so the real
+  // run sends that. Parse here too, or the printed bytes differ from the sent ones.
+  return events.map((event) => wrap(TelemetryEvent.parse(event)));
 }

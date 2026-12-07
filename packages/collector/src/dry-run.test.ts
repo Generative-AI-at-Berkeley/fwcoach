@@ -96,7 +96,7 @@ describe('dryRun', () => {
       new AbortController().signal,
     );
 
-    expect(messages.map((m) => m.payload.msg)).toEqual(['still buffered', 'new since the cursor']);
+    expect(messages.map((m) => m.payload.session.session_id)).toEqual(['s1', 's2']);
   });
 
   it('leaves stateDir exactly as it found it', async () => {
@@ -120,7 +120,7 @@ describe('dryRun', () => {
       new AbortController().signal,
     );
 
-    expect(messages.map((m) => m.payload.msg)).toEqual(['first']);
+    expect(messages.map((m) => m.payload.session.session_id)).toEqual(['s0']);
     expect(readdirSync(parent)).toEqual([]);
   });
 });
