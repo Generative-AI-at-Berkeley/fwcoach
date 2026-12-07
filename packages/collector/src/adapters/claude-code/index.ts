@@ -130,7 +130,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       state.w = (state.w ?? 0) + 1;
       return state;
     }
-    delete state.w;
+    // The counter stays at the max while any meta.json is unreadable. Resetting
+    // it here would hold every later append for another MAX_META_WAITS passes.
+    if (!agents.unreadable) delete state.w;
     const found: Observation[] = [];
     let malformed = 0;
     let unsafeNames = 0;

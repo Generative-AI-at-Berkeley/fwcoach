@@ -335,7 +335,9 @@ requests did not, as expected.
   read. One that fails to parse is tried 3 times, 50 ms apart. If it still
   fails, the transcript is held (its cursor does not move) and tried next
   pass, for up to 5 passes. After that its agents go out as `unknown` with
-  `resolved: false`, so a broken file cannot stall the session.
+  `resolved: false`, so a broken file cannot stall the session. The count is
+  kept, so later lines are read without a hold while any `.meta.json` in the
+  session still fails. It resets once they all read.
 - A tool call still waiting for a result is kept in the cursor until its
   result arrives, up to 500 calls, oldest dropped first. All of them are
   dropped at a `cost-state`, since the process that made them has exited.
