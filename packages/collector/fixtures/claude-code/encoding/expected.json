@@ -44,6 +44,60 @@
   {
     "schema": "fw.ai_builder.event",
     "schema_version": "2.0",
+    "event_id": "07abdf9a-be5c-59fb-bee8-b610e925a8f4",
+    "occurred_at": "2026-11-02T10:00:02.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "token usage",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c7",
+      "conversation_id": null,
+      "prompt_id": null,
+      "source": null
+    },
+    "model": {
+      "name": "claude-example-1",
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "café-日本"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {},
+    "event_type": "token_usage",
+    "data": {
+      "generation": {
+        "id": "msg_71",
+        "loop_count": 1,
+        "status": "completed"
+      },
+      "tokens": {
+        "input": 5,
+        "output": 7,
+        "cache_read": 100,
+        "cache_write": 0
+      }
+    }
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
     "event_id": "1c300ab9-7f6b-5f6f-9540-83c871216026",
     "occurred_at": "2026-11-02T10:00:02.000Z",
     "sent_at": "2026-11-02T11:00:00.000Z",

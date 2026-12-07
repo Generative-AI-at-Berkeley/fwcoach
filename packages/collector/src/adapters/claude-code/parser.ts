@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { Observation } from '../types.js';
 import { type AgentLookup, type Base, isObject, isTime, type Json, str } from './record.js';
+import { tokenUsage } from './tokens.js';
 import { onAssistant, onUser } from './tools.js';
 import { RecordType } from './record-type.js';
 
@@ -30,14 +31,23 @@ export const FileState = z.object({
   w: z.number().int().positive().optional(),
   /** Tool calls still waiting for a result: id to [tool name, timestamp]. */
   p: z.record(z.string(), z.tuple([z.string(), z.string()])),
+  /** The last response counted for tokens. */
+  m: z.string().optional(),
+  /** Set when this subagent file had no parent transcript on its first read. */
+  x: z.literal(1).optional(),
 });
 export type FileState = z.infer<typeof FileState>;
 
 export const freshState = (): FileState => ({ o: 0, l: 0, f: '', p: {} });
 
 export interface ParseContext {
+  /** The session the events belong to: the parent's, or an orphan's own. */
   sessionId: string;
+  /** Prefix of every sourceKey. Unique per file, so line numbers never collide. */
+  scope: readonly string[];
   agentType: AgentLookup;
+  /** Set for a subagent file. A non-orphan subagent never starts or ends a session. */
+  subagent?: NonNullable<Observation['subagent']>;
 }
 
 /** Last path segment of a working directory, for either separator. */
@@ -102,27 +112,30 @@ function parseRecord(
     type,
     msg,
     occurredAt: timestamp ?? '',
-    sourceKey: [ctx.sessionId, str(rec['uuid']) ?? `line:${state.l}`, ...key],
+    sourceKey: [...ctx.scope, str(rec['uuid']) ?? `line:${state.l}`, ...key],
     session: { sessionId: ctx.sessionId, promptId: str(rec['promptId']) ?? null },
     repoName: state.r ?? null,
     ...(version !== undefined && { harnessVersion: version }),
+    ...(ctx.subagent && { subagent: ctx.subagent }),
   });
+  const ownsSession = ctx.subagent === undefined || ctx.subagent.orphan === true;
 
   if (isTime(timestamp)) {
     state.t = timestamp;
-    if (state.s === undefined) {
+    if (state.s === undefined && ownsSession) {
       state.s = 1;
       out.push({ ...base(EventType.SessionStart, 'session started'), data: {} });
     }
   }
 
   const message = isObject(rec['message']) ? rec['message'] : {};
-  if (
-    rec['type'] === RecordType.Assistant &&
-    isTime(timestamp) &&
-    Array.isArray(message['content'])
-  ) {
-    onAssistant(message['content'], timestamp, state.p);
+  if (rec['type'] === RecordType.Assistant && isTime(timestamp)) {
+    const usage = tokenUsage(rec, message, state.m, ctx.scope, base);
+    if (usage !== null) {
+      state.m = usage.id;
+      out.push(usage.observation);
+    }
+    if (Array.isArray(message['content'])) onAssistant(message['content'], timestamp, state.p);
   }
   if (rec['type'] === RecordType.User && isTime(timestamp)) {
     out.push(
@@ -133,7 +146,7 @@ function parseRecord(
   // The process that made these calls has exited, so their results never come.
   if (rec['type'] === RecordType.CostState) state.p = {};
 
-  if (rec['type'] === RecordType.CostState && state.t !== undefined) {
+  if (rec['type'] === RecordType.CostState && state.t !== undefined && ownsSession) {
     // A process exit record. A resumed session has one per process, and one
     // process can write it twice. startTime names the process, so the event is
     // keyed on it and a repeat is skipped.
@@ -143,7 +156,7 @@ function parseRecord(
     const durationS = typeof total === 'number' && total >= 0 ? total / 1000 : undefined;
     out.push({
       ...base(EventType.SessionEnd, 'session ended'),
-      ...(startTime !== undefined && { sourceKey: [ctx.sessionId, `exit:${startTime}`] }),
+      ...(startTime !== undefined && { sourceKey: [...ctx.scope, `exit:${startTime}`] }),
       occurredAt: state.t,
       data: { session_summary: durationS === undefined ? {} : { duration_s: durationS } },
     });

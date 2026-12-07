@@ -184,10 +184,18 @@ Claude Code reports tokens. No credits.
   `server_tool_use` counts web searches and fetches, not tokens.
 - **No total field.** We do not compute one either.
 - **`token_usage` fields**: `generation.id` is `message.id`.
-  `generation.loop_count` is the length of `usage.iterations`.
-  `generation.status` is `completed` when the record reports at least one
+  `generation.loop_count` is the length of `usage.iterations`, an array with
+  one usage object (`input_tokens`, `output_tokens`, the two cache classes and
+  `type: "message"`) per server-side iteration. It had length 1 on all 539
+  entries in the local transcripts. Without the array, the record was one
+  request, so `loop_count` is 1. `generation.status` is `completed` when the record reports at least one
   token class and `no-data` when it reports none. A missing class is left
   out of `tokens`, never zero.
+- **`<synthetic>` replies.** Claude Code writes an `assistant` record with
+  `message.model` `<synthetic>` and zeroed `usage` for a reply it made up
+  locally, for example after an API error. No request was sent, so it makes
+  no `token_usage`. None appeared in the local transcripts. The fixture
+  `missing-usage` has one.
 - **Parent totals exclude subagents.** The subagent's usage is only in its own
   file. In the probe, `cost-state` equalled parent plus subagent on all four
   classes, to the token.
@@ -286,6 +294,13 @@ How `artifact.resolved` and `invocation.source` are filled on
 
 - Whether `cleanupPeriodDays` removes `<sessionId>/subagents/` along with the
   transcript. This decides how common orphans are.
+- A false orphan. If the parent transcript is cleaned up and the collector's
+  cursor is lost too (reinstall, a deleted state file), the subagent file is
+  read again from the top with no parent next to it, and becomes an orphan
+  session. Its events keep their `sourceKey` (the scope is the parent ID and
+  `agentId` either way), so ingestion de-duplicates the ones already sent.
+  What is new is a `sessionStart` for the orphan session, so it shows up as
+  an extra, empty session. Rare, since it needs both losses.
 - Nested subagents (`spawnDepth` 2). The probe only reached depth 1.
 - How an IDE session (`entrypoint` other than `cli`) differs. Only the CLI was
   tested.
