@@ -24,8 +24,9 @@ export type UploadOutcome =
    */
   | { kind: 'partial'; rejectedCount: number; errorMessage: string }
   /**
-   * 400, or another permanent 4xx such as 403, 404 or 415. Ack it, log it,
-   * count it, and surface the reason in the heartbeat. A collector bug or a
+   * 400, or another permanent 4xx such as 403, 404 or 415. Ack it and log it
+   * with the reason. The server records what it refuses, so the heartbeat's
+   * `dropped` does not count it. A collector bug or a
    * misconfigured ingestUrl, not a retry case. `reason` is the server's
    * detail on a 400 and `HTTP <status>` otherwise.
    */
@@ -36,7 +37,7 @@ export type UploadOutcome =
   | { kind: 'rate_limited'; retryAfterMs: number }
   /** 408, 5xx, network error, timeout or credential failure. Keep the batch and back off. */
   | { kind: 'retryable'; reason: string }
-  /** 401 after one credential refresh. Stop uploading and report in the heartbeat. */
+  /** 401 after one credential refresh. Keep the batch, back off and retry; the heartbeat reports `unauthorized`. */
   | { kind: 'unauthorized' };
 
 export interface Uploader {
