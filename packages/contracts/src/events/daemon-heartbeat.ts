@@ -32,8 +32,8 @@ const count = z.number().int().nonnegative();
  * heartbeat. Field names follow AG-1 (#10), not the payload document's
  * example, which the PR asks a reviewer to check against.
  */
-export const DaemonHeartbeatData = z.strictObject({
-  buffer: z.strictObject({
+export const DaemonHeartbeatData = z.object({
+  buffer: z.object({
     events: count,
     bytes: count,
     max_bytes: count,
@@ -42,7 +42,7 @@ export const DaemonHeartbeatData = z.strictObject({
   }),
   /** Observations that failed normalization or the content policy since the previous heartbeat. */
   dropped: count,
-  upload: z.strictObject({
+  upload: z.object({
     /** Null until the first accepted upload since the collector started. */
     last_success_at: z.iso.datetime({ offset: true }).nullable(),
     state: z.enum([
@@ -53,8 +53,8 @@ export const DaemonHeartbeatData = z.strictObject({
     ]),
   }),
   credential: z.discriminatedUnion('state', [
-    z.strictObject({ state: z.literal(CredentialState.None), expires_at: z.null() }),
-    z.strictObject({
+    z.object({ state: z.literal(CredentialState.None), expires_at: z.null() }),
+    z.object({
       state: z.literal(CredentialState.Present),
       /** Read from the credential itself. Null only for the local development token, which never expires. */
       expires_at: z.iso.datetime({ offset: true }).nullable(),

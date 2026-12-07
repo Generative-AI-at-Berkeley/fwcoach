@@ -95,11 +95,29 @@ describe('TelemetryEvent', () => {
     expect(TelemetryEvent.safeParse(event).success).toBe(false);
   });
 
-  it('rejects event_rejected carrying the rejected event itself', () => {
+  // A newer collector may add a field before the backend knows it. Rejected
+  // records are never resent, so failing here would lose every heartbeat.
+  it('accepts a heartbeat with a field this schema does not know', () => {
+    const event = fixture('daemon_heartbeat');
+    const data = event['data'] as Record<string, Record<string, unknown>>;
+    data['future_field'] = { value: 1 };
+    const result = TelemetryEvent.safeParse(event);
+    expect(result.error?.issues ?? []).toEqual([]);
+  });
+
+  it('strips the rejected event itself from event_rejected', () => {
     const event = fixture('event_rejected');
     const data = event['data'] as { rejected: Record<string, unknown> };
     data.rejected['payload'] = fixture('postToolUse');
-    expect(TelemetryEvent.safeParse(event).success).toBe(false);
+    const parsed = TelemetryEvent.parse(event);
+    expect(parsed.data).toEqual({
+      rejected: {
+        event_id: 'c71e5b09-4d2a-4f86-8e3c-9b0a1d2e3f47',
+        event_type: 'postToolUse',
+        bytes: 6291456,
+        reason: 'too_large',
+      },
+    });
   });
 
   it('rejects a negative tool duration', () => {
