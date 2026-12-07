@@ -161,7 +161,13 @@ function toSendable(
  * in, so a copy rebuilt after a restart in the same interval is dropped as a
  * duplicate instead of counting twice.
  */
-export async function emitHeartbeat(deps: DaemonDeps, state: DaemonState): Promise<void> {
+export async function emitHeartbeat(
+  deps: DaemonDeps,
+  signal: AbortSignal,
+  state: DaemonState,
+): Promise<void> {
+  // Finding the device ID may wait on registration, which a stop cannot interrupt.
+  if (signal.aborted) return;
   const deviceId = await deps.device.id();
   const now = clock(deps);
   const stats = await deps.buffer.stats();
@@ -356,7 +362,7 @@ export async function runDaemon(deps: DaemonDeps, signal: AbortSignal): Promise<
   while (!signal.aborted) {
     state.dropped += (await collectOnce(deps, signal)).dropped;
     try {
-      await emitHeartbeat(deps, state);
+      await emitHeartbeat(deps, signal, state);
     } catch (error) {
       deps.logger.error({ err: error }, 'heartbeat failed');
     }

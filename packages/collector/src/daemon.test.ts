@@ -34,7 +34,7 @@ import {
   runDaemon,
   type DaemonDeps,
 } from './daemon.js';
-import { HttpUploader, type Uploader } from './upload/uploader.js';
+import { HttpUploader, type Uploader, type UploadOutcome } from './upload/uploader.js';
 
 const fakeAdapter = (data: Record<string, unknown>): HarnessAdapter => ({
   harness: Harness.ClaudeCode,
@@ -110,6 +110,22 @@ describe('runDaemon', () => {
     const started = Date.now();
     await runDaemon(deps([slow]), controller.signal);
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('does not start a heartbeat once stopped, since it may wait on registration', async () => {
+    const controller = new AbortController();
+    const stopping: HarnessAdapter = {
+      ...fakeAdapter({}),
+      detect: () => {
+        controller.abort();
+        return Promise.resolve({ installed: false, formats: [], warnings: [] });
+      },
+    };
+    const d = deps([stopping]);
+
+    await runDaemon(d, controller.signal);
+
+    expect((await d.buffer.stats()).events).toBe(0);
   });
 });
 
@@ -255,6 +271,33 @@ describe('flushOnce', () => {
       },
     });
     expect(await buffered(d)).toBe(0);
+  });
+
+  it('counts the collector event and stops when ingest answers 413 to everything', async () => {
+    const server = await ingest(reply(413));
+    const { d, state } = flushDeps(server.url);
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+
+    expect(server.requests.map((r) => r.events[0]?.event_type)).toEqual([
+      EventType.SessionStart,
+      EventType.EventRejected,
+    ]);
+    expect(await buffered(d)).toBe(0);
+    expect(state.dropped).toBe(1);
+  });
+
+  it('acks and counts a batch with an outcome it does not know, so it cannot block the buffer', async () => {
+    const { d, state } = flushDeps('http://127.0.0.1:1');
+    const unknown = { kind: 'permanent' } as unknown as UploadOutcome;
+    d.uploader = { upload: () => Promise.resolve(unknown) };
+    await d.buffer.append([event(1), event(2)]);
+
+    await flushOnce(d, live(), state);
+
+    expect(await buffered(d)).toBe(0);
+    expect(state.dropped).toBe(2);
   });
 
   it('keeps the batch while rate limited and waits at least Retry-After', async () => {
@@ -446,9 +489,9 @@ describe('emitHeartbeat', () => {
       dropped: 2,
     };
 
-    await emitHeartbeat(d, state);
+    await emitHeartbeat(d, live(), state);
     clock.ms = T0 + 300_000;
-    await emitHeartbeat(d, state);
+    await emitHeartbeat(d, live(), state);
 
     const [, first, second] = await d.buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 });
     expect(first).toMatchObject({
@@ -476,11 +519,11 @@ describe('emitHeartbeat', () => {
     const clock = { ms: T0 + 10_000 };
     const d = heartbeatDeps(clock);
 
-    await emitHeartbeat(d, newDaemonState());
+    await emitHeartbeat(d, live(), newDaemonState());
     clock.ms = T0 + 290_000;
-    await emitHeartbeat(d, newDaemonState());
+    await emitHeartbeat(d, live(), newDaemonState());
     clock.ms = T0 + 300_000;
-    await emitHeartbeat(d, newDaemonState());
+    await emitHeartbeat(d, live(), newDaemonState());
 
     expect((await d.buffer.stats()).events).toBe(2);
   });
