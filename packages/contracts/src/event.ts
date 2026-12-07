@@ -4,6 +4,8 @@ import { EventType } from './event-type.js';
 import { AgentInvokedData } from './events/agent-invoked.js';
 import { ArtifactFirstSeenData } from './events/artifact-first-seen.js';
 import { CommandInvokedData } from './events/command-invoked.js';
+import { DaemonHeartbeatData } from './events/daemon-heartbeat.js';
+import { EventRejectedData } from './events/event-rejected.js';
 import { InventorySnapshotData } from './events/inventory-snapshot.js';
 import { PostToolUseData } from './events/post-tool-use.js';
 import { SessionEndData } from './events/session-end.js';
@@ -92,8 +94,8 @@ function variant<T extends EventType, D extends z.ZodType>(type: T, data: D) {
  * One v2 event. Discriminated on `event_type`, so `event.data` narrows after a
  * check on the type.
  *
- * TODO(AG-3): model the pdlc_* types. TODO(AG-1): model daemon_heartbeat and
- * event_rejected. Each gets a schema in events/ and a fixture.
+ * TODO(AG-3): model the pdlc_* types. Each gets a schema in events/ and a
+ * fixture.
  */
 export const TelemetryEvent = z.discriminatedUnion('event_type', [
   variant(EventType.SessionStart, SessionStartData),
@@ -109,7 +111,7 @@ export const TelemetryEvent = z.discriminatedUnion('event_type', [
   variant(EventType.TokenUsage, TokenUsageData),
   variant(EventType.PostToolUse, PostToolUseData),
   variant(EventType.ArtifactFirstSeen, ArtifactFirstSeenData),
-  variant(EventType.DaemonHeartbeat, unmodelledData),
-  variant(EventType.EventRejected, unmodelledData),
+  variant(EventType.DaemonHeartbeat, DaemonHeartbeatData),
+  variant(EventType.EventRejected, EventRejectedData),
 ]);
 export type TelemetryEvent = z.infer<typeof TelemetryEvent>;
