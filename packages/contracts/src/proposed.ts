@@ -21,9 +21,6 @@ export const CreditUsage = z.object({
 });
 export type CreditUsage = z.infer<typeof CreditUsage>;
 
-/** Proposed `source.ide` for events the collector emits about itself. */
-export const COLLECTOR_IDE = 'fwcoach';
-
 export const FwcoachExt = z.object({
   /** Harness value the pipeline does not accept in `source.ide` yet. */
   harness: HarnessSchema.optional(),

@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+/**
+ * `source.ide` on the events the collector emits about itself, so nothing that
+ * counts devices per harness counts a collector install as one. Proposed, not
+ * a value the pipeline accepts yet.
+ */
+export const COLLECTOR_IDE = 'fwcoach';
+
 /** What the uploader is doing when the heartbeat is taken. */
 export const UploadState = {
   Ok: 'ok',

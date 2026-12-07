@@ -56,6 +56,12 @@ export interface DaemonState {
   /** No upload before this time, in ms since the epoch. */
   retryAt: number;
   /**
+   * Batches one flush may send while draining a backlog. Set by a 429 to the
+   * batches that got through before it, which is the server's burst, and
+   * cleared once the buffer is empty. Null means BATCHES_PER_FLUSH.
+   */
+  batchesPerFlush: number | null;
+  /**
    * Observations that failed normalization or the content policy since the
    * previous heartbeat. Records ingest refuses are not counted here: ingest
    * records them itself, and the collector logs them.
@@ -63,6 +69,8 @@ export interface DaemonState {
   dropped: number;
   /** The buffer's eviction count at the previous heartbeat. */
   evictedReported: number;
+  /** Per warning key, the current window of warnLimited. */
+  warnings: Map<string, { start: number; logged: number; suppressed: number }>;
 }
 
 export function newDaemonState(): DaemonState {
@@ -71,8 +79,10 @@ export function newDaemonState(): DaemonState {
     lastSuccessAt: null,
     failures: 0,
     retryAt: 0,
+    batchesPerFlush: null,
     dropped: 0,
     evictedReported: 0,
+    warnings: new Map(),
   };
 }
 
@@ -95,7 +105,11 @@ export interface CollectStats {
  * between re-reads the same records next time, which is safe because their
  * event IDs do not change.
  */
-export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promise<CollectStats> {
+export async function collectOnce(
+  deps: DaemonDeps,
+  signal: AbortSignal,
+  state: DaemonState = newDaemonState(),
+): Promise<CollectStats> {
   const stats: CollectStats = { buffered: 0, dropped: 0 };
   let deviceId: string;
   try {
@@ -111,7 +125,13 @@ export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promis
     try {
       const detected = await adapter.detect();
       for (const warning of detected.warnings) {
-        deps.logger.warn({ harness: adapter.harness }, warning);
+        warnLimited(
+          deps,
+          state,
+          `detect:${adapter.harness}`,
+          { harness: adapter.harness },
+          warning,
+        );
       }
       if (!detected.installed) continue;
 
@@ -121,7 +141,7 @@ export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promis
       });
       const events: TelemetryEvent[] = [];
       for (const obs of observations) {
-        const event = toSendable(deps, adapter, deviceId, obs);
+        const event = toSendable(deps, state, adapter, deviceId, obs);
         if (event !== null) events.push(event);
       }
       await deps.buffer.append(events);
@@ -138,12 +158,14 @@ export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promis
 
 function toSendable(
   deps: DaemonDeps,
+  state: DaemonState,
   adapter: HarnessAdapter,
   deviceId: string,
   obs: Observation,
 ): TelemetryEvent | null {
   // Log the type and reason only. Never the observation: it is what we are
   // refusing to send.
+  const fields = { harness: adapter.harness, type: obs.type };
   try {
     const result = applyPolicy(
       normalize(obs, {
@@ -155,11 +177,44 @@ function toSendable(
       deps.config.contentLevel,
     );
     if (result.action === 'send') return result.event;
-    deps.logger.warn({ harness: adapter.harness, type: obs.type }, result.reason);
+    warnLimited(deps, state, `policy:${adapter.harness}`, fields, result.reason);
   } catch {
-    deps.logger.warn({ harness: adapter.harness, type: obs.type }, 'observation failed validation');
+    warnLimited(deps, state, `invalid:${adapter.harness}`, fields, 'observation failed validation');
   }
   return null;
+}
+
+/** Repeats of one warning logged per hour. A broken adapter warns once per observation. */
+const WARNINGS_PER_HOUR = 10;
+const HOUR_MS = 3_600_000;
+
+/**
+ * Logs a warning unless its key already logged WARNINGS_PER_HOUR times this
+ * hour, so a broken adapter cannot fill the disk. The first line of the next
+ * hour carries how many were skipped. Keys are a call site and a harness,
+ * never adapter text, so the map stays a handful of entries.
+ */
+function warnLimited(
+  deps: DaemonDeps,
+  state: DaemonState,
+  key: string,
+  fields: Record<string, unknown>,
+  msg: string,
+): void {
+  const now = clock(deps).getTime();
+  let window = state.warnings.get(key);
+  let suppressed = 0;
+  if (window === undefined || now - window.start >= HOUR_MS) {
+    suppressed = window?.suppressed ?? 0;
+    window = { start: now, logged: 0, suppressed: 0 };
+    state.warnings.set(key, window);
+  }
+  if (window.logged >= WARNINGS_PER_HOUR) {
+    window.suppressed++;
+    return;
+  }
+  window.logged++;
+  deps.logger.warn(suppressed > 0 ? { ...fields, suppressed } : fields, msg);
 }
 
 /**
@@ -219,14 +274,24 @@ export async function emitHeartbeat(
 /** Under the mock's 5 MB body limit once base64 and the OTLP envelope are added. */
 const BATCH_LIMIT = { maxEvents: 500, maxBytes: 1_000_000 };
 const BACKOFF_CAP_MS = 30 * 60_000;
+/**
+ * A full 10 MB buffer is about 30 batches, so a backlog after days offline
+ * drains over a few flushes instead of in one burst at wake-up. Normal
+ * traffic is one batch per flush, well under this.
+ */
+const BATCHES_PER_FLUSH = 10;
 
 /**
- * Uploads from the buffer until it is empty, the server pushes back, or the
- * signal aborts. Each outcome decides the batch's fate (docs/contracts/ingest.md,
- * "Behaviour both sides implement"), so no batch can block the buffer:
- * accepted and partial are acked, a refused request is acked and counted,
- * too_large is split, and the rest keep the batch and set when to try again.
- * While that time has not come, this returns without uploading.
+ * Uploads from the buffer until it is empty, the flush has sent its share of
+ * batches, the server pushes back, or the signal aborts. Each outcome decides
+ * the batch's fate, so no batch can block the buffer: accepted and partial are
+ * acked, a refused request is acked and logged, too_large is split, and the
+ * rest keep the batch and set when to try again. While that time has not
+ * come, this returns without uploading.
+ *
+ * A 429 also lowers the batches per flush to what the server let through, so
+ * the rest of a backlog drains at the server's pace without sleeping between
+ * batches, which would wake the laptop more often than the flush interval.
  */
 export async function flushOnce(
   deps: DaemonDeps,
@@ -234,10 +299,18 @@ export async function flushOnce(
   state: DaemonState = newDaemonState(),
 ): Promise<void> {
   if (clock(deps).getTime() < state.retryAt) return;
-  while (!signal.aborted) {
+  let sent = 0;
+  while (!signal.aborted && sent < (state.batchesPerFlush ?? BATCHES_PER_FLUSH)) {
     const batch = await deps.buffer.peek(BATCH_LIMIT);
-    if (batch.length === 0) return;
-    if (!(await deliver(deps, state, batch))) return;
+    if (batch.length === 0) {
+      state.batchesPerFlush = null;
+      return;
+    }
+    if (!(await deliver(deps, state, batch))) {
+      if (state.upload === UploadState.RateLimited) state.batchesPerFlush = Math.max(1, sent);
+      return;
+    }
+    sent++;
   }
 }
 
@@ -371,7 +444,7 @@ export async function runDaemon(deps: DaemonDeps, signal: AbortSignal): Promise<
   const intervalMs = deps.config.flushIntervalSeconds * 1000;
   const state = newDaemonState();
   while (!signal.aborted) {
-    state.dropped += (await collectOnce(deps, signal)).dropped;
+    state.dropped += (await collectOnce(deps, signal, state)).dropped;
     try {
       await emitHeartbeat(deps, signal, state);
     } catch (error) {
