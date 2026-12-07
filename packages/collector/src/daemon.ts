@@ -24,12 +24,22 @@ export interface DaemonDeps {
   uploader: Uploader;
   logger: Logger;
   agentVersion: string;
-  deviceId: string;
+  device: DeviceIdentity;
   cursors: CursorStore;
   /** Injected in tests. Defaults to the system clock. */
   now?: () => Date;
   /** Jitter source, injected in tests. Defaults to Math.random. */
   random?: () => number;
+}
+
+/**
+ * Who this device is to the pipeline. Asked at use time, never fixed at
+ * startup, because registering again can change the answer.
+ */
+export interface DeviceIdentity {
+  id(): Promise<string>;
+  /** Null when the credential has no expiry, like the local development token. */
+  credentialExpiresAt(): Promise<Date | null>;
 }
 
 /** What the daemon carries from one pass to the next. One per process. */
@@ -43,10 +53,19 @@ export interface DaemonState {
   retryAt: number;
   /** Events lost since the previous heartbeat: dropped observations and records ingest refused. */
   dropped: number;
+  /** The buffer's eviction count at the previous heartbeat. */
+  evictedReported: number;
 }
 
 export function newDaemonState(): DaemonState {
-  return { upload: UploadState.Ok, lastSuccessAt: null, failures: 0, retryAt: 0, dropped: 0 };
+  return {
+    upload: UploadState.Ok,
+    lastSuccessAt: null,
+    failures: 0,
+    retryAt: 0,
+    dropped: 0,
+    evictedReported: 0,
+  };
 }
 
 export interface CollectStats {
@@ -70,6 +89,15 @@ export interface CollectStats {
  */
 export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promise<CollectStats> {
   const stats: CollectStats = { buffered: 0, dropped: 0 };
+  let deviceId: string;
+  try {
+    deviceId = await deps.device.id();
+  } catch (error) {
+    // Every event carries the device ID. Without one, leave the harness data
+    // where it is: the cursors have not moved, so the next pass reads it.
+    deps.logger.error({ err: error }, 'no device ID yet, collection skipped');
+    return stats;
+  }
   for (const adapter of deps.adapters) {
     if (signal.aborted) break;
     try {
@@ -85,7 +113,7 @@ export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promis
       });
       const events: TelemetryEvent[] = [];
       for (const obs of observations) {
-        const event = toSendable(deps, adapter, obs);
+        const event = toSendable(deps, adapter, deviceId, obs);
         if (event !== null) events.push(event);
       }
       await deps.buffer.append(events);
@@ -103,6 +131,7 @@ export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promis
 function toSendable(
   deps: DaemonDeps,
   adapter: HarnessAdapter,
+  deviceId: string,
   obs: Observation,
 ): TelemetryEvent | null {
   // Log the type and reason only. Never the observation: it is what we are
@@ -113,7 +142,7 @@ function toSendable(
         harness: adapter.harness,
         harnessVersion: null,
         agentVersion: deps.agentVersion,
-        deviceId: deps.deviceId,
+        deviceId,
       }),
       deps.config.contentLevel,
     );
@@ -123,6 +152,48 @@ function toSendable(
     deps.logger.warn({ harness: adapter.harness, type: obs.type }, 'observation failed validation');
   }
   return null;
+}
+
+/**
+ * Appends a daemon_heartbeat to the buffer, so it is uploaded like any other
+ * event and survives a crash. Counters cover the time since the previous
+ * heartbeat. The ID is the device and the flush interval the heartbeat falls
+ * in, so a copy rebuilt after a restart in the same interval is dropped as a
+ * duplicate instead of counting twice.
+ */
+export async function emitHeartbeat(deps: DaemonDeps, state: DaemonState): Promise<void> {
+  const deviceId = await deps.device.id();
+  const now = clock(deps);
+  const stats = await deps.buffer.stats();
+  // The heartbeat matters most when the credential is failing, so an expiry
+  // that cannot be read is reported as unknown rather than stopping it.
+  const expiresAt = await deps.device.credentialExpiresAt().catch(() => null);
+  const intervalMs = deps.config.flushIntervalSeconds * 1000;
+  const intervalStart = new Date(Math.floor(now.getTime() / intervalMs) * intervalMs);
+  const { dropped } = state;
+  await deps.buffer.append([
+    collectorEvent({
+      type: EventType.DaemonHeartbeat,
+      idParts: [deviceId, intervalStart.toISOString()],
+      msg: 'collector heartbeat',
+      occurredAt: now,
+      deviceId,
+      agentVersion: deps.agentVersion,
+      data: {
+        buffer: {
+          events: stats.events,
+          bytes: stats.bytes,
+          max_bytes: deps.config.bufferMaxBytes,
+          evicted: stats.evicted - state.evictedReported,
+        },
+        dropped,
+        upload: { last_success_at: state.lastSuccessAt, state: state.upload },
+        credential: { expires_at: expiresAt?.toISOString() ?? null },
+      },
+    }),
+  ]);
+  state.dropped -= dropped;
+  state.evictedReported = stats.evicted;
 }
 
 /** Under the mock's 5 MB body limit once base64 and the OTLP envelope are added. */
@@ -275,14 +346,20 @@ const clock = (deps: DaemonDeps) => deps.now?.() ?? new Date();
 const random = (deps: DaemonDeps) => deps.random?.() ?? Math.random();
 
 /**
- * The long-running loop launchd starts. Collects and flushes every
- * flushIntervalSeconds until the signal aborts (SIGTERM on shutdown).
+ * The long-running loop launchd starts. Collects, emits a heartbeat and
+ * flushes every flushIntervalSeconds until the signal aborts (SIGTERM on
+ * shutdown).
  */
 export async function runDaemon(deps: DaemonDeps, signal: AbortSignal): Promise<void> {
   const intervalMs = deps.config.flushIntervalSeconds * 1000;
   const state = newDaemonState();
   while (!signal.aborted) {
     state.dropped += (await collectOnce(deps, signal)).dropped;
+    try {
+      await emitHeartbeat(deps, state);
+    } catch (error) {
+      deps.logger.error({ err: error }, 'heartbeat failed');
+    }
     try {
       await flushOnce(deps, signal, state);
     } catch (error) {

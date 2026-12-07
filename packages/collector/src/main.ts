@@ -9,13 +9,24 @@ import { devCredentials } from './auth/credential-provider.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { loadConfig } from './config.js';
 import { FileCursorStore } from './cursors.js';
-import { collectOnce, flushOnce, runDaemon, type DaemonDeps } from './daemon.js';
+import {
+  collectOnce,
+  flushOnce,
+  runDaemon,
+  type DaemonDeps,
+  type DeviceIdentity,
+} from './daemon.js';
 import { createLogger } from './logger.js';
 import { HttpUploader } from './upload/uploader.js';
 
 const { version } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ) as { version: string };
+
+const localDevice: DeviceIdentity = {
+  id: () => Promise.resolve('dev_LOCAL'),
+  credentialExpiresAt: () => Promise.resolve(null),
+};
 
 const usage = `fwcoach ${version}
 
@@ -72,7 +83,7 @@ async function main(argv: string[]): Promise<number> {
     logger,
     agentVersion: version,
     // TODO(AG-1): the device ID comes from registration, not a constant.
-    deviceId: 'dev_LOCAL',
+    device: localDevice,
     // A dry run must not move cursors, or the next real run would skip what it printed.
     cursors: values['dry-run'] ? new Map() : FileCursorStore.open(config.stateDir, logger),
   };

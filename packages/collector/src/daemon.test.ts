@@ -26,7 +26,14 @@ import {
 import { DiskBuffer } from './buffer/disk-buffer.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { CURSOR_FILE, FileCursorStore } from './cursors.js';
-import { collectOnce, flushOnce, newDaemonState, runDaemon, type DaemonDeps } from './daemon.js';
+import {
+  collectOnce,
+  emitHeartbeat,
+  flushOnce,
+  newDaemonState,
+  runDaemon,
+  type DaemonDeps,
+} from './daemon.js';
 import { HttpUploader, type Uploader } from './upload/uploader.js';
 
 const fakeAdapter = (data: Record<string, unknown>): HarnessAdapter => ({
@@ -70,7 +77,10 @@ function deps(adapters: HarnessAdapter[]): DaemonDeps {
     uploader,
     logger: pino({ level: 'silent' }),
     agentVersion: '0.1.0',
-    deviceId: 'dev_TEST',
+    device: {
+      id: () => Promise.resolve('dev_TEST'),
+      credentialExpiresAt: () => Promise.resolve(null),
+    },
     cursors: new Map(),
   };
 }
@@ -395,5 +405,83 @@ describe('collectOnce cursors', () => {
     expect(
       readdirSync(stateDir).filter((f) => f.startsWith(`${CURSOR_FILE}.corrupt-`)),
     ).toHaveLength(1);
+  });
+});
+
+describe('collectOnce without a device ID', () => {
+  it('skips the pass and keeps every cursor when the device is not registered yet', async () => {
+    const { adapter, since } = cursorAdapter();
+    const d: DaemonDeps = {
+      ...deps([adapter]),
+      device: {
+        id: () => Promise.reject(new Error('registration failed')),
+        credentialExpiresAt: () => Promise.resolve(null),
+      },
+    };
+
+    expect(await collectOnce(d, live())).toEqual({ buffered: 0, dropped: 0 });
+    expect(since).toEqual([]);
+    expect(d.cursors.get(Harness.ClaudeCode)).toBeUndefined();
+  });
+});
+
+describe('emitHeartbeat', () => {
+  const heartbeatDeps = (clock: { ms: number }): DaemonDeps => ({
+    ...deps([]),
+    device: {
+      id: () => Promise.resolve('dev_HEARTBEAT'),
+      credentialExpiresAt: () => Promise.resolve(new Date('2026-12-31T00:00:00.000Z')),
+    },
+    now: () => new Date(clock.ms),
+  });
+
+  it('reports buffer levels, upload state, and drops since the previous heartbeat', async () => {
+    const clock = { ms: T0 };
+    const d = heartbeatDeps(clock);
+    await d.buffer.append([event(1)]);
+    const state = {
+      ...newDaemonState(),
+      upload: UploadState.BackingOff,
+      lastSuccessAt: '2026-12-06T11:55:00.000Z',
+      dropped: 2,
+    };
+
+    await emitHeartbeat(d, state);
+    clock.ms = T0 + 300_000;
+    await emitHeartbeat(d, state);
+
+    const [, first, second] = await d.buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 });
+    expect(first).toMatchObject({
+      event_type: EventType.DaemonHeartbeat,
+      occurred_at: '2026-12-06T12:00:00.000Z',
+      source: { ide: 'claude-code' },
+      device: { device_id: 'dev_HEARTBEAT' },
+      ext: { fwcoach: { source_ide: 'fwcoach' } },
+      data: {
+        buffer: {
+          events: 1,
+          bytes: Buffer.byteLength(JSON.stringify(event(1))),
+          max_bytes: 1_000_000,
+          evicted: 0,
+        },
+        dropped: 2,
+        upload: { last_success_at: '2026-12-06T11:55:00.000Z', state: 'backing_off' },
+        credential: { expires_at: '2026-12-31T00:00:00.000Z' },
+      },
+    });
+    expect(second?.data).toMatchObject({ dropped: 0, buffer: { events: 2 } });
+  });
+
+  it('rebuilds the same heartbeat ID within one interval, so a restart cannot double it', async () => {
+    const clock = { ms: T0 + 10_000 };
+    const d = heartbeatDeps(clock);
+
+    await emitHeartbeat(d, newDaemonState());
+    clock.ms = T0 + 290_000;
+    await emitHeartbeat(d, newDaemonState());
+    clock.ms = T0 + 300_000;
+    await emitHeartbeat(d, newDaemonState());
+
+    expect((await d.buffer.stats()).events).toBe(2);
   });
 });
