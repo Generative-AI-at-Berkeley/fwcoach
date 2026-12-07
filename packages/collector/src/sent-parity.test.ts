@@ -1,42 +1,59 @@
 import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  collectOnce,
-  CollectorConfig,
-  createLogger,
-  DiskBuffer,
-  dryRun,
-  FileCursorStore,
-  flushOnce,
-  formatMessages,
-  HttpUploader,
-  recordSent,
-  SentLog,
-  StaticCredentialProvider,
-  type DaemonDeps,
-  type HarnessAdapter,
-  type Observation,
-} from '@fwcoach/collector';
-import { EventType, Harness } from '@fwcoach/contracts';
+  decodeBatch,
+  type DeliveryMessage,
+  EventType,
+  Harness,
+  OtlpLogsRequest,
+} from '@fwcoach/contracts';
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { buildApp } from './app.js';
-import { MemoryEventStore } from './store/memory-store.js';
+import type { HarnessAdapter, Observation } from './adapters/types.js';
+import { StaticCredentialProvider } from './auth/credential-provider.js';
+import { DiskBuffer } from './buffer/disk-buffer.js';
+import { CollectorConfig } from './config.js';
+import { FileCursorStore } from './cursors.js';
+import { collectOnce, flushOnce, type DaemonDeps } from './daemon.js';
+import { dryRun } from './dry-run.js';
+import { createLogger } from './logger.js';
+import { formatMessages, recordSent, SentLog } from './sent-log.js';
+import { HttpUploader } from './upload/uploader.js';
 
 /**
  * Issue 10, AC5: `--dry-run` output and `fwcoach show` match what ingest
- * stored, field for field. The collector cannot import services, so the
- * check lives here, with the collector's own functions on one side and this
- * mock's store on the other.
+ * stored, field for field. The collector cannot import services, so this
+ * stub stores what ingest-mock's POST /v1/logs stores: the body parsed with
+ * `OtlpLogsRequest`, then the messages `decodeBatch` accepts, both from
+ * contracts. It skips the mock's auth and occurred_at window, which decide
+ * whether a message is kept, not what it holds.
  */
-const store = new MemoryEventStore();
-const app = buildApp({ store, logger: false });
-await app.listen({ port: 0, host: '127.0.0.1' });
-afterAll(() => app.close());
-const ingestUrl = `http://127.0.0.1:${String((app.server.address() as AddressInfo).port)}`;
+const stored = new Map<string, DeliveryMessage>();
+const server = createServer((req, res) => {
+  let body = '';
+  req.setEncoding('utf8');
+  req.on('data', (chunk: string) => (body += chunk));
+  req.on('end', () => {
+    for (const r of decodeBatch(OtlpLogsRequest.parse(JSON.parse(body)))) {
+      if (r.ok) stored.set(r.message.msg_id, r.message);
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+  });
+});
+await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+afterAll(
+  () =>
+    new Promise<void>((done) => {
+      server.close(() => {
+        done();
+      });
+    }),
+);
+const ingestUrl = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
 
 const silent = createLogger('silent');
 const agentVersion = '0.1.0';
@@ -92,12 +109,12 @@ async function runOnce(adapters: HarnessAdapter[], sentAt: Date): Promise<void> 
   }
 }
 
-describe('collector output against what ingest-mock stored', () => {
+describe('collector output against what ingest stored', () => {
   it('dry run, show and the stored messages agree field for field', async () => {
     const firstPass = new Date('2026-12-01T10:00:00Z');
     const secondPass = new Date('2026-12-04T10:00:00Z');
     await runOnce([adapter([observation(0)])], firstPass);
-    const storedBefore = new Set(store.messages.keys());
+    const storedBefore = new Set(stored.keys());
     // A new session, one the content policy drops, and another new one.
     const adapters = [
       adapter([observation(0), observation(1), observation(2, { prompt: 'x' }), observation(3)]),
@@ -112,11 +129,11 @@ describe('collector output against what ingest-mock stored', () => {
     await runOnce(adapters, secondPass);
     const printedByShow = formatMessages(new SentLog(stateDir).read(secondPass));
 
-    const stored = [...store.messages.values()].filter((m) => !storedBefore.has(m.msg_id));
-    expect(stored).toHaveLength(2);
+    const storedNow = [...stored.values()].filter((m) => !storedBefore.has(m.msg_id));
+    expect(storedNow).toHaveLength(2);
     expect(printedByShow).toBe(printedByDryRun);
     expect(printedByDryRun.split('\n').map((line) => JSON.parse(line) as unknown)).toStrictEqual(
-      stored,
+      storedNow,
     );
   });
 });

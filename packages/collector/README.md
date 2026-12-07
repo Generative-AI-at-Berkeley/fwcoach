@@ -17,6 +17,13 @@ fwcoach run --dry-run      # what the next pass would send
 fwcoach show --last 24h    # what was sent, up to 7 days back (30m, 24h, 7d)
 ```
 
+From a checkout, with the root `.env` loaded:
+
+```sh
+pnpm --filter @fwcoach/collector dry-run
+pnpm --filter @fwcoach/collector show --last 24h
+```
+
 `fwcoach run --dry-run` prints what `fwcoach run --once` would send now:
 events still waiting in the buffer, then events the adapters find past their
 saved cursors, after the content policy. It sends nothing and writes nothing,
