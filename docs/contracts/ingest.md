@@ -68,7 +68,7 @@ invention. The real pipeline's paths are configuration.
 | Event store down           | 503 with `Retry-After`, nothing stored          | Keep the batch, wait at least that long, jitter    |
 | `occurred_at` out of range | Record rejected (13 months back to 1 day ahead) | Drop it. Check the device clock                    |
 | 5xx or network error       | n/a                                             | Keep the batch, exponential backoff with jitter    |
-| 401                        | n/a                                             | Rotate, else register again; retry with backoff    |
+| 401                        | n/a                                             | Refresh the credential once, then stop and report  |
 | Buffer full on the device  | n/a                                             | Evict oldest, count evictions in daemon_heartbeat  |
 
 ## Open questions for Freshworks
