@@ -24,11 +24,7 @@ import {
   StaticCredentialProvider,
   type CredentialProvider,
 } from './auth/credential-provider.js';
-import {
-  JamfCredentialProvider,
-  REGISTER_PATH,
-  ROTATE_PATH,
-} from './auth/jamf-credential-provider.js';
+import { JamfCredentialProvider } from './auth/jamf-credential-provider.js';
 import { DiskBuffer } from './buffer/disk-buffer.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { CURSOR_FILE, FileCursorStore } from './cursors.js';
@@ -77,6 +73,8 @@ function deps(adapters: HarnessAdapter[]): DaemonDeps {
       bufferMaxBytes: 1_000_000,
       contentLevel: 'L1',
       logLevel: 'silent',
+      registerPath: '/v1/devices/register',
+      rotatePath: '/v1/devices/credential',
     },
     adapters,
     buffer: new MemoryBuffer(1_000_000),
@@ -149,6 +147,8 @@ const event = (n: number, msg = 'session started'): TelemetryEvent => ({
 
 const silent = pino({ level: 'silent' });
 const T0 = Date.parse('2026-12-06T12:00:00.000Z');
+const REGISTER_PATH = '/v1/devices/register';
+const ROTATE_PATH = '/v1/devices/credential';
 const live = () => new AbortController().signal;
 
 type Handler = (events: TelemetryEvent[], res: ServerResponse, path: string) => void;
@@ -466,7 +466,7 @@ describe('flushOnce', () => {
     expect(state.retryAt).toBe(T0 + 900_000);
   });
 
-  it('keeps the batch and reports unauthorized when a re-registered credential is refused', async () => {
+  it('keeps the batch and backs off without registering again when a new credential is refused', async () => {
     const exp = Math.floor(Date.now() / 1000) + 86_400;
     const jwt = `h.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.s`;
     // Registration succeeds, but uploads and rotation are refused.
@@ -479,6 +479,8 @@ describe('flushOnce', () => {
     writeFileSync(join(stateDir, 'registration'), 'synthetic-registration');
     const credentials = new JamfCredentialProvider({
       baseUrl: server.url,
+      registerPath: REGISTER_PATH,
+      rotatePath: ROTATE_PATH,
       registrationCredentialPath: join(stateDir, 'registration'),
       stateDir,
       logger: silent,
@@ -487,22 +489,20 @@ describe('flushOnce', () => {
     await d.buffer.append([event(1)]);
 
     await flushOnce(d, live(), state);
-    expect(state.upload).toBe(UploadState.Unauthorized);
-    clock.ms = T0 + 150_000;
+    expect(state.upload).toBe(UploadState.BackingOff);
+    clock.ms = state.retryAt;
     await flushOnce(d, live(), state);
 
-    // Each attempt: upload, refused; rotate, refused; register; upload, refused.
+    // The device registered moments ago, so a refusal waits out the register
+    // cooldown instead of minting another device_id each attempt. First:
+    // upload, refused; rotate, refused. Then only the rotation is retried.
     expect(server.requests.map((r) => r.path)).toEqual([
       REGISTER_PATH,
       OTLP_LOGS_PATH,
       ROTATE_PATH,
-      REGISTER_PATH,
-      OTLP_LOGS_PATH,
-      OTLP_LOGS_PATH,
       ROTATE_PATH,
-      REGISTER_PATH,
-      OTLP_LOGS_PATH,
     ]);
+    expect(state.upload).toBe(UploadState.BackingOff);
     expect(await buffered(d)).toBe(1);
   });
 

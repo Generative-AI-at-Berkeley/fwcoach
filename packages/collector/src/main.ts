@@ -126,6 +126,8 @@ async function main(argv: string[]): Promise<number> {
       ? null
       : new JamfCredentialProvider({
           baseUrl: config.ingestUrl,
+          registerPath: config.registerPath,
+          rotatePath: config.rotatePath,
           registrationCredentialPath: config.registrationCredentialPath,
           stateDir: config.stateDir,
           logger,

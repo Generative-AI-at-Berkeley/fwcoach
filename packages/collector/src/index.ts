@@ -13,7 +13,10 @@ export { DiskBuffer } from './buffer/disk-buffer.js';
 export { MemoryBuffer } from './buffer/memory-buffer.js';
 export type { CredentialProvider, DeviceCredential } from './auth/credential-provider.js';
 export { StaticCredentialProvider } from './auth/credential-provider.js';
-export { JamfCredentialProvider } from './auth/jamf-credential-provider.js';
+export {
+  JamfCredentialProvider,
+  RegistrationCooldownError,
+} from './auth/jamf-credential-provider.js';
 export { CollectorConfig, loadConfig } from './config.js';
 export { createLogger, type Logger } from './logger.js';
 export { collectOnce, flushOnce, runDaemon, type CollectStats, type DaemonDeps } from './daemon.js';

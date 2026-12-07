@@ -31,6 +31,13 @@ export const CollectorConfig = z.object({
    */
   registrationCredentialPath: z.string().min(1).optional(),
   /**
+   * Device registration and rotation paths, relative to ingestUrl. The
+   * defaults are ingest-mock's, which we made up. The real pipeline's paths
+   * arrive as configuration (docs/contracts/ingest.md).
+   */
+  registerPath: z.string().min(1).default('/v1/devices/register'),
+  rotatePath: z.string().min(1).default('/v1/devices/credential'),
+  /**
    * Bearer token for ingest-mock in local development. Used only when no
    * registration credential is configured.
    */
@@ -47,6 +54,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollectorConfi
     contentLevel: env['FWCOACH_CONTENT_LEVEL'],
     logLevel: env['FWCOACH_LOG_LEVEL'],
     registrationCredentialPath: env['FWCOACH_REGISTRATION_CREDENTIAL_PATH'],
+    registerPath: env['FWCOACH_REGISTER_PATH'],
+    rotatePath: env['FWCOACH_ROTATE_PATH'],
     devToken: env['FWCOACH_DEV_TOKEN'],
   });
   if (!parsed.success) {

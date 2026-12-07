@@ -18,11 +18,12 @@ import {
   DEVICE_FILE,
   JamfCredentialProvider,
   readDeviceId,
-  REGISTER_PATH,
-  ROTATE_PATH,
+  RegistrationCooldownError,
 } from './jamf-credential-provider.js';
 
 const DAY = 86_400_000;
+const REGISTER_PATH = '/v1/devices/register';
+const ROTATE_PATH = '/v1/devices/credential';
 const start = new Date('2026-12-06T00:00:00Z');
 
 /** An unsigned JWT expiring `lifetimeMs` after `issued`. The collector never checks signatures. */
@@ -58,6 +59,7 @@ async function pipeline(answers: Record<string, { status: number; body?: unknown
 function setup(
   baseUrl: string,
   clock: { now: Date },
+  paths = { registerPath: REGISTER_PATH, rotatePath: ROTATE_PATH },
   stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-auth-')),
 ) {
   const registrationCredentialPath = join(stateDir, '..', `jamf-${String(Math.random())}`);
@@ -65,6 +67,7 @@ function setup(
   const make = () =>
     new JamfCredentialProvider({
       baseUrl,
+      ...paths,
       registrationCredentialPath,
       stateDir,
       logger: createLogger('silent'),
@@ -136,10 +139,10 @@ describe('JamfCredentialProvider', () => {
     expect((await provider.current()).token).toBe(first);
   });
 
-  it('registers again after a 401 when rotation is refused too', async () => {
+  it('registers again after a 401 when rotation is refused too, once the cooldown has passed', async () => {
     const clock = { now: start };
-    const first = jwt('first', start, DAY);
-    const fresh = jwt('fresh', start, DAY);
+    const first = jwt('first', start, 2 * DAY);
+    const fresh = jwt('fresh', start, 2 * DAY);
     const { url } = await pipeline({
       [REGISTER_PATH]: [registered(first), registered(fresh)],
       [ROTATE_PATH]: [{ status: 401 }],
@@ -147,8 +150,30 @@ describe('JamfCredentialProvider', () => {
     const provider = setup(url, clock).make();
     await provider.current();
 
+    clock.now = new Date(start.getTime() + DAY);
     await provider.invalidate();
     expect((await provider.current()).token).toBe(fresh);
+  });
+
+  it('does not register again within a day of registering, even after a restart', async () => {
+    const clock = { now: start };
+    const first = jwt('first', start, 2 * DAY);
+    const { url, calls } = await pipeline({
+      [REGISTER_PATH]: [registered(first), registered(jwt('fresh', start, 2 * DAY))],
+      [ROTATE_PATH]: [{ status: 401 }, { status: 401 }],
+    });
+    const { make } = setup(url, clock);
+    const provider = make();
+    await provider.current();
+
+    clock.now = new Date(start.getTime() + DAY - 1);
+    await provider.invalidate();
+    await expect(provider.current()).rejects.toBeInstanceOf(RegistrationCooldownError);
+
+    const restarted = make();
+    await restarted.invalidate();
+    await expect(restarted.current()).rejects.toBeInstanceOf(RegistrationCooldownError);
+    expect(calls.filter((c) => c.path === REGISTER_PATH)).toHaveLength(1);
   });
 
   it('moves an unreadable device file aside and registers again', async () => {
@@ -180,12 +205,35 @@ describe('JamfCredentialProvider', () => {
         device_id: 'dev_SYNTHETIC0001',
         credential: jwt('expired', issued, DAY),
         received_at: issued.toISOString(),
+        registered_at: issued.toISOString(),
       }),
     );
 
     const provider = make();
     expect((await provider.current()).token).toBe(fresh);
     expect(await provider.deviceId()).toBe('dev_SYNTHETIC0002');
+  });
+
+  it('returns the stored device ID without the network, even when the credential has expired', async () => {
+    const clock = { now: start };
+    const issued = new Date(start.getTime() - 2 * DAY);
+    const { url, calls } = await pipeline({});
+    const { stateDir, make } = setup(url, clock);
+    writeFileSync(
+      join(stateDir, DEVICE_FILE),
+      JSON.stringify({
+        device_id: 'dev_SYNTHETIC0001',
+        credential: jwt('expired', issued, DAY),
+        received_at: issued.toISOString(),
+        registered_at: issued.toISOString(),
+      }),
+    );
+
+    const provider = make();
+    expect(await provider.deviceId()).toBe('dev_SYNTHETIC0001');
+    await provider.invalidate();
+    expect(await provider.deviceId()).toBe('dev_SYNTHETIC0001');
+    expect(calls).toEqual([]);
   });
 
   it('registers once when called concurrently on first run', async () => {
@@ -249,6 +297,24 @@ describe('JamfCredentialProvider', () => {
       ]);
     },
   );
+
+  it('uses the configured register and rotate paths', async () => {
+    const clock = { now: start };
+    const first = jwt('first', start, DAY);
+    const { url, calls } = await pipeline({
+      '/devices/enroll': [registered(first)],
+      '/devices/renew': [{ status: 200, body: { credential: jwt('second', start, DAY) } }],
+    });
+    const provider = setup(url, clock, {
+      registerPath: '/devices/enroll',
+      rotatePath: '/devices/renew',
+    }).make();
+    await provider.current();
+    clock.now = new Date(start.getTime() + 0.95 * DAY);
+    await provider.current();
+
+    expect(calls.map((c) => c.path)).toEqual(['/devices/enroll', '/devices/renew']);
+  });
 
   it('writes device.json at mode 0600 even when a leftover temp file is 0644', async () => {
     const clock = { now: start };
