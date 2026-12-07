@@ -77,8 +77,13 @@ export function findContent(value: unknown, at = '$'): string[] {
   ]);
 }
 
+/**
+ * `withheld` lists the table paths whose value had the wrong shape and went
+ * out as a placeholder. Paths only, never values, so it is safe to count or log.
+ */
 export type PolicyResult =
-  { action: 'send'; event: TelemetryEvent } | { action: 'drop'; reason: string };
+  | { action: 'send'; event: TelemetryEvent; withheld: string[] }
+  | { action: 'drop'; reason: string };
 
 /**
  * Last check before an event enters the buffer. Rebuilds the event from its
@@ -104,5 +109,5 @@ export function applyPolicy(
       return { action: 'drop', reason: `content present at ${found.join(', ')}` };
     }
   }
-  return { action: 'send', event: allowed.event };
+  return { action: 'send', event: allowed.event, withheld: allowed.withheld };
 }

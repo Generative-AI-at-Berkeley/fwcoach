@@ -1,11 +1,19 @@
-import { EventType, type TelemetryEvent } from '@fwcoach/contracts';
+import {
+  EventType,
+  Harness,
+  SCHEMA_NAME,
+  SCHEMA_VERSION,
+  type TelemetryEvent,
+} from '@fwcoach/contracts';
+import { z } from 'zod';
 
 /**
  * ADR 0015: per event type, every field that may leave the device. A field
  * not in its table is removed, at any depth, including inside `data` and
- * `ext`. A field that is in the table must also have the shape its rule
- * expects, so an adapter that maps prompt text, a path or file contents into
- * an allowed field gets the event dropped, not sent.
+ * `ext`. A string field that is in the table must also have the shape its
+ * rule expects. If an adapter maps prompt text, a path or file contents into
+ * one, that value is replaced with a placeholder and the rest of the event
+ * is still sent. The result lists the table paths replaced, never the values.
  *
  * The tables live in the collector, not in packages/contracts, although
  * `fwcoach show` and the backend may want them: they are the device's
@@ -15,12 +23,15 @@ import { EventType, type TelemetryEvent } from '@fwcoach/contracts';
  * its row with the field.
  */
 
-/** What goes out in place of a name the level or the catalog does not allow. */
-const NamePlaceholder = {
+/** What goes out in place of a value the level, the catalog or its shape does not allow. */
+const Placeholder = {
   /** L1, a skill, command or subagent name that is not in the catalog. */
   Custom: 'custom',
-  /** L0, any name the contract requires a string for. */
+  /** Any other string: a name at L0, or a value with the wrong shape. */
   Withheld: 'withheld',
+  // The contract requires these shapes, so the placeholder must have them too.
+  Timestamp: '1970-01-01T00:00:00.000Z',
+  EventId: '00000000-0000-0000-0000-000000000000',
 } as const;
 
 /**
@@ -39,19 +50,31 @@ export interface AllowlistScope {
   knownNames: ReadonlySet<string>;
 }
 
-export type AllowlistResult = { ok: true; event: TelemetryEvent } | { ok: false; reason: string };
+export type AllowlistResult =
+  { ok: true; event: TelemetryEvent; withheld: string[] } | { ok: false; reason: string };
+
+interface Ctx extends AllowlistScope {
+  /** Table paths whose value was replaced with a placeholder. */
+  withheld: string[];
+}
 
 const OMIT = Symbol('omit');
 
-// The reason only ever names a table path, never a key or value from the
-// event, because the daemon logs it.
+// For the types the contract already enforces (number, boolean, object,
+// list), which a parsed event cannot get wrong. The reason only ever names a
+// table path, never a key or value from the event, because the daemon logs it.
 class Disallowed extends Error {}
 
 function reject(at: string, shape: string): never {
   throw new Disallowed(`${at} is not ${shape}`);
 }
 
-type Rule = (value: unknown, scope: AllowlistScope, at: string) => unknown;
+type Rule = (value: unknown, ctx: Ctx, at: string) => unknown;
+
+function withhold(ctx: Ctx, at: string, placeholder: unknown): unknown {
+  ctx.withheld.push(at);
+  return placeholder;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -60,15 +83,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // Identifiers, versions, model names and categories. No whitespace, so no
 // prose or file contents. No slashes or `~`, so no paths.
 const TOKEN = /^[\w.:#@+[\]-]{1,128}$/;
-const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const TIMESTAMP = z.iso.datetime({ offset: true });
+const UUID = z.uuid();
+const harnesses = new Set<string>(Object.values(Harness));
 
 const num: Rule = (v, _s, at) =>
   typeof v === 'number' && Number.isFinite(v) ? v : reject(at, 'a number');
 const bool: Rule = (v, _s, at) => (typeof v === 'boolean' ? v : reject(at, 'a boolean'));
-const token: Rule = (v, _s, at) =>
-  typeof v === 'string' && TOKEN.test(v) ? v : reject(at, 'a short identifier');
-const timestamp: Rule = (v, _s, at) =>
-  typeof v === 'string' && TIMESTAMP.test(v) ? v : reject(at, 'a timestamp');
+const token: Rule = (v, s, at) =>
+  typeof v === 'string' && TOKEN.test(v) ? v : withhold(s, at, Placeholder.Withheld);
+const timestamp: Rule = (v, s, at) =>
+  TIMESTAMP.safeParse(v).success ? v : withhold(s, at, Placeholder.Timestamp);
+const eventId: Rule = (v, s, at) =>
+  UUID.safeParse(v).success ? v : withhold(s, at, Placeholder.EventId);
+// Optional, and an enum, so an unknown value is left out.
+const harness: Rule = (v, s, at) =>
+  typeof v === 'string' && harnesses.has(v) ? v : withhold(s, at, OMIT);
 
 function nullable(rule: Rule): Rule {
   return (v, s, at) => (v === null ? null : rule(v, s, at));
@@ -101,18 +131,19 @@ function list(rule: Rule): Rule {
 const structured: Rule = (v, s, at) => {
   if (Array.isArray(v)) return v.map((x) => structured(x, s, `${at}[]`));
   if (isRecord(v)) {
-    return Object.fromEntries(
-      Object.entries(v).map(([key, x]) => [
-        TOKEN.test(key) ? key : reject(`${at}.*`, 'an identifier key'),
-        structured(x, s, `${at}.*`),
-      ]),
-    );
+    // A key is not a value, so one with the wrong shape is left out, not replaced.
+    const out: Record<string, unknown> = {};
+    for (const [key, x] of Object.entries(v)) {
+      if (TOKEN.test(key)) out[key] = structured(x, s, `${at}.*`);
+      else withhold(s, `${at}.*`, OMIT);
+    }
+    return out;
   }
   if (v === null || typeof v === 'boolean') return v;
   return typeof v === 'number' ? num(v, s, at) : token(v, s, at);
 };
 
-const toolName: Rule = (v, s, at) => (s.names ? token(v, s, at) : NamePlaceholder.Withheld);
+const toolName: Rule = (v, s, at) => (s.names ? token(v, s, at) : Placeholder.Withheld);
 
 const failureType: Rule = (v, s) => {
   if (!s.names) return OMIT;
@@ -139,7 +170,7 @@ const artifact: Rule = (v, s, at) => {
   }
   return {
     ...(artifactKind(v, s, at) as object),
-    name: s.names ? NamePlaceholder.Custom : NamePlaceholder.Withheld,
+    name: s.names ? Placeholder.Custom : Placeholder.Withheld,
   };
 };
 
@@ -221,9 +252,9 @@ const nullableToken = nullable(token);
 
 function envelope(type: EventType, data: Rule): Rule {
   return object({
-    schema: token,
-    schema_version: token,
-    event_id: token,
+    schema: constant(SCHEMA_NAME),
+    schema_version: constant(SCHEMA_VERSION),
+    event_id: eventId,
     event_type: token,
     occurred_at: timestamp,
     sent_at: timestamp,
@@ -260,7 +291,7 @@ function envelope(type: EventType, data: Rule): Rule {
     data,
     ext: object({
       fwcoach: object({
-        harness: token,
+        harness,
         parent_session_id: token,
         is_subagent: bool,
         subagent_id: token,
@@ -276,8 +307,10 @@ const TABLES = Object.fromEntries(
 
 /** Rebuilds the event from its type's table. Nothing is copied that the table does not list. */
 export function allowlist(event: TelemetryEvent, scope: AllowlistScope): AllowlistResult {
+  const ctx: Ctx = { ...scope, withheld: [] };
   try {
-    return { ok: true, event: TABLES[event.event_type](event, scope, '$') as TelemetryEvent };
+    const kept = TABLES[event.event_type](event, ctx, '$') as TelemetryEvent;
+    return { ok: true, event: kept, withheld: ctx.withheld };
   } catch (error) {
     if (error instanceof Disallowed) return { ok: false, reason: error.message };
     throw error;

@@ -235,24 +235,28 @@ describe('applyPolicy allowlist (ADR 0015)', () => {
     expect(sent(withCredits(), 'L0').ext).toEqual(CREDITS_EXT);
   });
 
-  it('drops an event with text in an allowed field, and does not echo it', () => {
+  it('withholds text in an allowed field, sends the rest, and reports only the path', () => {
     const event = fixture('sessionEnd');
     const leaky = {
       ...event,
       model: { ...event.model, name: 'please summarise the merger memo' },
     } as TelemetryEvent;
     const result = applyPolicy(leaky, 'L1');
-    expect(result.action).toBe('drop');
+    expect(result).toMatchObject({
+      action: 'send',
+      event: { model: { name: 'withheld' }, data: event.data },
+      withheld: ['$.model.name'],
+    });
     expect(JSON.stringify(result)).not.toContain('merger');
   });
 
-  it('drops an event with a path as a tool name', () => {
+  it('withholds a path sent as a tool name', () => {
     const event = fixture('tool_failed');
     const leaky = {
       ...event,
       data: { tool: { name: '/Users/someone/bin/tool' } },
     } as TelemetryEvent;
-    expect(applyPolicy(leaky, 'L1').action).toBe('drop');
+    expect(sent(leaky, 'L1').data).toEqual({ tool: { name: 'withheld' } });
   });
 
   it('removes pdlc keys and data for the pdlc types until they have tables', () => {
@@ -267,12 +271,16 @@ describe('applyPolicy pass-through types', () => {
   });
 
   it.each([
-    ['prompt text', { reason: 'user asked to refactor billing' }],
-    ['a path', { last_file: '/Users/someone/app/main.ts' }],
-    ['file contents', { sample: 'const x = 1;\nexport default x;' }],
-    ['a content key', { command: 'ls' }],
-  ])('drops a heartbeat that carries %s', (_what, data) => {
-    expect(applyPolicy(heartbeat(data), 'L1').action).toBe('drop');
+    ['prompt text', 'user asked to refactor billing'],
+    ['a path', '/Users/someone/app/main.ts'],
+    ['file contents', 'const x = 1;\nexport default x;'],
+  ])('withholds %s in heartbeat data and sends the rest', (_what, leak) => {
+    const out = sent(heartbeat({ dropped: 1, detail: leak }), 'L1');
+    expect(out.data).toEqual({ dropped: 1, detail: 'withheld' });
+  });
+
+  it('drops a heartbeat that carries a content key', () => {
+    expect(applyPolicy(heartbeat({ command: 'ls' }), 'L1').action).toBe('drop');
   });
 });
 
@@ -322,18 +330,29 @@ function injectKeys(value: unknown, rand: () => number): unknown {
   return out;
 }
 
+type Path = (string | number)[];
+
 /**
  * Replaces string leaves, except the type the policy dispatches on, with a
- * leak. Rarely enough that some events keep every identifier intact.
+ * leak, and records where in `hits`.
  */
-function injectValues(value: unknown, rand: () => number, key = ''): unknown {
+function injectValues(value: unknown, rand: () => number, hits: Path[], at: Path = []): unknown {
   if (typeof value === 'string') {
-    return key !== 'event_type' && rand() < 0.1 ? pick(rand, LEAKS) : value;
+    if (at.at(-1) === 'event_type' || rand() >= 0.3) return value;
+    hits.push(at);
+    return pick(rand, LEAKS);
   }
-  if (Array.isArray(value)) return value.map((v) => injectValues(v, rand));
+  if (Array.isArray(value)) return value.map((v, i) => injectValues(v, rand, hits, [...at, i]));
   if (value === null || typeof value !== 'object') return value;
   return Object.fromEntries(
-    Object.entries(value).map(([k, child]) => [k, injectValues(child, rand, k)]),
+    Object.entries(value).map(([k, child]) => [k, injectValues(child, rand, hits, [...at, k])]),
+  );
+}
+
+function valueAt(value: unknown, path: Path): unknown {
+  return path.reduce<unknown>(
+    (node, step) => (node !== null && typeof node === 'object' ? (node as never)[step] : undefined),
+    value,
   );
 }
 
@@ -377,6 +396,17 @@ function fuzzCase(seed: number) {
   return { rand, level, knownNames, clean };
 }
 
+// What the policy may put where a value was: ADR 0015 placeholders, and the
+// fixed values the contract requires for timestamps, event IDs and the version.
+const PLACEHOLDERS = [
+  'withheld',
+  'custom',
+  'other',
+  '1970-01-01T00:00:00.000Z',
+  '00000000-0000-0000-0000-000000000000',
+  '2.0',
+];
+
 const SEEDS = Array.from({ length: 400 }, (_, i) => i + 1);
 
 describe('applyPolicy fuzz', () => {
@@ -403,18 +433,23 @@ describe('applyPolicy fuzz', () => {
     }
   });
 
-  it('never sends prompt text, paths or file contents put in allowed fields', () => {
-    const outcomes = { send: 0, drop: 0 };
+  it('sends a placeholder, never prompt text, paths or file contents, from allowed fields', () => {
     for (const seed of SEEDS) {
       const { rand, level, knownNames, clean } = fuzzCase(seed);
-      const input = injectValues(injectKeys(clean, rand), rand) as TelemetryEvent;
+      const hits: Path[] = [];
+      const input = injectValues(injectKeys(clean, rand), rand, hits) as TelemetryEvent;
       const result = applyPolicy(input, level, knownNames);
-      outcomes[result.action]++;
+      expect(result, `seed ${seed}`).toMatchObject({ action: 'send' });
+      const out = result.action === 'send' ? result.event : null;
       expect(JSON.stringify(result), `seed ${seed}`).not.toContain(MARKER);
+      expect(() => TelemetryEvent.parse(out), `seed ${seed}`).not.toThrow();
+      // Each leak is gone with its key, or replaced by a fixed value.
+      const replacements = [...PLACEHOLDERS, undefined, null, clean.event_type, clean.schema];
+      expect(
+        hits.map((path) => valueAt(out, path)).filter((v) => !replacements.includes(v as never)),
+        `seed ${seed}`,
+      ).toEqual([]);
     }
-    // Both paths ran: some events were cleaned and sent, some refused.
-    expect(outcomes.send).toBeGreaterThan(0);
-    expect(outcomes.drop).toBeGreaterThan(0);
   });
 
   // Heartbeat keys pass through, so a marker-named key with a number may
@@ -423,7 +458,7 @@ describe('applyPolicy fuzz', () => {
     for (const seed of SEEDS) {
       const rand = mulberry32(seed);
       const level = pick(rand, ['L0', 'L1'] as const);
-      const input = injectValues(injectKeys(heartbeat(HEARTBEAT_DATA), rand), rand);
+      const input = injectValues(injectKeys(heartbeat(HEARTBEAT_DATA), rand), rand, []);
       const result = applyPolicy(input as TelemetryEvent, level);
       const out = result.action === 'send' ? result.event : null;
       expect(
