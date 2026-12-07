@@ -5,10 +5,12 @@ import {
   closeDb,
   DAY,
   query,
+  replayContaminated,
   replayDay,
   SEED,
   syntheticOrg,
   waitForStack,
+  type ContaminatedUpload,
   type DeviceUpload,
 } from './runner.js';
 
@@ -55,12 +57,17 @@ function contentIn(value: unknown, at = '$', key = ''): string[] {
 let org: readonly SyntheticPerson[];
 let traffic: DayTraffic;
 let uploads: DeviceUpload[];
+let contaminated: ContaminatedUpload;
 
 beforeAll(async () => {
   await waitForStack();
   org = syntheticOrg();
   traffic = generateDay(org, DAY, SEED);
   uploads = await replayDay(traffic);
+  const [first] = traffic.devices;
+  if (first === undefined)
+    throw new Error('generateDay returned no devices. Check syntheticOrg().');
+  contaminated = await replayContaminated(first);
 }, 180_000);
 afterAll(closeDb);
 
@@ -100,7 +107,13 @@ describe('end to end', () => {
         'select msg_id, payload from app.event',
       );
       const replayed = traffic.devices.flatMap((d) => d.events);
+      const stored = new Set(rows.map((r) => r.msg_id));
 
+      // Events built from observations that carried prompt text, paths and
+      // unlisted keys, so the scan below has something it could catch.
+      expect(contaminated.uploaded.length).toBeGreaterThan(0);
+      expect(new Set(contaminated.outcomes.map((o) => o.kind))).toEqual(new Set(['accepted']));
+      expect(contaminated.uploaded.filter((id) => !stored.has(id))).toEqual([]);
       expect(rows.length).toBeGreaterThanOrEqual(new Set(replayed.map((e) => e.event_id)).size);
       expect(rows.flatMap((r) => contentIn(r.payload).map((at) => `${r.msg_id} ${at}`))).toEqual(
         [],

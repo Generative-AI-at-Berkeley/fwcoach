@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   applyPolicy,
+  collectOnce,
   CollectorConfig,
   createLogger,
   DiskBuffer,
@@ -18,9 +19,11 @@ import {
   StaticCredentialProvider,
   type ContentLevel,
   type DaemonDeps,
+  type HarnessAdapter,
+  type Observation,
   type UploadOutcome,
 } from '@fwcoach/collector';
-import type { TelemetryEvent } from '@fwcoach/contracts';
+import { Harness, type TelemetryEvent } from '@fwcoach/contracts';
 import {
   generateOrg,
   type DayTraffic,
@@ -119,11 +122,96 @@ export interface DeviceUpload {
  */
 export async function replayDay(traffic: DayTraffic): Promise<DeviceUpload[]> {
   const uploads: DeviceUpload[] = [];
-  for (const device of traffic.devices) uploads.push(await replayDevice(device));
+  for (const device of traffic.devices) {
+    const { outcomes } = await replayDevice(device, (deps) =>
+      deps.buffer.append(device.events.map((event) => allowed(event, deps.config.contentLevel))),
+    );
+    uploads.push({ employeeId: device.employeeId, deviceId: device.deviceId, outcomes });
+  }
   return uploads;
 }
 
-async function replayDevice(device: DeviceTraffic): Promise<DeviceUpload> {
+/** What the contaminated replay sent. */
+export interface ContaminatedUpload {
+  deviceId: string;
+  /** IDs of the events ingest accepted, after the policy cleaned them. */
+  uploaded: string[];
+  /** Observations normalize or the policy refused outright. */
+  dropped: number;
+  outcomes: UploadOutcome[];
+}
+
+/** What must never reach ingest. Synthetic: no real prompt or home folder. */
+const PROMPT_TEXT = 'Please refactor the billing service and do not tell anyone';
+const FILE_PATH = '/Users/synthetic-engineer/src/billing/service.ts';
+
+/**
+ * Replays a device's day as adapter observations with prompt text, file paths
+ * and keys no allowlist lists injected at every depth, through collectOnce
+ * (normalize, then the content policy, then the buffer) and flushOnce, as the
+ * daemon runs them. Whatever survives lands in Postgres for the privacy scan.
+ * The events get new IDs, so ingest does not drop them as duplicates of the
+ * clean replay.
+ */
+export async function replayContaminated(device: DeviceTraffic): Promise<ContaminatedUpload> {
+  const adapter: HarnessAdapter = {
+    harness: Harness.ClaudeCode,
+    detect: () => Promise.resolve({ installed: true, formats: ['e2e'], warnings: [] }),
+    collect: () => Promise.resolve({ cursor: {}, observations: device.events.map(contaminated) }),
+  };
+  let dropped = 0;
+  const { outcomes, uploaded } = await replayDevice(device, async (deps) => {
+    dropped = (await collectOnce({ ...deps, adapters: [adapter] }, AbortSignal.timeout(60_000)))
+      .dropped;
+  });
+  return { deviceId: device.deviceId, uploaded, dropped, outcomes };
+}
+
+function contaminated(event: TelemetryEvent, n: number): Observation {
+  const observation = withUnlistedKeys({
+    type: event.event_type,
+    occurredAt: event.occurred_at,
+    sourceKey: ['contaminated', event.event_id],
+    msg: event.msg,
+    session: {
+      sessionId: event.session.session_id,
+      conversationId: event.session.conversation_id,
+      promptId: event.session.prompt_id,
+      source: event.session.source,
+    },
+    model: { name: event.model.name, id: event.model.id },
+    repoName: event.repo.name,
+    data: event.data,
+  }) as Observation;
+  // Every third also carries content in keys the policy knows, which it must
+  // drop or replace rather than strip.
+  if (n % 3 !== 0) return observation;
+  return {
+    ...observation,
+    msg: PROMPT_TEXT,
+    data: { ...observation.data, prompt: PROMPT_TEXT, file_path: FILE_PATH },
+  };
+}
+
+/** Adds a key no allowlist lists, holding prompt text and a path, to every object. */
+function withUnlistedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withUnlistedKeys);
+  if (value === null || typeof value !== 'object') return value;
+  return {
+    ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withUnlistedKeys(v)])),
+    unlisted_note: { text: PROMPT_TEXT, cwd: FILE_PATH },
+  };
+}
+
+/**
+ * Gives `device` its own DiskBuffer in a temp dir, lets `fill` put events in
+ * it, and drains it with flushOnce through HttpUploader with the device's
+ * token, as the daemon does. Throws if the buffer does not drain.
+ */
+async function replayDevice(
+  device: DeviceTraffic,
+  fill: (deps: DaemonDeps) => Promise<void>,
+): Promise<{ outcomes: UploadOutcome[]; uploaded: string[] }> {
   const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-e2e-'));
   const collector = CollectorConfig.parse({ ingestUrl: config.ingestUrl, stateDir });
   const buffer = DiskBuffer.open(stateDir, collector.bufferMaxBytes, logger);
@@ -133,6 +221,7 @@ async function replayDevice(device: DeviceTraffic): Promise<DeviceUpload> {
     AGENT_VERSION,
   );
   const outcomes: UploadOutcome[] = [];
+  const uploaded: string[] = [];
   const deps: DaemonDeps = {
     config: collector,
     adapters: [],
@@ -141,6 +230,7 @@ async function replayDevice(device: DeviceTraffic): Promise<DeviceUpload> {
       upload: async (events) => {
         const outcome = await http.upload(events);
         outcomes.push(outcome);
+        if (outcome.kind === 'accepted') uploaded.push(...events.map((e) => e.event_id));
         return outcome;
       },
     },
@@ -153,7 +243,7 @@ async function replayDevice(device: DeviceTraffic): Promise<DeviceUpload> {
     cursors: new Map(),
   };
   try {
-    await buffer.append(device.events.map((event) => allowed(event, collector.contentLevel)));
+    await fill(deps);
     await flushOnce(deps, AbortSignal.timeout(60_000));
     const left = (await buffer.stats()).events;
     if (left > 0) {
@@ -161,7 +251,7 @@ async function replayDevice(device: DeviceTraffic): Promise<DeviceUpload> {
         `${String(left)} events of device ${device.deviceId} are still buffered after the flush, last upload ${outcomes.at(-1)?.kind ?? 'none'}. Check docker compose logs ingest-mock.`,
       );
     }
-    return { employeeId: device.employeeId, deviceId: device.deviceId, outcomes };
+    return { outcomes, uploaded };
   } finally {
     buffer.close();
     rmSync(stateDir, { recursive: true, force: true });
