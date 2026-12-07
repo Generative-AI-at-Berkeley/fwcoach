@@ -232,6 +232,17 @@ function captureLogs(d: DaemonDeps): Record<string, unknown>[] {
 
 const buffered = async (d: DaemonDeps) => (await d.buffer.stats()).events;
 
+/** Flushes `passes` times, one flush interval apart, as runDaemon does. */
+async function flushEveryInterval(
+  { d, clock, state }: ReturnType<typeof flushDeps>,
+  passes: number,
+) {
+  for (let pass = 0; pass < passes; pass++) {
+    await flushOnce(d, live(), state);
+    clock.ms += d.config.flushIntervalSeconds * 1000;
+  }
+}
+
 describe('flushOnce', () => {
   it('drains the buffer in batches until it is empty', async () => {
     const server = await ingest(reply(200));
@@ -351,6 +362,45 @@ describe('flushOnce', () => {
     expect(await buffered(d)).toBe(0);
     expect(state.upload).toBe(UploadState.Ok);
   });
+
+  // "No more 429s than the burst allows": the server lets BURST requests
+  // through back to back, so at most that many may be refused while the
+  // collector learns its pace. Old behaviour hit a 429 on every flush.
+  it('drains 72 hours of backlog at the server pace, with no more 429s than its burst', async () => {
+    const BURST = 2;
+    const REFILL_MS = 150_000;
+    const bucket = { tokens: BURST, at: T0 };
+    let clock = { ms: T0 };
+    const server = await ingest((events, res) => {
+      bucket.tokens = Math.min(BURST, bucket.tokens + (clock.ms - bucket.at) / REFILL_MS);
+      bucket.at = clock.ms;
+      if (bucket.tokens < 1) {
+        const waitS = Math.ceil(((1 - bucket.tokens) * REFILL_MS) / 1000);
+        reply(429, {}, { 'retry-after': String(waitS) })(events, res);
+        return;
+      }
+      bucket.tokens--;
+      reply(200)(events, res);
+    });
+    const flush = flushDeps(server.url, { random: () => 0 });
+    clock = flush.clock;
+    // One event every 30 s for 72 hours: 8640 events, 18 batches, about 6 MB.
+    const backlog = Array.from({ length: 8640 }, (_, i) => ({
+      ...event(i),
+      occurred_at: new Date(T0 - 72 * 3_600_000 + i * 30_000).toISOString(),
+    }));
+    await flush.d.buffer.append(backlog);
+
+    await flushEveryInterval(flush, 24);
+
+    const delivered = server.requests.filter((r) => r.status === 200).flatMap((r) => r.events);
+    expect(await buffered(flush.d)).toBe(0);
+    expect(delivered).toHaveLength(backlog.length);
+    expect(new Set(delivered.map((e) => e.event_id))).toEqual(
+      new Set(backlog.map((e) => e.event_id)),
+    );
+    expect(server.requests.filter((r) => r.status === 429).length).toBeLessThanOrEqual(BURST);
+  }, 30_000);
 
   it('backs off with full jitter after a server error, doubling the window each time', async () => {
     const server = await ingest(reply(503));
@@ -520,6 +570,83 @@ describe('collectOnce without a device ID', () => {
     expect(await collectOnce(d, live())).toEqual({ buffered: 0, dropped: 0 });
     expect(since).toEqual([]);
     expect(d.cursors.get(Harness.ClaudeCode)).toBeUndefined();
+  });
+});
+
+/** An adapter that returns `count` distinct observations in one pass, oldest first. */
+const manyAdapter = (count: number, data: Record<string, unknown> = {}): HarnessAdapter => ({
+  ...fakeAdapter({}),
+  collect: () =>
+    Promise.resolve({
+      cursor: {},
+      observations: Array.from({ length: count }, (_, i) => ({
+        type: EventType.SessionStart,
+        occurredAt: new Date(T0 + i * 1000).toISOString(),
+        sourceKey: [`s${String(i)}`, 0],
+        msg: 'session started',
+        session: { sessionId: `s${String(i)}` },
+        data,
+      })),
+    }),
+});
+
+describe('collectOnce warnings', () => {
+  it('logs a warning that repeats at most 10 times an hour, and still counts every drop', async () => {
+    const clock = { ms: T0 };
+    const d: DaemonDeps = {
+      ...deps([manyAdapter(5000, { prompt: 'secret' })]),
+      now: () => new Date(clock.ms),
+    };
+    const lines = captureLogs(d);
+    const state = newDaemonState();
+
+    const first = await collectOnce(d, live(), state);
+    clock.ms = T0 + 3_600_000;
+    await collectOnce(d, live(), state);
+
+    expect(first.dropped).toBe(5000);
+    expect(lines).toHaveLength(20);
+    expect(lines[10]).toMatchObject({ suppressed: 4990 });
+  });
+});
+
+describe('runDaemon with a full buffer', () => {
+  it('evicts the oldest events past bufferMaxBytes and reports the count in the heartbeat', async () => {
+    const controller = new AbortController();
+    // Stop after the first upload, so the run is one pass: collect, heartbeat, flush.
+    const server = await ingest((events, res) => {
+      controller.abort();
+      reply(200)(events, res);
+    });
+    const { d } = flushDeps(server.url);
+    const maxBytes = 20_000;
+    const buffer = DiskBuffer.open(mkdtempSync(join(tmpdir(), 'fwcoach-evict-')), maxBytes, silent);
+    closers.push(() => {
+      buffer.close();
+    });
+    const collected = 100;
+
+    await runDaemon(
+      {
+        ...d,
+        adapters: [manyAdapter(collected)],
+        buffer,
+        config: { ...d.config, bufferMaxBytes: maxBytes },
+      },
+      controller.signal,
+    );
+
+    const delivered = server.requests.flatMap((r) => r.events);
+    const sessions = delivered.filter((e) => e.event_type === EventType.SessionStart);
+    expect(sessions.length).toBeGreaterThan(0);
+    expect(sessions.map((e) => e.session.session_id)).toEqual(
+      Array.from({ length: collected }, (_, i) => `s${String(i)}`).slice(-sessions.length),
+    );
+    const heartbeat = delivered.find((e) => e.event_type === EventType.DaemonHeartbeat);
+    // The heartbeat's own append can evict one more event, counted in the next heartbeat.
+    const survivors = (heartbeat?.data as { buffer: { events: number; evicted: number } }).buffer;
+    expect(survivors.evicted).toBeGreaterThan(0);
+    expect(survivors.evicted).toBe(collected - survivors.events);
   });
 });
 

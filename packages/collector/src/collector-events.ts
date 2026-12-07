@@ -27,7 +27,7 @@ type CollectorEventInput = CollectorEventData & {
 /**
  * An event about the collector itself, with the same envelope the normalizer
  * gives harness events and `source.ide` set to the proposed `fwcoach`
- * (docs/contracts/proposed-fields.md).
+ * (`COLLECTOR_IDE`).
  */
 export function collectorEvent(input: CollectorEventInput): TelemetryEvent {
   const occurredAt = input.occurredAt.toISOString();
