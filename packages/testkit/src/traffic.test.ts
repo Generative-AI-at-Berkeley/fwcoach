@@ -81,7 +81,7 @@ describe('generateDay', () => {
   it('derives the device ID from the token the way ingest-mock does', () => {
     const [device] = generateDay([person(1)], day, 7).devices;
     // "dev_" + the first 16 hex of sha256("synthetic-token-E0001"), from shasum.
-    // services/ingest-mock/src/app.test.ts pins the same pair.
+    // authenticate() in services/ingest-mock/src/app.ts derives it the same way.
     expect(device).toMatchObject({
       token: 'synthetic-token-E0001',
       deviceId: 'dev_9f845e839995604c',

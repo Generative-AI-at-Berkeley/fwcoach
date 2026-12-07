@@ -130,8 +130,8 @@ export function generateDay(
         status: 'completed',
       };
       if (harness === Harness.Kiro) {
-        // Kiro reports credits, not tokens, so its token classes are left out
-        // (docs/contracts/proposed-fields.md), never zero.
+        // Kiro reports credits, not tokens. The schema requires data.tokens,
+        // so it is empty: every token class is left out, never zero.
         emit(
           EventType.TokenUsage,
           {
