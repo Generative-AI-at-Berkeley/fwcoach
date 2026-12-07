@@ -59,12 +59,17 @@ export function generateDay(
       const harness = HARNESSES[(personIndex + s) % HARNESSES.length] ?? Harness.ClaudeCode;
       const sessionId = eventId('synthetic-session', employeeId, day, s);
       let at = midnight + (8 + s * 3) * 3_600_000 + Math.floor(random() * 3_600_000);
-      const emit = (template: string, ext: Record<string, unknown> = {}) => {
+      const emit = (
+        template: string,
+        ext: Record<string, unknown> = {},
+        data: Record<string, unknown> = {},
+      ) => {
         at += 30_000 + Math.floor(random() * 300_000);
         const base = fixture(template);
         events.push(
           TelemetryEvent.parse({
             ...base,
+            data: { ...base.data, ...data },
             event_id: eventId('synthetic', harness, sessionId, events.length, base.event_type),
             occurred_at: new Date(at).toISOString(),
             sent_at: new Date(at + 300_000).toISOString(),
@@ -86,17 +91,28 @@ export function generateDay(
         emit('agent_invoked');
         emit('postToolUse', { is_subagent: true, subagent_id: subagentId });
       }
+      const generation = {
+        id: eventId('synthetic-generation', sessionId),
+        loop_count: 0,
+        status: 'completed',
+      };
       if (harness === Harness.Kiro) {
-        emit('token_usage', {
-          credits: {
-            amount: Math.round(random() * 400) / 100,
-            unit: 'credit',
-            source: 'synthetic',
-            spent_at: new Date(at).toISOString(),
+        // Kiro reports credits, not tokens, so its token classes are left out
+        // (docs/contracts/proposed-fields.md), never zero.
+        emit(
+          'token_usage',
+          {
+            credits: {
+              amount: Math.round(random() * 400) / 100,
+              unit: 'credit',
+              source: 'synthetic',
+              spent_at: new Date(at).toISOString(),
+            },
           },
-        });
+          { generation, tokens: {} },
+        );
       } else {
-        emit('token_usage');
+        emit('token_usage', {}, { generation });
       }
       emit('sessionEnd');
     }

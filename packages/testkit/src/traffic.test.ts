@@ -51,4 +51,15 @@ describe('generateDay', () => {
     expect(new Set(events.map((e) => e.event_id)).size).toBeLessThan(events.length);
     expect(events.filter((e) => size(e) > OVERSIZED_BYTES)).toHaveLength(1);
   });
+
+  it('sends Kiro token usage with credits and no token counts, never zeros', () => {
+    const kiro = all().filter(
+      (e) => e.event_type === 'token_usage' && e.ext.fwcoach?.harness === Harness.Kiro,
+    );
+    expect(kiro.length).toBeGreaterThan(0);
+    for (const event of kiro) {
+      expect((event.data as { tokens: unknown }).tokens).toEqual({});
+      expect(event.ext.fwcoach?.credits).toBeDefined();
+    }
+  });
 });
