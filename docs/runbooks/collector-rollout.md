@@ -3,8 +3,9 @@
 How the collector gets onto engineers' Macs through Jamf, and how to upgrade,
 roll back and remove it. Packaging decision: [ADR 0014](../decisions/0014-collector-packaging.md).
 
-Status: the package build in `.github/workflows/release.yml` is not built
-yet. The layout below is what it will install.
+Status: **draft.** The package build in `.github/workflows/release.yml`, the
+postinstall reload, and the daemon's heartbeat and registration log lines are
+not built yet. This describes what AG-1 will ship, and changes with it.
 
 ## Installed files
 
