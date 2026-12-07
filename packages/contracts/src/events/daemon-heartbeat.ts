@@ -5,7 +5,12 @@ export const UploadState = {
   Ok: 'ok',
   BackingOff: 'backing_off',
   RateLimited: 'rate_limited',
-  /** A 401 survived one credential refresh. Uploads stop until restart. */
+  /**
+   * The latest upload got 401 even after the collector rotated its
+   * credential, or registered again when rotation was refused. It keeps
+   * retrying on its normal backoff, and this heartbeat waits in the buffer
+   * until an upload is accepted.
+   */
   Unauthorized: 'unauthorized',
 } as const;
 export type UploadState = (typeof UploadState)[keyof typeof UploadState];
