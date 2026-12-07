@@ -77,10 +77,11 @@ invention. The real pipeline's paths are configuration.
 - It rotates once less than a tenth of the credential's lifetime is left, so
   a daily credential and a 27-day one both work. If rotation fails while the
   credential is still valid, it keeps using it and tries again next time.
-- After a 401 it rotates. If rotation is answered 401 or 403, after an upload
-  401 or on schedule with an expired credential, it registers again and
-  `device_id` changes. Any other rotation failure is an error and never
-  registers, so a timeout or 5xx does not mint a new `device_id`.
+- After a 401 it rotates. Whenever a rotation is answered 401 or 403, after
+  an upload 401 or on schedule, it registers again and `device_id` changes.
+  That includes a credential that expired while the machine was asleep. Any
+  other rotation failure is an error and never registers, so a timeout or
+  5xx does not mint a new `device_id`.
 - Concurrent callers share one register or rotate request.
 - Any non-2xx answer is an error. The collector retries on its next flush.
 
