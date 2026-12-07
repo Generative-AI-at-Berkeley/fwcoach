@@ -574,7 +574,7 @@ describe('collectOnce without a device ID', () => {
 });
 
 /** An adapter that returns `count` distinct observations in one pass, oldest first. */
-const manyAdapter = (count: number): HarnessAdapter => ({
+const manyAdapter = (count: number, data: Record<string, unknown> = {}): HarnessAdapter => ({
   ...fakeAdapter({}),
   collect: () =>
     Promise.resolve({
@@ -585,9 +585,29 @@ const manyAdapter = (count: number): HarnessAdapter => ({
         sourceKey: [`s${String(i)}`, 0],
         msg: 'session started',
         session: { sessionId: `s${String(i)}` },
-        data: {},
+        data,
       })),
     }),
+});
+
+describe('collectOnce warnings', () => {
+  it('logs a warning that repeats at most 10 times an hour, and still counts every drop', async () => {
+    const clock = { ms: T0 };
+    const d: DaemonDeps = {
+      ...deps([manyAdapter(5000, { prompt: 'secret' })]),
+      now: () => new Date(clock.ms),
+    };
+    const lines = captureLogs(d);
+    const state = newDaemonState();
+
+    const first = await collectOnce(d, live(), state);
+    clock.ms = T0 + 3_600_000;
+    await collectOnce(d, live(), state);
+
+    expect(first.dropped).toBe(5000);
+    expect(lines).toHaveLength(20);
+    expect(lines[10]).toMatchObject({ suppressed: 4990 });
+  });
 });
 
 describe('runDaemon with a full buffer', () => {
