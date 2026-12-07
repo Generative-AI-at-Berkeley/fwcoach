@@ -119,9 +119,9 @@ describe('HttpUploader', () => {
     ],
     ['retryable on 5xx', reply(503), { kind: 'retryable', reason: 'HTTP 503' }],
     ['retryable on 408', reply(408), { kind: 'retryable', reason: 'HTTP 408' }],
-    ['rejected_request on 403', reply(403), { kind: 'rejected_request', reason: 'HTTP 403' }],
-    ['rejected_request on 404', reply(404), { kind: 'rejected_request', reason: 'HTTP 404' }],
-    ['rejected_request on 415', reply(415), { kind: 'rejected_request', reason: 'HTTP 415' }],
+    ['retryable on 403', reply(403), { kind: 'retryable', reason: 'HTTP 403' }],
+    ['retryable on 404', reply(404), { kind: 'retryable', reason: 'HTTP 404' }],
+    ['retryable on 415', reply(415), { kind: 'retryable', reason: 'HTTP 415' }],
   ])('maps the response to %s', async (_name, handler, expected) => {
     const { url } = await stub(handler);
     expect(await uploader(url).upload([event])).toEqual(expected);

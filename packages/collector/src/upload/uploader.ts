@@ -6,13 +6,15 @@ import { endpoint } from './endpoint.js';
 
 /**
  * What happened to one upload. Every outcome says what to do with the batch,
- * so the daemon never has to guess, and no batch can block the buffer
- * forever.
+ * so the daemon never has to guess.
  *
- * Retryable: 408, 5xx, network errors, timeouts and credential failures.
- * Permanent: every other 4xx except 401, 413 and 429, which have their own
- * outcomes. Resending a permanent failure gets the same answer, so it is
- * acked as rejected_request rather than left to evict newer events.
+ * Only a 400 is permanent: the server read the body and refused it, so
+ * resending gets the same answer and the batch is acked as rejected_request.
+ * Every other 4xx except 401, 413 and 429 (which have their own outcomes) is
+ * retryable. A 403 from a gateway or a 404 from a wrong ingestUrl says nothing
+ * about the batch, and acking it would delete the whole backlog. The batch
+ * stays buffered until the config is fixed. Past the buffer's maxBytes the
+ * oldest events are evicted and counted, as for any outage.
  */
 export type UploadOutcome =
   /** Any 2xx with no partialSuccess, including an empty or non-JSON body. Ack the batch. */
@@ -24,18 +26,19 @@ export type UploadOutcome =
    */
   | { kind: 'partial'; rejectedCount: number; errorMessage: string }
   /**
-   * 400, or another permanent 4xx such as 403, 404 or 415. Ack it and log it
-   * with the reason. The server records what it refuses, so the heartbeat's
-   * `dropped` does not count it. A collector bug or a
-   * misconfigured ingestUrl, not a retry case. `reason` is the server's
-   * detail on a 400 and `HTTP <status>` otherwise.
+   * 400. Ack it and log it with the reason. The server records what it
+   * refuses, so the heartbeat's `dropped` does not count it. A collector bug,
+   * not a retry case. `reason` is the server's detail, or `HTTP 400`.
    */
   | { kind: 'rejected_request'; reason: string }
   /** 413: too big. Split the batch in half and upload each half. A single event that is still too big becomes event_rejected. */
   | { kind: 'too_large' }
   /** 429. Keep the batch and wait at least `retryAfterMs`. */
   | { kind: 'rate_limited'; retryAfterMs: number }
-  /** 408, 5xx, network error, timeout or credential failure. Keep the batch and back off. */
+  /**
+   * Any other 4xx (403, 404, 408, 415 and so on), 5xx, network error, timeout
+   * or credential failure. Keep the batch and back off.
+   */
   | { kind: 'retryable'; reason: string }
   /** 401 after one credential refresh. Keep the batch, back off and retry; the heartbeat reports `unauthorized`. */
   | { kind: 'unauthorized' };
@@ -143,12 +146,8 @@ async function toOutcome(response: Response): Promise<UploadOutcome> {
         kind: 'rate_limited',
         retryAfterMs: retryAfterMs(response.headers.get('retry-after')),
       };
-    case 408:
-      return { kind: 'retryable', reason: 'HTTP 408' };
     default:
-      return status >= 400 && status < 500
-        ? { kind: 'rejected_request', reason: `HTTP ${String(status)}` }
-        : { kind: 'retryable', reason: `HTTP ${String(status)}` };
+      return { kind: 'retryable', reason: `HTTP ${String(status)}` };
   }
 }
 
