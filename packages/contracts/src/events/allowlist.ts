@@ -8,9 +8,7 @@ import { EventType } from '../event-type.js';
  * regenerate in the same PR.
  *
  * A path is dot-separated keys from the event root. `[]` steps into every
- * item of a list. A final `*` allows any key below it, at any depth, holding
- * numbers, booleans or short identifiers: only for data the daemon writes
- * itself.
+ * item of a list.
  *
  * A field the contract requires but a level does not list, such as a tool
  * name at L0, goes out with a fixed placeholder instead of its value. The

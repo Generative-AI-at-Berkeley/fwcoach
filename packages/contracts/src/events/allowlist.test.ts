@@ -22,7 +22,6 @@ function resolves(schema: z.ZodType, steps: string[]): boolean {
   }
   const [step, ...rest] = steps;
   if (step === undefined) return true;
-  if (step === '*') return rest.length === 0 && schema instanceof z.ZodRecord;
   if (schema instanceof z.ZodRecord) return resolves(schema.valueType as z.ZodType, rest);
   if (step === '[]')
     return schema instanceof z.ZodArray && resolves(schema.element as z.ZodType, rest);

@@ -133,21 +133,6 @@ function list(rule: Rule): Rule {
     Array.isArray(v) ? v.map((x) => rule(x, s, `${at}[]`, parent)) : reject(at, 'a list');
 }
 
-/** Numbers, booleans, null and short identifiers, under identifier keys, nested freely. */
-const structured: Rule = (v, s, at, parent) => {
-  if (Array.isArray(v)) return v.map((x) => structured(x, s, `${at}[]`, parent));
-  if (isRecord(v)) {
-    // A key is not a value, so one with the wrong shape is left out, not replaced.
-    const out: Record<string, unknown> = {};
-    for (const [key, x] of Object.entries(v)) {
-      if (TOKEN.test(key)) out[key] = structured(x, s, `${at}.*`, v);
-      else withhold(s, `${at}.*`, OMIT);
-    }
-    return out;
-  }
-  return scalar(v, s, at, parent);
-};
-
 // Listed at L1 only, so these run only at L1.
 const failureType: Rule = (v) =>
   typeof v === 'string' && failureTypes.has(v) ? v : ToolFailureType.Other;
@@ -203,7 +188,6 @@ function placeholders(type: EventType, listed: readonly string[]): Record<string
 /** Turns table paths, relative to `at`, into one rule. */
 function build(paths: readonly string[], at: string, leaf: (path: string) => Rule): Rule {
   if (paths.includes('')) return leaf(at);
-  if (paths.includes('*')) return structured;
   const children = new Map<string, string[]>();
   for (const path of paths) {
     const [head = '', ...rest] = path.split('.');

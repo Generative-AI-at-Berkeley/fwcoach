@@ -80,8 +80,7 @@ export function findContent(value: unknown, at = '$'): string[] {
 /**
  * Whether a key hit from findContent is a field the table lists, or on the
  * way to one. The table already decided those keys: `input` under
- * data.tokens is a token count. A path-like value hit never matches, and
- * neither does a key under a `*` path.
+ * data.tokens is a token count. A path-like value hit never matches.
  */
 function listed(paths: readonly string[], hit: string): boolean {
   const path = hit.replace(/^\$\./, '').replace(/\[\d+\]/g, '[]');
