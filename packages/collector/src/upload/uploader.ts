@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { CredentialProvider } from '../auth/credential-provider.js';
 import { endpoint } from './endpoint.js';
+import { post, type PostResponse } from './post.js';
 
 /**
  * What happened to one upload. Every outcome says what to do with the batch,
@@ -66,21 +67,20 @@ export class HttpUploader implements Uploader {
 
   async upload(events: readonly TelemetryEvent[]): Promise<UploadOutcome> {
     const body = JSON.stringify(encodeBatch(events, { agentVersion: this.agentVersion }));
-    let response = await this.post(body);
-    if (response instanceof Response && response.status === 401) {
-      await response.body?.cancel();
+    let response = await this.send(body);
+    if ('status' in response && response.status === 401) {
       try {
         await this.credentials.invalidate();
       } catch (error) {
         return { kind: 'retryable', reason: `credential refresh failed: ${failureCode(error)}` };
       }
-      response = await this.post(body);
+      response = await this.send(body);
     }
-    if (!(response instanceof Response)) return { kind: 'retryable', reason: response.reason };
+    if (!('status' in response)) return { kind: 'retryable', reason: response.reason };
     return toOutcome(response);
   }
 
-  private async post(body: string): Promise<Response | { reason: string }> {
+  private async send(body: string): Promise<PostResponse | { reason: string }> {
     let token: string;
     try {
       ({ token } = await this.credentials.current());
@@ -88,12 +88,12 @@ export class HttpUploader implements Uploader {
       return { reason: `credential unavailable: ${failureCode(error)}` };
     }
     try {
-      return await fetch(endpoint(this.ingestUrl, OTLP_LOGS_PATH), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      return await post(
+        endpoint(this.ingestUrl, OTLP_LOGS_PATH),
+        { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body,
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
+        this.timeoutMs,
+      );
     } catch (error) {
       return { reason: failureCode(error) };
     }
@@ -101,21 +101,30 @@ export class HttpUploader implements Uploader {
 }
 
 /**
- * A short code for a failure, safe to log: the `cause.code` (fetch puts
- * ECONNREFUSED there, not in the message) or the error's name. Never the
- * message, which a credential provider could fill with anything.
+ * A short code for a failure, safe to log: the system error code, such as
+ * ECONNREFUSED, or the error's name. Never the message, which a credential
+ * provider could fill with anything.
  */
 function failureCode(error: unknown): string {
-  const cause = (error as { cause?: { code?: unknown } }).cause?.code;
-  if (typeof cause === 'string') return cause;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string') return code;
   return error instanceof Error ? error.name : 'unknown';
 }
 
-async function toOutcome(response: Response): Promise<UploadOutcome> {
+/** The body as JSON, or `{}` when it is empty or not JSON. */
+function jsonBody(response: PostResponse): unknown {
+  try {
+    return JSON.parse(response.body);
+  } catch {
+    return {};
+  }
+}
+
+function toOutcome(response: PostResponse): UploadOutcome {
   const { status } = response;
   if (status >= 200 && status < 300) {
     // An empty or non-JSON body still means the server took the batch.
-    const parsed = OtlpExportResponse.safeParse(await response.json().catch(() => ({})));
+    const parsed = OtlpExportResponse.safeParse(jsonBody(response));
     const partial = parsed.success ? parsed.data.partialSuccess : undefined;
     if (partial !== undefined && partial.rejectedLogRecords > 0) {
       return {
@@ -127,11 +136,9 @@ async function toOutcome(response: Response): Promise<UploadOutcome> {
     return { kind: 'accepted' };
   }
   if (status === 400) {
-    const detail = ProblemDetail.safeParse(await response.json().catch(() => ({})));
+    const detail = ProblemDetail.safeParse(jsonBody(response));
     return { kind: 'rejected_request', reason: detail.data?.detail ?? 'HTTP 400' };
   }
-  // Release the keep-alive socket now rather than at garbage collection.
-  await response.body?.cancel();
   switch (status) {
     case 401:
       return { kind: 'unauthorized' };
@@ -140,7 +147,7 @@ async function toOutcome(response: Response): Promise<UploadOutcome> {
     case 429:
       return {
         kind: 'rate_limited',
-        retryAfterMs: retryAfterMs(response.headers.get('retry-after')),
+        retryAfterMs: retryAfterMs(response.headers['retry-after'] ?? null),
       };
     case 408:
       return { kind: 'retryable', reason: 'HTTP 408' };

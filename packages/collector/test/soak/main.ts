@@ -4,8 +4,7 @@
  * ingest stub, samples the child, and checks the spec's budget: under 1%
  * average CPU, under 80 MB RSS, no wakeups more often than the flush interval.
  * Exits 1 when the budget is missed. macOS only: it reads `ps` and the
- * kernel's per-process wakeup counters (rusage.py). Needs Node 22.18 or later,
- * which runs the child's .ts file with its built-in type stripping.
+ * kernel's per-process wakeup counters (rusage.py).
  *
  *   --minutes   how long to run (default 60)
  *   --interval  flush interval in seconds (default: the collector's own, 300)
@@ -16,7 +15,15 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, createWriteStream, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  createWriteStream,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -32,6 +39,22 @@ import { CollectorConfig } from '../../src/config.js';
 const run = promisify(execFile);
 
 const BUDGET = { cpuPercent: 1, rssMb: 80 };
+
+/**
+ * Node flags the collector runs with. The launch agent wrapper
+ * (packaging/launch-agent.sh) must pass the same ones, as arguments to node:
+ * NODE_OPTIONS refuses the last two. RSS after passes of 6000 events:
+ *
+ * --jitless             interpreter only. Without it RSS is 20 MB higher:
+ *                       compiled code and the optimizing compilers' working
+ *                       memory, which a pass is too short to repay. No
+ *                       WebAssembly, so no fetch (src/upload/post.ts).
+ * --optimize-for-size   keeps the V8 heap near its live size. Without it RSS
+ *                       is 134 MB after one pass and 229 MB after eight.
+ * --no-memory-reducer   V8's memory reducer otherwise wakes an idle collector
+ *                       every 5 s, forever, without collecting anything.
+ */
+const COLLECTOR_FLAGS = ['--jitless', '--optimize-for-size', '--no-memory-reducer'];
 
 const say = (line = ''): void => {
   process.stdout.write(`${line}\n`);
@@ -77,25 +100,27 @@ const { port } = ingest.address() as AddressInfo;
 
 const started = performance.now();
 const elapsed = () => (performance.now() - started) / 1000;
-// Plain node, so the child runs the built dist/ the way it ships. Its
+// Plain node with the collector's flags, so the child runs the built dist/ the
+// way it ships. busy-collector.ts explains why its types are stripped here.
+// From the package folder, so its imports resolve the collector by name. Its
 // environment is built here, not inherited, so nothing from the shell running
 // the soak changes what is measured.
-const child = spawn(
-  process.execPath,
-  [fileURLToPath(new URL('busy-collector.ts', import.meta.url))],
-  {
-    env: {
-      FWCOACH_INGEST_URL: `http://127.0.0.1:${String(port)}`,
-      FWCOACH_STATE_DIR: stateDir,
-      FWCOACH_FLUSH_INTERVAL_SECONDS: String(intervalSeconds),
-      FWCOACH_DEV_TOKEN: 'soak-token',
-      FWCOACH_LOG_LEVEL: 'warn',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
+const child = spawn(process.execPath, [...COLLECTOR_FLAGS, '--input-type=module'], {
+  cwd: fileURLToPath(new URL('../..', import.meta.url)),
+  env: {
+    FWCOACH_INGEST_URL: `http://127.0.0.1:${String(port)}`,
+    FWCOACH_STATE_DIR: stateDir,
+    FWCOACH_FLUSH_INTERVAL_SECONDS: String(intervalSeconds),
+    FWCOACH_DEV_TOKEN: 'soak-token',
+    FWCOACH_LOG_LEVEL: 'warn',
   },
-);
+  stdio: ['pipe', 'pipe', 'pipe'],
+});
 const pid = child.pid;
 if (pid === undefined) throw new Error('The collector did not start. Check collector.log.');
+child.stdin.end(
+  stripTypeScriptTypes(readFileSync(new URL('busy-collector.ts', import.meta.url), 'utf8')),
+);
 
 child.stderr.pipe(createWriteStream(join(work, 'collector.log')));
 

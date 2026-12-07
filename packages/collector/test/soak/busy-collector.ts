@@ -6,10 +6,11 @@
 //
 // It imports the collector by package name, so plain `node` runs it against the
 // built dist/ (what ships), while tsx with the @fwcoach/source condition runs
-// it against src/. The soak uses plain node: tsx adds a loader thread that
-// costs about 30 MB and wakes the process every second or so.
-import { readFileSync } from 'node:fs';
-
+// it against src/. The soak strips the types itself and gives plain node the
+// result on stdin: tsx adds a loader thread that costs about 30 MB and wakes
+// the process every second or so, and Node's own type stripping loads a
+// WebAssembly compiler that costs 24 MB and fails under --jitless. Neither is
+// in the shipped collector, so neither belongs in its measurement.
 import { EventType, Harness } from '@fwcoach/contracts';
 
 import {
@@ -30,9 +31,8 @@ import {
  */
 const OBSERVATIONS_PER_SECOND = 20;
 
-const { version } = JSON.parse(
-  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-) as { version: string };
+// Not read from package.json: on stdin there is no file to find it relative to.
+const version = '0.0.0-soak';
 
 const config = loadConfig();
 const logger = createLogger(config.logLevel);

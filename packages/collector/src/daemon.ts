@@ -83,6 +83,13 @@ export interface CollectStats {
 }
 
 /**
+ * Events normalized and buffered at a time. A busy harness hands over thousands
+ * of observations in one pass, and holding all of their events at once is most
+ * of the collector's peak memory (issue #10).
+ */
+const APPEND_CHUNK = 500;
+
+/**
  * One collection pass: every adapter, then normalize, then policy, then buffer.
  *
  * Failures are contained at two levels. An adapter that throws is skipped for
@@ -119,16 +126,20 @@ export async function collectOnce(deps: DaemonDeps, signal: AbortSignal): Promis
         since: deps.cursors.get(adapter.harness),
         signal,
       });
-      const events: TelemetryEvent[] = [];
-      for (const obs of observations) {
-        const event = toSendable(deps, adapter, deviceId, obs);
-        if (event !== null) events.push(event);
+      let sendable = 0;
+      for (let start = 0; start < observations.length; start += APPEND_CHUNK) {
+        const events: TelemetryEvent[] = [];
+        for (const obs of observations.slice(start, start + APPEND_CHUNK)) {
+          const event = toSendable(deps, adapter, deviceId, obs);
+          if (event !== null) events.push(event);
+        }
+        await deps.buffer.append(events);
+        sendable += events.length;
       }
-      await deps.buffer.append(events);
       deps.cursors.set(adapter.harness, cursor);
       // Counted only once the cursor moves, so a pass that is read again does not count twice.
-      stats.dropped += observations.length - events.length;
-      stats.buffered += events.length;
+      stats.dropped += observations.length - sendable;
+      stats.buffered += sendable;
     } catch (error) {
       deps.logger.error({ harness: adapter.harness, err: error }, 'collection failed');
     }
