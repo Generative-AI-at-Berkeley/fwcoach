@@ -261,6 +261,8 @@ class RefusedError extends Error {}
  * call registers.
  */
 export class RegistrationCooldownError extends Error {
+  override readonly name = 'RegistrationCooldownError';
+
   constructor(readonly allowedAt: Date) {
     super(
       `Device credential refused, and the device registered too recently to register again before ${allowedAt.toISOString()}. Check FWCOACH_INGEST_URL and that the pipeline accepts this device.`,

@@ -17,6 +17,8 @@
     FWCOACH_BUFFER_MAX_BYTES        default 10485760
     FWCOACH_CONTENT_LEVEL           L0 or L1, default L1
     FWCOACH_LOG_LEVEL               default info
+    FWCOACH_REGISTER_PATH           default /v1/devices/register
+    FWCOACH_ROTATE_PATH             default /v1/devices/credential
 -->
 <plist version="1.0">
 <dict>
