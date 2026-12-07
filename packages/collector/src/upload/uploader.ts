@@ -69,8 +69,17 @@ const REQUEST_TIMEOUT_MS = 60_000;
  */
 const RESET_MEANS_TOO_LARGE_BYTES = 64 * 1024;
 
-/** Codes for a connection the server cut while the request was being sent. */
-const RESET_CODES: ReadonlySet<string> = new Set(['ECONNRESET', 'EPIPE']);
+/**
+ * A connection the server cut while the request was being sent: a socket read
+ * or write that failed with ECONNRESET or EPIPE. node:http also says
+ * ECONNRESET, with no syscall, for "socket hang up": a close without a
+ * response after the server read the whole request. That says nothing about
+ * the body's size (fetch called it UND_ERR_SOCKET), so it stays retryable.
+ */
+function cutWhileSending(error: unknown): boolean {
+  const { code, syscall } = error as { code?: unknown; syscall?: unknown };
+  return (code === 'ECONNRESET' || code === 'EPIPE') && (syscall === 'read' || syscall === 'write');
+}
 
 /**
  * Sends one OTLP batch (see `encodeBatch` in contracts) to `${ingestUrl}/v1/logs`
@@ -120,11 +129,10 @@ export class HttpUploader implements Uploader {
         this.timeoutMs,
       );
     } catch (error) {
-      const code = failureCode(error);
-      if (RESET_CODES.has(code) && Buffer.byteLength(body) > RESET_MEANS_TOO_LARGE_BYTES) {
+      if (cutWhileSending(error) && Buffer.byteLength(body) > RESET_MEANS_TOO_LARGE_BYTES) {
         return { kind: 'too_large' };
       }
-      return { kind: 'retryable', reason: code };
+      return { kind: 'retryable', reason: failureCode(error) };
     }
   }
 }
