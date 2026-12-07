@@ -10,6 +10,7 @@ import {
   EventType,
   eventId,
   Harness,
+  OTLP_LOGS_PATH,
   OtlpLogsRequest,
   TelemetryEvent,
   UploadState,
@@ -23,6 +24,11 @@ import {
   StaticCredentialProvider,
   type CredentialProvider,
 } from './auth/credential-provider.js';
+import {
+  JamfCredentialProvider,
+  REGISTER_PATH,
+  ROTATE_PATH,
+} from './auth/jamf-credential-provider.js';
 import { DiskBuffer } from './buffer/disk-buffer.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { CURSOR_FILE, FileCursorStore } from './cursors.js';
@@ -145,10 +151,14 @@ const silent = pino({ level: 'silent' });
 const T0 = Date.parse('2026-12-06T12:00:00.000Z');
 const live = () => new AbortController().signal;
 
-type Handler = (events: TelemetryEvent[], res: ServerResponse) => void;
+type Handler = (events: TelemetryEvent[], res: ServerResponse, path: string) => void;
 
 const reply =
-  (status: number, body: unknown = {}, headers: Record<string, string> = {}): Handler =>
+  (
+    status: number,
+    body: unknown = {},
+    headers: Record<string, string> = {},
+  ): ((events: TelemetryEvent[], res: ServerResponse) => void) =>
   (_events, res) => {
     res.writeHead(status, { 'content-type': 'application/json', ...headers });
     res.end(JSON.stringify(body));
@@ -159,19 +169,23 @@ afterEach(() => {
   for (const close of closers.splice(0)) close();
 });
 
-/** A stub ingest that decodes each request and answers with `handler`. */
+/** A stub ingest that decodes each upload and answers every request with `handler`. */
 async function ingest(handler: Handler) {
-  const requests: { events: TelemetryEvent[]; status: number }[] = [];
+  const requests: { path: string; events: TelemetryEvent[]; status: number }[] = [];
   const server = createServer((req, res) => {
     let body = '';
     req.setEncoding('utf8');
     req.on('data', (chunk: string) => (body += chunk));
     req.on('end', () => {
-      const events = decodeBatch(OtlpLogsRequest.parse(JSON.parse(body))).flatMap((r) =>
-        r.ok ? [r.message.payload] : [],
-      );
-      handler(events, res);
-      requests.push({ events, status: res.statusCode });
+      const path = req.url ?? '';
+      const events =
+        path === OTLP_LOGS_PATH
+          ? decodeBatch(OtlpLogsRequest.parse(JSON.parse(body))).flatMap((r) =>
+              r.ok ? [r.message.payload] : [],
+            )
+          : [];
+      handler(events, res, path);
+      requests.push({ path, events, status: res.statusCode });
     });
   });
   await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
@@ -206,6 +220,16 @@ function flushDeps(
   return { d, clock, state: newDaemonState() };
 }
 
+/** Log lines as parsed JSON, so a test can check what was logged. */
+function captureLogs(d: DaemonDeps): Record<string, unknown>[] {
+  const lines: Record<string, unknown>[] = [];
+  d.logger = pino(
+    { level: 'warn' },
+    { write: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>) },
+  );
+  return lines;
+}
+
 const buffered = async (d: DaemonDeps) => (await d.buffer.stats()).events;
 
 describe('flushOnce', () => {
@@ -220,30 +244,36 @@ describe('flushOnce', () => {
     expect(await buffered(d)).toBe(0);
   });
 
-  it('acks a partially accepted batch and counts the rejected records as dropped', async () => {
+  // Ingest records refused records itself (ingest_rejection), so the
+  // heartbeat's `dropped` leaves them out and the collector only logs them.
+  it('acks a partially accepted batch and logs the rejected count, not as dropped', async () => {
     const server = await ingest(
       reply(200, { partialSuccess: { rejectedLogRecords: 1, errorMessage: 'record 0: bad' } }),
     );
     const { d, state } = flushDeps(server.url);
+    const lines = captureLogs(d);
     await d.buffer.append([event(1), event(2)]);
 
     await flushOnce(d, live(), state);
 
     expect(await buffered(d)).toBe(0);
-    expect(state.dropped).toBe(1);
+    expect(state.dropped).toBe(0);
     expect(server.requests).toHaveLength(1);
+    expect(lines).toContainEqual(expect.objectContaining({ rejected: 1, of: 2 }));
   });
 
-  it('drops a batch the server refuses as malformed instead of resending it', async () => {
+  it('acks a batch the server refuses as malformed instead of resending it', async () => {
     const server = await ingest(reply(400, { detail: 'Body is not an OTLP JSON logs request.' }));
     const { d, state } = flushDeps(server.url);
+    const lines = captureLogs(d);
     await d.buffer.append([event(1), event(2)]);
 
     await flushOnce(d, live(), state);
 
     expect(await buffered(d)).toBe(0);
-    expect(state.dropped).toBe(2);
+    expect(state.dropped).toBe(0);
     expect(server.requests).toHaveLength(1);
+    expect(lines).toContainEqual(expect.objectContaining({ count: 2 }));
   });
 
   it('splits a batch that is too large and sends event_rejected for an event too large alone', async () => {
@@ -273,7 +303,7 @@ describe('flushOnce', () => {
     expect(await buffered(d)).toBe(0);
   });
 
-  it('counts the collector event and stops when ingest answers 413 to everything', async () => {
+  it('gives up on the collector event and stops when ingest answers 413 to everything', async () => {
     const server = await ingest(reply(413));
     const { d, state } = flushDeps(server.url);
     await d.buffer.append([event(1)]);
@@ -285,10 +315,10 @@ describe('flushOnce', () => {
       EventType.EventRejected,
     ]);
     expect(await buffered(d)).toBe(0);
-    expect(state.dropped).toBe(1);
+    expect(state.dropped).toBe(0);
   });
 
-  it('acks and counts a batch with an outcome it does not know, so it cannot block the buffer', async () => {
+  it('acks a batch with an outcome it does not know, so it cannot block the buffer', async () => {
     const { d, state } = flushDeps('http://127.0.0.1:1');
     const unknown = { kind: 'permanent' } as unknown as UploadOutcome;
     d.uploader = { upload: () => Promise.resolve(unknown) };
@@ -297,7 +327,7 @@ describe('flushOnce', () => {
     await flushOnce(d, live(), state);
 
     expect(await buffered(d)).toBe(0);
-    expect(state.dropped).toBe(2);
+    expect(state.dropped).toBe(0);
   });
 
   it('keeps the batch while rate limited and waits at least Retry-After', async () => {
@@ -362,9 +392,24 @@ describe('flushOnce', () => {
     expect(server.requests).toHaveLength(2);
   });
 
-  it('keeps the batch and reports unauthorized when a refreshed credential is refused', async () => {
-    const server = await ingest(reply(401));
-    const { d, clock, state } = flushDeps(server.url);
+  it('keeps the batch and reports unauthorized when a re-registered credential is refused', async () => {
+    const exp = Math.floor(Date.now() / 1000) + 86_400;
+    const jwt = `h.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.s`;
+    // Registration succeeds, but uploads and rotation are refused.
+    const server = await ingest((events, res, path) => {
+      if (path === REGISTER_PATH)
+        reply(200, { device_id: 'dev_JAMF', credential: jwt })(events, res);
+      else reply(401)(events, res);
+    });
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-jamf-'));
+    writeFileSync(join(stateDir, 'registration'), 'synthetic-registration');
+    const credentials = new JamfCredentialProvider({
+      baseUrl: server.url,
+      registrationCredentialPath: join(stateDir, 'registration'),
+      stateDir,
+      logger: silent,
+    });
+    const { d, clock, state } = flushDeps(server.url, { credentials });
     await d.buffer.append([event(1)]);
 
     await flushOnce(d, live(), state);
@@ -372,8 +417,18 @@ describe('flushOnce', () => {
     clock.ms = T0 + 150_000;
     await flushOnce(d, live(), state);
 
-    // The uploader refreshes once per upload, so each attempt is two requests.
-    expect(server.requests).toHaveLength(4);
+    // Each attempt: upload, refused; rotate, refused; register; upload, refused.
+    expect(server.requests.map((r) => r.path)).toEqual([
+      REGISTER_PATH,
+      OTLP_LOGS_PATH,
+      ROTATE_PATH,
+      REGISTER_PATH,
+      OTLP_LOGS_PATH,
+      OTLP_LOGS_PATH,
+      ROTATE_PATH,
+      REGISTER_PATH,
+      OTLP_LOGS_PATH,
+    ]);
     expect(await buffered(d)).toBe(1);
   });
 
@@ -497,9 +552,9 @@ describe('emitHeartbeat', () => {
     expect(first).toMatchObject({
       event_type: EventType.DaemonHeartbeat,
       occurred_at: '2026-12-06T12:00:00.000Z',
-      source: { ide: 'claude-code' },
+      source: { ide: 'fwcoach' },
       device: { device_id: 'dev_HEARTBEAT' },
-      ext: { fwcoach: { source_ide: 'fwcoach' } },
+      ext: {},
       data: {
         buffer: {
           events: 1,
@@ -509,10 +564,25 @@ describe('emitHeartbeat', () => {
         },
         dropped: 2,
         upload: { last_success_at: '2026-12-06T11:55:00.000Z', state: 'backing_off' },
-        credential: { expires_at: '2026-12-31T00:00:00.000Z' },
+        credential: { state: 'present', expires_at: '2026-12-31T00:00:00.000Z' },
       },
     });
     expect(second?.data).toMatchObject({ dropped: 0, buffer: { events: 2 } });
+  });
+
+  it('reports no credential while the device cannot get one', async () => {
+    const d: DaemonDeps = {
+      ...heartbeatDeps({ ms: T0 }),
+      device: {
+        id: () => Promise.resolve('dev_HEARTBEAT'),
+        credentialExpiresAt: () => Promise.reject(new Error('registration refused')),
+      },
+    };
+
+    await emitHeartbeat(d, live(), newDaemonState());
+
+    const [heartbeat] = await d.buffer.peek({ maxEvents: 1, maxBytes: 1_000_000 });
+    expect(heartbeat?.data).toMatchObject({ credential: { state: 'none', expires_at: null } });
   });
 
   it('rebuilds the same heartbeat ID within one interval, so a restart cannot double it', async () => {

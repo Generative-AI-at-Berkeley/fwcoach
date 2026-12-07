@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   CollectorRejectReason,
+  CredentialState,
   EventType,
   type TelemetryEvent,
   UploadState,
@@ -38,7 +39,10 @@ export interface DaemonDeps {
  */
 export interface DeviceIdentity {
   id(): Promise<string>;
-  /** Null when the credential has no expiry, like the local development token. */
+  /**
+   * Rejects when the device holds no credential (not registered, or no dev
+   * token). Null when it has one with no expiry, like the dev token.
+   */
   credentialExpiresAt(): Promise<Date | null>;
 }
 
@@ -51,7 +55,11 @@ export interface DaemonState {
   failures: number;
   /** No upload before this time, in ms since the epoch. */
   retryAt: number;
-  /** Events lost since the previous heartbeat: dropped observations and records ingest refused. */
+  /**
+   * Observations that failed normalization or the content policy since the
+   * previous heartbeat. Records ingest refuses are not counted here: ingest
+   * records them itself, and the collector logs them.
+   */
   dropped: number;
   /** The buffer's eviction count at the previous heartbeat. */
   evictedReported: number;
@@ -171,9 +179,15 @@ export async function emitHeartbeat(
   const deviceId = await deps.device.id();
   const now = clock(deps);
   const stats = await deps.buffer.stats();
-  // The heartbeat matters most when the credential is failing, so an expiry
-  // that cannot be read is reported as unknown rather than stopping it.
-  const expiresAt = await deps.device.credentialExpiresAt().catch(() => null);
+  // The heartbeat matters most when the credential is failing, so a missing
+  // credential is reported rather than stopping it.
+  const credential = await deps.device.credentialExpiresAt().then(
+    (expiresAt) => ({
+      state: CredentialState.Present,
+      expires_at: expiresAt?.toISOString() ?? null,
+    }),
+    () => ({ state: CredentialState.None, expires_at: null }),
+  );
   const intervalMs = deps.config.flushIntervalSeconds * 1000;
   const intervalStart = new Date(Math.floor(now.getTime() / intervalMs) * intervalMs);
   const { dropped } = state;
@@ -194,7 +208,7 @@ export async function emitHeartbeat(
         },
         dropped,
         upload: { last_success_at: state.lastSuccessAt, state: state.upload },
-        credential: { expires_at: expiresAt?.toISOString() ?? null },
+        credential,
       },
     }),
   ]);
@@ -247,7 +261,7 @@ async function deliver(
       state.lastSuccessAt = clock(deps).toISOString();
       if (outcome.kind === 'partial') {
         // OTLP does not say which records, and resending gets the same answer.
-        state.dropped += outcome.rejectedCount;
+        // Ingest records the refusals itself, so they stay out of `dropped`.
         deps.logger.warn(
           { rejected: outcome.rejectedCount, of: batch.length, detail: outcome.errorMessage },
           'ingest rejected part of a batch',
@@ -257,7 +271,7 @@ async function deliver(
     case 'too_large': {
       const [only] = batch;
       if (batch.length === 1 && only !== undefined) {
-        await reject(deps, state, only);
+        await reject(deps, only);
         return true;
       }
       const half = Math.ceil(batch.length / 2);
@@ -285,9 +299,8 @@ async function deliver(
       // same answer. Any outcome this daemon does not know is treated the
       // same way, because keeping it could block the buffer forever.
       await deps.buffer.ack(ids);
-      state.dropped += batch.length;
       deps.logger.error(
-        { count: batch.length, outcome: outcome.kind },
+        { count: batch.length, outcome: outcome.kind, reason: outcome.reason },
         'ingest refused a batch, dropped',
       );
       return true;
@@ -300,10 +313,10 @@ async function deliver(
  * acked, and its ID comes from the original's, so a crash in between repeats
  * the same replacement instead of losing it.
  */
-async function reject(deps: DaemonDeps, state: DaemonState, event: TelemetryEvent): Promise<void> {
+async function reject(deps: DaemonDeps, event: TelemetryEvent): Promise<void> {
   const bytes = Buffer.byteLength(JSON.stringify(event));
   // The collector's own events are small. One that is still too large means
-  // the limit is wrong, and replacing it would loop, so it is only counted.
+  // the limit is wrong, and replacing it would loop, so it is only logged.
   if (
     event.event_type !== EventType.EventRejected &&
     event.event_type !== EventType.DaemonHeartbeat
@@ -326,8 +339,6 @@ async function reject(deps: DaemonDeps, state: DaemonState, event: TelemetryEven
         },
       }),
     ]);
-  } else {
-    state.dropped++;
   }
   await deps.buffer.ack([event.event_id]);
   deps.logger.warn({ type: event.event_type, bytes }, 'event too large for ingest, rejected');

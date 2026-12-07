@@ -26,10 +26,16 @@ const { version } = JSON.parse(
 ) as { version: string };
 
 /** Local development against ingest-mock with FWCOACH_DEV_TOKEN, and dry runs. */
-const localDevice: DeviceIdentity = {
-  id: () => Promise.resolve('dev_LOCAL'),
-  credentialExpiresAt: () => Promise.resolve(null),
-};
+function localDevice(devToken: string | undefined): DeviceIdentity {
+  return {
+    id: () => Promise.resolve('dev_LOCAL'),
+    // The dev token never expires. Without one there is no credential at all.
+    credentialExpiresAt: () =>
+      devToken === undefined
+        ? Promise.reject(new Error('No FWCOACH_DEV_TOKEN.'))
+        : Promise.resolve(null),
+  };
+}
 
 const usage = `fwcoach ${version}
 
@@ -96,7 +102,7 @@ async function main(argv: string[]): Promise<number> {
     uploader: new HttpUploader(config.ingestUrl, jamf ?? devCredentials(config.devToken), version),
     logger,
     agentVersion: version,
-    device: jamf === null || dryRun ? localDevice : jamfDevice(jamf),
+    device: jamf === null || dryRun ? localDevice(config.devToken) : jamfDevice(jamf),
     cursors: dryRun ? new Map() : FileCursorStore.open(config.stateDir, logger),
   };
 

@@ -6,7 +6,6 @@ import {
   eventId,
   type EventRejectedData,
   EventType,
-  PipelineIde,
   SCHEMA_NAME,
   SCHEMA_VERSION,
   TelemetryEvent,
@@ -27,8 +26,7 @@ type CollectorEventInput = CollectorEventData & {
 
 /**
  * An event about the collector itself, with the same envelope the normalizer
- * gives harness events. Until Freshworks accepts `fwcoach` as a `source.ide`,
- * these go out as `claude-code` with the real source in `ext.fwcoach`
+ * gives harness events and `source.ide` set to the proposed `fwcoach`
  * (docs/contracts/proposed-fields.md).
  */
 export function collectorEvent(input: CollectorEventInput): TelemetryEvent {
@@ -42,7 +40,7 @@ export function collectorEvent(input: CollectorEventInput): TelemetryEvent {
     sent_at: occurredAt,
     msg: input.msg,
     source: {
-      ide: PipelineIde.ClaudeCode,
+      ide: COLLECTOR_IDE,
       ide_version: null,
       surface: null,
       hook_version: null,
@@ -59,6 +57,6 @@ export function collectorEvent(input: CollectorEventInput): TelemetryEvent {
     repo: { name: null },
     pdlc: { active: false },
     data: input.data,
-    ext: { fwcoach: { source_ide: COLLECTOR_IDE } },
+    ext: {},
   });
 }
