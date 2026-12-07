@@ -17,8 +17,6 @@ import { endpoint } from '../upload/endpoint.js';
 import type { CredentialProvider, DeviceCredential } from './credential-provider.js';
 
 export const DEVICE_FILE = 'device.json';
-export const REGISTER_PATH = '/v1/devices/register';
-export const ROTATE_PATH = '/v1/devices/credential';
 
 /** Rotate once less than this share of the credential's lifetime is left. */
 const ROTATE_AT_REMAINING = 0.1;
@@ -47,6 +45,8 @@ const RotateResponse = z.object({ credential: z.string().min(1) });
 export interface JamfCredentialOptions {
   /** The pipeline's base URL. Registration and rotation paths are relative to it. */
   baseUrl: string;
+  registerPath: string;
+  rotatePath: string;
   /** The one-time credential Jamf installs. Read, never modified or deleted. */
   registrationCredentialPath: string;
   stateDir: string;
@@ -150,14 +150,14 @@ export class JamfCredentialProvider implements CredentialProvider {
 
   private async register(): Promise<StoredDevice> {
     const registration = readFileSync(this.options.registrationCredentialPath, 'utf8').trim();
-    const body = RegisterResponse.parse(await this.post(REGISTER_PATH, registration));
+    const body = RegisterResponse.parse(await this.post(this.options.registerPath, registration));
     this.options.logger.info({ deviceId: body.device_id }, 'device registered');
     const now = this.now().toISOString();
     return { ...body, received_at: now, registered_at: now };
   }
 
   private async rotate(device: StoredDevice): Promise<StoredDevice> {
-    const body = RotateResponse.parse(await this.post(ROTATE_PATH, device.credential));
+    const body = RotateResponse.parse(await this.post(this.options.rotatePath, device.credential));
     return { ...device, credential: body.credential, received_at: this.now().toISOString() };
   }
 
@@ -169,7 +169,7 @@ export class JamfCredentialProvider implements CredentialProvider {
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) {
-      const message = `Device credential request to ${path} failed with HTTP ${String(response.status)}. Check the Jamf registration credential and FWCOACH_INGEST_URL.`;
+      const message = `Device credential request to ${path} failed with HTTP ${String(response.status)}. Check the Jamf registration credential, FWCOACH_INGEST_URL, FWCOACH_REGISTER_PATH and FWCOACH_ROTATE_PATH.`;
       throw response.status === 401 || response.status === 403
         ? new RefusedError(message)
         : new Error(message);

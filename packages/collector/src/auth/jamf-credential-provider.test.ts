@@ -17,12 +17,12 @@ import { createLogger } from '../logger.js';
 import {
   DEVICE_FILE,
   JamfCredentialProvider,
-  REGISTER_PATH,
   RegistrationCooldownError,
-  ROTATE_PATH,
 } from './jamf-credential-provider.js';
 
 const DAY = 86_400_000;
+const REGISTER_PATH = '/v1/devices/register';
+const ROTATE_PATH = '/v1/devices/credential';
 const start = new Date('2026-12-06T00:00:00Z');
 
 /** An unsigned JWT expiring `lifetimeMs` after `issued`. The collector never checks signatures. */
@@ -58,6 +58,7 @@ async function pipeline(answers: Record<string, { status: number; body?: unknown
 function setup(
   baseUrl: string,
   clock: { now: Date },
+  paths = { registerPath: REGISTER_PATH, rotatePath: ROTATE_PATH },
   stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-auth-')),
 ) {
   const registrationCredentialPath = join(stateDir, '..', `jamf-${String(Math.random())}`);
@@ -65,6 +66,7 @@ function setup(
   const make = () =>
     new JamfCredentialProvider({
       baseUrl,
+      ...paths,
       registrationCredentialPath,
       stateDir,
       logger: createLogger('silent'),
@@ -294,6 +296,24 @@ describe('JamfCredentialProvider', () => {
       ]);
     },
   );
+
+  it('uses the configured register and rotate paths', async () => {
+    const clock = { now: start };
+    const first = jwt('first', start, DAY);
+    const { url, calls } = await pipeline({
+      '/devices/enroll': [registered(first)],
+      '/devices/renew': [{ status: 200, body: { credential: jwt('second', start, DAY) } }],
+    });
+    const provider = setup(url, clock, {
+      registerPath: '/devices/enroll',
+      rotatePath: '/devices/renew',
+    }).make();
+    await provider.current();
+    clock.now = new Date(start.getTime() + 0.95 * DAY);
+    await provider.current();
+
+    expect(calls.map((c) => c.path)).toEqual(['/devices/enroll', '/devices/renew']);
+  });
 
   it('writes device.json at mode 0600 even when a leftover temp file is 0644', async () => {
     const clock = { now: start };
