@@ -9,15 +9,18 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
+  applyPolicy,
   CollectorConfig,
   createLogger,
   DiskBuffer,
   flushOnce,
   HttpUploader,
   StaticCredentialProvider,
+  type ContentLevel,
   type DaemonDeps,
   type UploadOutcome,
 } from '@fwcoach/collector';
+import type { TelemetryEvent } from '@fwcoach/contracts';
 import {
   generateOrg,
   type DayTraffic,
@@ -106,9 +109,10 @@ export interface DeviceUpload {
 
 /**
  * Uploads a generateDay() day through the collector's own code: each device
- * gets a DiskBuffer in a temp dir, its events are appended, and flushOnce
- * drains it through HttpUploader with the device's token, as the daemon
- * does. Throws if a device's buffer does not drain.
+ * gets a DiskBuffer in a temp dir, its events pass the content policy at the
+ * default level and are appended, and flushOnce drains it through
+ * HttpUploader with the device's token, as the daemon does. Throws if the
+ * policy drops an event or a device's buffer does not drain.
  *
  * `traffic.oversized` is not sent. It is BE-1's check, and sending it here
  * would put its event_rejected replacement in every ticket's run.
@@ -149,7 +153,7 @@ async function replayDevice(device: DeviceTraffic): Promise<DeviceUpload> {
     cursors: new Map(),
   };
   try {
-    await buffer.append(device.events);
+    await buffer.append(device.events.map((event) => allowed(event, collector.contentLevel)));
     await flushOnce(deps, AbortSignal.timeout(60_000));
     const left = (await buffer.stats()).events;
     if (left > 0) {
@@ -162,6 +166,20 @@ async function replayDevice(device: DeviceTraffic): Promise<DeviceUpload> {
     buffer.close();
     rmSync(stateDir, { recursive: true, force: true });
   }
+}
+
+/**
+ * A generated event the policy drops is a generator or allowlist bug, and
+ * would quietly shrink every count a check compares against the traffic.
+ */
+function allowed(event: TelemetryEvent, level: ContentLevel): TelemetryEvent {
+  const result = applyPolicy(event, level);
+  if (result.action === 'drop') {
+    throw new Error(
+      `The content policy dropped generated ${event.event_type} event ${event.event_id}: ${result.reason}. Fix generateDay or the allowlist.`,
+    );
+  }
+  return result.event;
 }
 
 let pool: pg.Pool | undefined;
