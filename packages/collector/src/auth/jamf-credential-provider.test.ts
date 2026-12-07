@@ -187,6 +187,27 @@ describe('JamfCredentialProvider', () => {
     expect(await provider.deviceId()).toBe('dev_SYNTHETIC0002');
   });
 
+  it('returns the stored device ID without the network, even when the credential has expired', async () => {
+    const clock = { now: start };
+    const issued = new Date(start.getTime() - 2 * DAY);
+    const { url, calls } = await pipeline({});
+    const { stateDir, make } = setup(url, clock);
+    writeFileSync(
+      join(stateDir, DEVICE_FILE),
+      JSON.stringify({
+        device_id: 'dev_SYNTHETIC0001',
+        credential: jwt('expired', issued, DAY),
+        received_at: issued.toISOString(),
+      }),
+    );
+
+    const provider = make();
+    expect(await provider.deviceId()).toBe('dev_SYNTHETIC0001');
+    await provider.invalidate();
+    expect(await provider.deviceId()).toBe('dev_SYNTHETIC0001');
+    expect(calls).toEqual([]);
+  });
+
   it('registers once when called concurrently on first run', async () => {
     const clock = { now: start };
     const { url, calls } = await pipeline({

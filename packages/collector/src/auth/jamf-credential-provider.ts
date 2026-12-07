@@ -72,9 +72,14 @@ export class JamfCredentialProvider implements CredentialProvider {
     return Promise.resolve();
   }
 
-  /** The ID the pipeline assigned at registration. Every event carries it. */
+  /**
+   * The ID the pipeline assigned at registration. Every event carries it.
+   * Read from device.json without rotating, so an offline device with an
+   * expired credential keeps collecting and builds a backlog.
+   */
   async deviceId(): Promise<string> {
-    return (await this.ensure()).device_id;
+    this.device ??= this.load();
+    return (this.device ?? (await this.ensure())).device_id;
   }
 
   private ensure(): Promise<StoredDevice> {
