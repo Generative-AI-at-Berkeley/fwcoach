@@ -447,6 +447,25 @@ describe('flushOnce', () => {
     expect(server.requests).toHaveLength(2);
   });
 
+  it('waits at least the retryAfterMs a retryable outcome carries', async () => {
+    // shortcut: a fake uploader, because HttpUploader sets retryAfterMs only
+    // from PR #58 on. Answer 503 with Retry-After: 900 from a stub once it does.
+    const outcome = { kind: 'retryable', reason: 'HTTP 503', retryAfterMs: 900_000 };
+    const d: DaemonDeps = {
+      ...deps([]),
+      uploader: { upload: () => Promise.resolve(outcome as UploadOutcome) },
+      now: () => new Date(T0),
+      random: () => 0,
+    };
+    const state = newDaemonState();
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+
+    expect(state.upload).toBe(UploadState.BackingOff);
+    expect(state.retryAt).toBe(T0 + 900_000);
+  });
+
   it('keeps the batch and reports unauthorized when a re-registered credential is refused', async () => {
     const exp = Math.floor(Date.now() / 1000) + 86_400;
     const jwt = `h.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.s`;

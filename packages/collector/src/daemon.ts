@@ -380,10 +380,14 @@ async function deliver(
     case 'rate_limited':
       backOff(deps, state, UploadState.RateLimited, outcome.retryAfterMs);
       return false;
-    case 'retryable':
+    case 'retryable': {
+      // shortcut: the cast reads retryAfterMs before UploadOutcome declares
+      // it on retryable. Drop the cast once PR #58 lands.
+      const { retryAfterMs = 0 } = outcome as { retryAfterMs?: number };
       deps.logger.warn({ reason: outcome.reason }, 'upload failed, backing off');
-      backOff(deps, state, UploadState.BackingOff, 0);
+      backOff(deps, state, UploadState.BackingOff, retryAfterMs);
       return false;
+    }
     case 'unauthorized':
       // Refresh and re-registration were already tried. Keep the events and
       // keep trying, so a fixed credential on the server side recovers.
@@ -446,7 +450,8 @@ async function reject(deps: DaemonDeps, event: TelemetryEvent): Promise<void> {
 /**
  * Exponential backoff with full jitter: a random wait up to a window that
  * starts at one flush interval and doubles per failure, capped at 30 minutes.
- * A rate limit waits its Retry-After first, then the jittered wait.
+ * A Retry-After (on a 429, or on a retryable outcome) is waited first, then
+ * the jittered wait.
  */
 function backOff(deps: DaemonDeps, state: DaemonState, upload: UploadState, atLeastMs: number) {
   state.failures++;
