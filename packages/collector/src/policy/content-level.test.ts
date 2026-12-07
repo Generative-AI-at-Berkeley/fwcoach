@@ -32,6 +32,18 @@ describe('applyPolicy', () => {
     expect(result.action === 'send' && result.event.msg).toBe('agent_invoked');
   });
 
+  // `input` is a content key elsewhere, but here it holds a token count.
+  it.each(['L0', 'L1'] as const)('sends token counts intact at %s', (level) => {
+    const tokens = { input: 1200, output: 340, cache_read: 9000, cache_write: 50, total: 10590 };
+    const usage = {
+      ...fixture,
+      event_type: 'token_usage',
+      data: { generation: { id: 'gen-1', loop_count: 1, status: 'completed' }, tokens },
+    } as TelemetryEvent;
+    const result = applyPolicy(usage, level);
+    expect(result.action === 'send' && result.event.data).toEqual({ ...usage.data, tokens });
+  });
+
   it('refuses L2 until it is built and reviewed', () => {
     expect(applyPolicy(fixture, 'L2').action).toBe('drop');
   });

@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
-import { TelemetryEvent } from '@fwcoach/contracts';
+import { EventType, FIELD_ALLOWLIST, Harness, TelemetryEvent } from '@fwcoach/contracts';
 import { describe, expect, it } from 'vitest';
 
+import type { Observation } from '../adapters/types.js';
+import { normalize } from '../normalize/normalizer.js';
 import { applyPolicy, type ContentLevel } from './content-level.js';
 
 const require = createRequire(import.meta.url);
@@ -245,7 +247,7 @@ describe('applyPolicy allowlist (ADR 0015)', () => {
     expect(result).toMatchObject({
       action: 'send',
       event: { model: { name: 'withheld' }, data: event.data },
-      withheld: ['$.model.name'],
+      withheld: ['model.name'],
     });
     expect(JSON.stringify(result)).not.toContain('merger');
   });
@@ -332,13 +334,16 @@ function injectKeys(value: unknown, rand: () => number): unknown {
 
 type Path = (string | number)[];
 
+// The event's or observation's type: the policy and normalize dispatch on it.
+const DISPATCH: Path = ['event_type', 'type'];
+
 /**
- * Replaces string leaves, except the type the policy dispatches on, with a
- * leak, and records where in `hits`.
+ * Replaces string leaves, except the type, with a leak, and records where in
+ * `hits`.
  */
 function injectValues(value: unknown, rand: () => number, hits: Path[], at: Path = []): unknown {
   if (typeof value === 'string') {
-    if (at.at(-1) === 'event_type' || rand() >= 0.3) return value;
+    if ((at.length === 1 && DISPATCH.includes(at[0] as string)) || rand() >= 0.3) return value;
     hits.push(at);
     return pick(rand, LEAKS);
   }
@@ -466,5 +471,109 @@ describe('applyPolicy fuzz', () => {
         `seed ${seed}`,
       ).toEqual([]);
     }
+  });
+});
+
+// AC4: the real path. Adapter observations, with extra keys at every depth and
+// leaks in their values, go through normalize and the policy as the daemon
+// runs them (toSendable in daemon.ts).
+function observationOf(event: TelemetryEvent): Observation {
+  return {
+    type: event.event_type,
+    occurredAt: event.occurred_at,
+    sourceKey: [event.event_id],
+    msg: event.msg,
+    session: {
+      sessionId: event.session.session_id,
+      conversationId: event.session.conversation_id,
+      promptId: event.session.prompt_id,
+      source: event.session.source,
+    },
+    model: { name: event.model.name, id: event.model.id },
+    repoName: event.repo.name,
+    data: event.data,
+  };
+}
+
+const OBSERVATIONS: Observation[] = [
+  ...FIXTURES.map((name) => observationOf(fixture(name))),
+  {
+    ...observationOf(fixture('token_usage')),
+    subagent: { parentSessionId: 'sess-1', subagentId: 'sub-1' },
+    credits: CREDITS_EXT.fwcoach.credits,
+  },
+  {
+    ...observationOf(fixture('sessionStart')),
+    type: EventType.PdlcStageStarted,
+    data: { stage: 'design-review', gate: { passed: true } },
+  },
+];
+
+// Kiro and Cursor Agent go out with ext.fwcoach.harness set.
+const HARNESSES = [Harness.ClaudeCode, Harness.Kiro, Harness.CursorAgent];
+
+/** Every leaf in a JSON value with its table path, list indexes collapsed to []. */
+function leaves(value: unknown, at = ''): [string, unknown][] {
+  if (Array.isArray(value)) return value.flatMap((v) => leaves(v, `${at}[]`));
+  if (value === null || typeof value !== 'object') return [[at, value]];
+  return Object.entries(value).flatMap(([k, v]) => leaves(v, at === '' ? k : `${at}.${k}`));
+}
+
+/**
+ * A leaf may be on the wire if its type's contracts table lists it for the
+ * level, or if it holds the fixed value ADR 0015 sends for a field the
+ * contract requires: `withheld`, the event type as msg, a null repo name.
+ */
+function allowedOnWire(type: EventType, level: 'L0' | 'L1', path: string, value: unknown) {
+  return (
+    FIELD_ALLOWLIST[type][level].includes(path) ||
+    value === 'withheld' ||
+    (path === 'msg' && value === type) ||
+    (path === 'repo.name' && value === null)
+  );
+}
+
+const OBSERVATION_RUNS = 10_000;
+
+describe('normalize and applyPolicy fuzz, from adapter observations', () => {
+  it(`sends no field outside the contracts table across ${OBSERVATION_RUNS} observations`, () => {
+    const violations: string[] = [];
+    const sent = new Set<string>();
+    for (let seed = 1; seed <= OBSERVATION_RUNS; seed++) {
+      const rand = mulberry32(seed);
+      const level = pick(rand, ['L0', 'L1'] as const);
+      const knownNames = rand() < 0.5 ? ALL_NAMES : new Set<string>();
+      const harness = pick(rand, HARNESSES);
+      const clean = pick(rand, OBSERVATIONS);
+      const keyed = rand() < 0.8 ? injectKeys(clean, rand) : clean;
+      const obs = (rand() < 0.5 ? injectValues(keyed, rand, []) : keyed) as Observation;
+      let event: TelemetryEvent;
+      try {
+        event = normalize(obs, {
+          harness,
+          harnessVersion: '1.0.0',
+          agentVersion: '0.1.0',
+          deviceId: 'dev_TEST',
+        });
+      } catch {
+        // The contract refused it, so it never reaches the policy or the wire.
+        continue;
+      }
+      const result = applyPolicy(event, level, knownNames);
+      if (result.action === 'drop') continue;
+      sent.add(`${result.event.event_type} ${level}`);
+      if (JSON.stringify(result).includes(MARKER)) violations.push(`seed ${seed}: marker sent`);
+      if (!TelemetryEvent.safeParse(result.event).success) violations.push(`seed ${seed}: not v2`);
+      for (const [path, value] of leaves(result.event)) {
+        if (!allowedOnWire(result.event.event_type, level, path, value)) {
+          violations.push(`seed ${seed}: ${path} at ${level}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+    // Every type in the corpus reached the wire at both levels, so no case passed by being dropped.
+    expect([...sent].sort()).toEqual(
+      [...new Set(OBSERVATIONS.flatMap((o) => [`${o.type} L0`, `${o.type} L1`]))].sort(),
+    );
   });
 });

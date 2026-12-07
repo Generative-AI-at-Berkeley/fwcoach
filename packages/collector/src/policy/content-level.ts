@@ -1,6 +1,6 @@
-import type { TelemetryEvent } from '@fwcoach/contracts';
+import { FIELD_ALLOWLIST, type TelemetryEvent } from '@fwcoach/contracts';
 
-import { allowlist, PASS_THROUGH } from './allowlist.js';
+import { allowlist } from './allowlist.js';
 
 /**
  * How much of the engineer's work product may leave the machine (spec 7.3).
@@ -22,10 +22,10 @@ export type ContentLevel = (typeof ContentLevel)[keyof typeof ContentLevel];
 
 /**
  * Keys that carry content, paths or tool arguments, compared lowercased with
- * `_` and `-` removed. The per-type tables in allowlist.ts are the policy.
- * This scan only guards the types whose data passes through without a table
- * (daemon_heartbeat, event_rejected): if one of these keys shows up there,
- * the event is dropped rather than sent.
+ * `_` and `-` removed. The allowlist (FIELD_ALLOWLIST in contracts) is the
+ * policy. This scan is the second line: it runs on what the allowlist kept,
+ * and if one of these keys or a path-like value shows up, the event is
+ * dropped rather than sent.
  */
 const CONTENT_KEYS = new Set(
   [
@@ -78,6 +78,17 @@ export function findContent(value: unknown, at = '$'): string[] {
 }
 
 /**
+ * Whether a key hit from findContent is a field the table lists, or on the
+ * way to one. The table already decided those keys: `input` under
+ * data.tokens is a token count. A path-like value hit never matches, and
+ * neither does a key under a `*` path.
+ */
+function listed(paths: readonly string[], hit: string): boolean {
+  const path = hit.replace(/^\$\./, '').replace(/\[\d+\]/g, '[]');
+  return paths.some((p) => p === path || p.startsWith(`${path}.`) || p.startsWith(`${path}[]`));
+}
+
+/**
  * `withheld` lists the table paths whose value had the wrong shape and went
  * out as a placeholder. Paths only, never values, so it is safe to count or log.
  */
@@ -103,11 +114,11 @@ export function applyPolicy(
   }
   const allowed = allowlist(event, { names: level === ContentLevel.L1, knownNames });
   if (!allowed.ok) return { action: 'drop', reason: allowed.reason };
-  if (PASS_THROUGH.has(event.event_type)) {
-    const found = findContent(allowed.event.data, '$.data');
-    if (found.length > 0) {
-      return { action: 'drop', reason: `content present at ${found.join(', ')}` };
-    }
+  const found = findContent(allowed.event).filter(
+    (hit) => !listed(FIELD_ALLOWLIST[event.event_type][level], hit),
+  );
+  if (found.length > 0) {
+    return { action: 'drop', reason: `content present at ${found.join(', ')}` };
   }
   return { action: 'send', event: allowed.event, withheld: allowed.withheld };
 }
