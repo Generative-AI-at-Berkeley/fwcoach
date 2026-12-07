@@ -1,9 +1,10 @@
 import {
   closeSync,
+  fstatSync,
   fsyncSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readSync,
   renameSync,
   rmSync,
   writeSync,
@@ -21,6 +22,8 @@ export const SENT_LOG_FILE = 'sent.jsonl';
 const SENT_LOG_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Past this the oldest entries are dropped, whatever their age. */
 const SENT_LOG_MAX_BYTES = 10 * 1024 * 1024;
+/** The file may grow to this before it is compacted back to the bounds. */
+const SENT_LOG_COMPACT_AT_BYTES = 2 * SENT_LOG_MAX_BYTES;
 
 const SentAt = z.object({ sent_at: z.iso.datetime() });
 const Entry = SentAt.extend({ message: DeliveryMessage });
@@ -43,69 +46,117 @@ export class SentLog {
   }
 
   /**
-   * Rewrites the whole file through a temp file and a rename, so a crash
-   * leaves the old log or the new one, and the bounds are applied on every
-   * write. At 10 MB, once per accepted batch, that is cheap.
+   * Appends, and rewrites the file only once it passes twice the size bound,
+   * so an accepted batch costs one small write. Not fsynced: power loss can
+   * cost the last entries, and they only feed `fwcoach show`.
    */
   append(events: readonly TelemetryEvent[]): void {
-    const now = this.now();
-    const cutoff = now.getTime() - SENT_LOG_MAX_AGE_MS;
-    const lines = this.lines().filter((line) => sentAt(line) >= cutoff);
-    const sent = now.toISOString();
-    for (const event of events) {
-      lines.push(JSON.stringify({ sent_at: sent, message: wrap(event) }));
+    const sent = this.now().toISOString();
+    const lines = events.map(
+      (event) => `${JSON.stringify({ sent_at: sent, message: wrap(event) })}\n`,
+    );
+    mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
+    const fd = openSync(this.path, 'a', 0o600);
+    let size: number;
+    try {
+      writeSync(fd, lines.join(''));
+      size = fstatSync(fd).size;
+    } finally {
+      closeSync(fd);
     }
-    let bytes = lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
-    let first = 0;
-    while (bytes > SENT_LOG_MAX_BYTES && first < lines.length) {
-      bytes -= Buffer.byteLength(lines[first++] ?? '') + 1;
-    }
-    this.write(lines.slice(first));
+    if (size > SENT_LOG_COMPACT_AT_BYTES) this.compact();
   }
 
-  /** Messages sent at or after `since`, oldest first. Reads only: no file is created. */
+  /**
+   * Messages sent at or after `since`, oldest first, within the bounds
+   * compaction keeps. Reads only: no file is created.
+   */
   read(since: Date): DeliveryMessage[] {
+    const from = Math.max(since.getTime(), this.cutoff());
     const out: DeliveryMessage[] = [];
-    for (const line of this.lines()) {
+    for (const line of this.newest()) {
       const entry = parseLine(Entry, line);
-      if (entry !== undefined && Date.parse(entry.sent_at) >= since.getTime()) {
+      if (entry !== undefined && Date.parse(entry.sent_at) >= from) {
         out.push(entry.message);
       }
     }
     return out;
   }
 
-  private lines(): string[] {
-    let raw: string;
+  private cutoff(): number {
+    return this.now().getTime() - SENT_LOG_MAX_AGE_MS;
+  }
+
+  private newest(): string[] {
+    return this.window()
+      .toString('utf8')
+      .split('\n')
+      .filter((line) => line !== '');
+  }
+
+  /** The whole lines in the last SENT_LOG_MAX_BYTES of the file. */
+  private window(): Buffer {
+    let fd: number;
     try {
-      raw = readFileSync(this.path, 'utf8');
+      fd = openSync(this.path, 'r');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return Buffer.alloc(0);
       throw error;
     }
-    return raw.split('\n').filter((line) => line !== '');
+    try {
+      const size = fstatSync(fd).size;
+      const trimmed = size > SENT_LOG_MAX_BYTES;
+      // One byte before the window, so a line starting exactly at it is kept.
+      const start = trimmed ? size - SENT_LOG_MAX_BYTES - 1 : 0;
+      const chunk = Buffer.alloc(size - start);
+      const read = chunk.subarray(0, readSync(fd, chunk, 0, chunk.length, start));
+      if (!trimmed) return read;
+      // Up to the first newline is a line that started before the window.
+      const newline = read.indexOf(0x0a);
+      return newline === -1 ? Buffer.alloc(0) : read.subarray(newline + 1);
+    } finally {
+      closeSync(fd);
+    }
   }
 
   /**
-   * A leftover temp file is removed first because `open` sets the mode only
-   * when it creates the file, and a 0644 leftover would carry over.
+   * Rewrites the file to the bounds through a temp file and a rename, so a
+   * crash leaves the old log or the new one. A leftover temp file is removed
+   * first because `open` sets the mode only when it creates the file, and a
+   * 0644 leftover would carry over.
    */
-  private write(lines: readonly string[]): void {
-    mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
+  private compact(): void {
+    const window = this.window();
+    const cutoff = this.cutoff();
+    // Entries are in the order they were sent, so the old ones are all at the start.
+    let offset = 0;
+    while (offset < window.length) {
+      const end = window.indexOf(0x0a, offset);
+      const next = end === -1 ? window.length : end + 1;
+      if (sentAt(window.subarray(offset, next).toString('utf8')) >= cutoff) break;
+      offset = next;
+    }
     const temp = `${this.path}.tmp`;
     rmSync(temp, { force: true });
     const fd = openSync(temp, 'wx', 0o600);
     try {
-      writeSync(fd, lines.map((line) => `${line}\n`).join(''));
+      writeSync(fd, window.subarray(offset));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
     renameSync(temp, this.path);
+    // The rename is durable only once the directory entry is on disk.
+    const dir = openSync(this.stateDir, 'r');
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
   }
 }
 
-/** A line that does not parse sorts as oldest, so the next append drops it. */
+/** A line that does not parse sorts as oldest, so compaction drops it when it leads. */
 function sentAt(line: string): number {
   const entry = parseLine(SentAt, line);
   return entry === undefined ? Number.NEGATIVE_INFINITY : Date.parse(entry.sent_at);

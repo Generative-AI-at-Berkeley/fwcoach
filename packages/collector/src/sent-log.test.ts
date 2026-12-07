@@ -76,7 +76,7 @@ describe('SentLog', () => {
     expect(lastDay.map((m) => m.payload.msg)).toEqual(['now']);
   });
 
-  it('drops what was sent more than 7 days ago on the next write', () => {
+  it('reads nothing sent more than 7 days ago', () => {
     let now = new Date('2026-12-01T00:00:00Z');
     const log = new SentLog(freshDir(), () => now);
     log.append([event(0, 'eight days ago')]);
@@ -86,7 +86,7 @@ describe('SentLog', () => {
     expect(log.read(longAgo).map((m) => m.payload.msg)).toEqual(['now']);
   });
 
-  it('drops the oldest entries to stay under 10 MB', () => {
+  it('reads only the newest 10 MB', () => {
     const stateDir = freshDir();
     const log = new SentLog(stateDir);
     const big = 'x'.repeat(1024 * 1024);
@@ -94,8 +94,44 @@ describe('SentLog', () => {
 
     const kept = log.read(longAgo).map((m) => m.payload.msg.split(' ')[0]);
 
-    expect(statSync(join(stateDir, SENT_LOG_FILE)).size).toBeLessThanOrEqual(10 * 1024 * 1024);
     expect(kept).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10']);
+  });
+
+  it('appends to the file instead of rewriting it', () => {
+    const stateDir = freshDir();
+    const log = new SentLog(stateDir);
+    log.append([event(0)]);
+    const before = statSync(join(stateDir, SENT_LOG_FILE));
+
+    log.append([event(1)]);
+
+    const after = statSync(join(stateDir, SENT_LOG_FILE));
+    expect(after.ino).toBe(before.ino);
+    expect(after.size).toBeGreaterThan(before.size);
+  });
+
+  it('compacts to the newest 10 MB of the last 7 days once the file passes 20 MB', () => {
+    const stateDir = freshDir();
+    const now = new Date('2026-12-10T00:00:00Z');
+    const line = (n: number, sentAt: Date) =>
+      `${JSON.stringify({ sent_at: sentAt.toISOString(), message: wrap(event(n, `${String(n)} ${'x'.repeat(1024 * 1024)}`)) })}\n`;
+    const seeded = [line(0, new Date(now.getTime() - 8 * DAY))];
+    for (let n = 1; n <= 20; n++) seeded.push(line(n, new Date(now.getTime() - DAY)));
+    writeFileSync(join(stateDir, SENT_LOG_FILE), seeded.join(''), { mode: 0o600 });
+    const log = new SentLog(stateDir, () => now);
+
+    log.append([event(21, '21 now')]);
+
+    const file = statSync(join(stateDir, SENT_LOG_FILE));
+    expect(file.size).toBeLessThanOrEqual(10 * 1024 * 1024);
+    expect(file.mode & 0o777).toBe(0o600);
+    const sentAts = readFileSync(join(stateDir, SENT_LOG_FILE), 'utf8')
+      .split('\n')
+      .filter((l) => l !== '')
+      .map((l) => (JSON.parse(l) as { sent_at: string }).sent_at);
+    expect(sentAts.every((at) => Date.parse(at) >= now.getTime() - 7 * DAY)).toBe(true);
+    expect(log.read(longAgo).at(-1)?.payload.msg).toBe('21 now');
+    expect(readdirSync(stateDir)).toEqual([SENT_LOG_FILE]);
   });
 
   it('reads nothing and creates nothing before anything was sent', () => {

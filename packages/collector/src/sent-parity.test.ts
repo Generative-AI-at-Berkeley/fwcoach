@@ -127,7 +127,7 @@ describe('collector output against what ingest stored', () => {
       ),
     );
     await runOnce(adapters, secondPass);
-    const printedByShow = formatMessages(new SentLog(stateDir).read(secondPass));
+    const printedByShow = formatMessages(new SentLog(stateDir, () => secondPass).read(secondPass));
 
     const storedNow = [...stored.values()].filter((m) => !storedBefore.has(m.msg_id));
     expect(storedNow).toHaveLength(2);
