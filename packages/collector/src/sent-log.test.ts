@@ -115,8 +115,10 @@ describe('SentLog', () => {
     const now = new Date('2026-12-10T00:00:00Z');
     const line = (n: number, sentAt: Date) =>
       `${JSON.stringify({ sent_at: sentAt.toISOString(), message: wrap(event(n, `${String(n)} ${'x'.repeat(1024 * 1024)}`)) })}\n`;
-    const seeded = [line(0, new Date(now.getTime() - 8 * DAY))];
-    for (let n = 1; n <= 20; n++) seeded.push(line(n, new Date(now.getTime() - DAY)));
+    // The last 10 MB holds entries 12 to 21. Of those, 12 to 14 are past 7 days.
+    const seeded = [];
+    for (let n = 0; n <= 14; n++) seeded.push(line(n, new Date(now.getTime() - 8 * DAY)));
+    for (let n = 15; n <= 20; n++) seeded.push(line(n, new Date(now.getTime() - DAY)));
     writeFileSync(join(stateDir, SENT_LOG_FILE), seeded.join(''), { mode: 0o600 });
     const log = new SentLog(stateDir, () => now);
 
@@ -125,12 +127,12 @@ describe('SentLog', () => {
     const file = statSync(join(stateDir, SENT_LOG_FILE));
     expect(file.size).toBeLessThanOrEqual(10 * 1024 * 1024);
     expect(file.mode & 0o777).toBe(0o600);
-    const sentAts = readFileSync(join(stateDir, SENT_LOG_FILE), 'utf8')
+    const kept = readFileSync(join(stateDir, SENT_LOG_FILE), 'utf8')
       .split('\n')
       .filter((l) => l !== '')
-      .map((l) => (JSON.parse(l) as { sent_at: string }).sent_at);
-    expect(sentAts.every((at) => Date.parse(at) >= now.getTime() - 7 * DAY)).toBe(true);
-    expect(log.read(longAgo).at(-1)?.payload.msg).toBe('21 now');
+      .map((l) => (JSON.parse(l) as { message: { payload: { msg: string } } }).message.payload.msg)
+      .map((msg) => msg.split(' ')[0]);
+    expect(kept).toEqual(['15', '16', '17', '18', '19', '20', '21']);
     expect(readdirSync(stateDir)).toEqual([SENT_LOG_FILE]);
   });
 
