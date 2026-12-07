@@ -14,7 +14,6 @@ Status: **draft.** Not sent until AG-2 and AG-3 have added their rows below.
 | Addition                     | Where                                       | Why                                                                                       |
 | ---------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `kiro`, `cursor-agent`       | new `source.ide` values                     | Two harnesses the pipeline cannot name today                                              |
-| `fwcoach`                    | new `source.ide` value                      | `daemon_heartbeat` and `event_rejected` come from the collector, not a harness            |
 | `is_subagent`, `subagent_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable                           |
 | `credits`                    | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other                 |
 | `token_usage` for Kiro turns | existing event type, `data.tokens` left out | One event per completed turn, carrying credits                                            |
@@ -29,7 +28,6 @@ A missing key means not measured, as in the payload document. We never send
 | -------------- | ---------------------------------------- | ----------------------------------------------- |
 | `kiro`         | Amazon Kiro, IDE or CLI                  | Not covered today                               |
 | `cursor-agent` | Cursor's command-line agent, not the IDE | Spec 6.2 reports IDE and agent as two harnesses |
-| `fwcoach`      | The collector itself (AG-1)              | Its own events belong to no harness             |
 
 Until accepted, Cursor Agent events go out with `source.ide: "cursor"` and the
 real value in `ext.fwcoach.harness`. Kiro has no accepted value to fall back
@@ -37,12 +35,6 @@ to, and if the pipeline rejects an unknown `source.ide` those events are lost.
 So the collector holds Kiro events in its local buffer and does not upload them
 until Freshworks answers question 3 below. The mock ingest accepts `kiro`, so
 development and the demo are not blocked.
-
-`daemon_heartbeat` and `event_rejected` go out with `source.ide: "fwcoach"`
-now, so nothing that counts devices per harness from `source.ide` counts a
-collector install as a Claude Code device. The mock accepts it. If the real
-pipeline rejects it before Freshworks accepts the value, only collector health
-events are lost, never usage events.
 
 ## Subagent link (every event emitted inside a subagent run)
 
