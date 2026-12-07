@@ -232,6 +232,17 @@ function captureLogs(d: DaemonDeps): Record<string, unknown>[] {
 
 const buffered = async (d: DaemonDeps) => (await d.buffer.stats()).events;
 
+/** Flushes `passes` times, one flush interval apart, as runDaemon does. */
+async function flushEveryInterval(
+  { d, clock, state }: ReturnType<typeof flushDeps>,
+  passes: number,
+) {
+  for (let pass = 0; pass < passes; pass++) {
+    await flushOnce(d, live(), state);
+    clock.ms += d.config.flushIntervalSeconds * 1000;
+  }
+}
+
 describe('flushOnce', () => {
   it('drains the buffer in batches until it is empty', async () => {
     const server = await ingest(reply(200));
@@ -351,6 +362,45 @@ describe('flushOnce', () => {
     expect(await buffered(d)).toBe(0);
     expect(state.upload).toBe(UploadState.Ok);
   });
+
+  // "No more 429s than the burst allows": the server lets BURST requests
+  // through back to back, so at most that many may be refused while the
+  // collector learns its pace. Old behaviour hit a 429 on every flush.
+  it('drains 72 hours of backlog at the server pace, with no more 429s than its burst', async () => {
+    const BURST = 2;
+    const REFILL_MS = 150_000;
+    const bucket = { tokens: BURST, at: T0 };
+    let clock = { ms: T0 };
+    const server = await ingest((events, res) => {
+      bucket.tokens = Math.min(BURST, bucket.tokens + (clock.ms - bucket.at) / REFILL_MS);
+      bucket.at = clock.ms;
+      if (bucket.tokens < 1) {
+        const waitS = Math.ceil(((1 - bucket.tokens) * REFILL_MS) / 1000);
+        reply(429, {}, { 'retry-after': String(waitS) })(events, res);
+        return;
+      }
+      bucket.tokens--;
+      reply(200)(events, res);
+    });
+    const flush = flushDeps(server.url, { random: () => 0 });
+    clock = flush.clock;
+    // One event every 30 s for 72 hours: 8640 events, 18 batches, about 6 MB.
+    const backlog = Array.from({ length: 8640 }, (_, i) => ({
+      ...event(i),
+      occurred_at: new Date(T0 - 72 * 3_600_000 + i * 30_000).toISOString(),
+    }));
+    await flush.d.buffer.append(backlog);
+
+    await flushEveryInterval(flush, 24);
+
+    const delivered = server.requests.filter((r) => r.status === 200).flatMap((r) => r.events);
+    expect(await buffered(flush.d)).toBe(0);
+    expect(delivered).toHaveLength(backlog.length);
+    expect(new Set(delivered.map((e) => e.event_id))).toEqual(
+      new Set(backlog.map((e) => e.event_id)),
+    );
+    expect(server.requests.filter((r) => r.status === 429).length).toBeLessThanOrEqual(BURST);
+  }, 30_000);
 
   it('backs off with full jitter after a server error, doubling the window each time', async () => {
     const server = await ingest(reply(503));

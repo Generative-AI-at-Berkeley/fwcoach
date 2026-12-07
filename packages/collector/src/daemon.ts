@@ -56,6 +56,12 @@ export interface DaemonState {
   /** No upload before this time, in ms since the epoch. */
   retryAt: number;
   /**
+   * Batches one flush may send while draining a backlog. Set by a 429 to the
+   * batches that got through before it, which is the server's burst, and
+   * cleared once the buffer is empty. Null means BATCHES_PER_FLUSH.
+   */
+  batchesPerFlush: number | null;
+  /**
    * Observations that failed normalization or the content policy since the
    * previous heartbeat. Records ingest refuses are not counted here: ingest
    * records them itself, and the collector logs them.
@@ -71,6 +77,7 @@ export function newDaemonState(): DaemonState {
     lastSuccessAt: null,
     failures: 0,
     retryAt: 0,
+    batchesPerFlush: null,
     dropped: 0,
     evictedReported: 0,
   };
@@ -219,14 +226,25 @@ export async function emitHeartbeat(
 /** Under the mock's 5 MB body limit once base64 and the OTLP envelope are added. */
 const BATCH_LIMIT = { maxEvents: 500, maxBytes: 1_000_000 };
 const BACKOFF_CAP_MS = 30 * 60_000;
+/**
+ * A full 10 MB buffer is about 30 batches, so a backlog after days offline
+ * drains over a few flushes instead of in one burst at wake-up. Normal
+ * traffic is one batch per flush, well under this.
+ */
+const BATCHES_PER_FLUSH = 10;
 
 /**
- * Uploads from the buffer until it is empty, the server pushes back, or the
- * signal aborts. Each outcome decides the batch's fate (docs/contracts/ingest.md,
- * "Behaviour both sides implement"), so no batch can block the buffer:
- * accepted and partial are acked, a refused request is acked and counted,
- * too_large is split, and the rest keep the batch and set when to try again.
- * While that time has not come, this returns without uploading.
+ * Uploads from the buffer until it is empty, the flush has sent its share of
+ * batches, the server pushes back, or the signal aborts. Each outcome decides
+ * the batch's fate (docs/contracts/ingest.md, "Behaviour both sides
+ * implement"), so no batch can block the buffer: accepted and partial are
+ * acked, a refused request is acked and counted, too_large is split, and the
+ * rest keep the batch and set when to try again. While that time has not
+ * come, this returns without uploading.
+ *
+ * A 429 also lowers the batches per flush to what the server let through, so
+ * the rest of a backlog drains at the server's pace without sleeping between
+ * batches, which would wake the laptop more often than the flush interval.
  */
 export async function flushOnce(
   deps: DaemonDeps,
@@ -234,10 +252,18 @@ export async function flushOnce(
   state: DaemonState = newDaemonState(),
 ): Promise<void> {
   if (clock(deps).getTime() < state.retryAt) return;
-  while (!signal.aborted) {
+  let sent = 0;
+  while (!signal.aborted && sent < (state.batchesPerFlush ?? BATCHES_PER_FLUSH)) {
     const batch = await deps.buffer.peek(BATCH_LIMIT);
-    if (batch.length === 0) return;
-    if (!(await deliver(deps, state, batch))) return;
+    if (batch.length === 0) {
+      state.batchesPerFlush = null;
+      return;
+    }
+    if (!(await deliver(deps, state, batch))) {
+      if (state.upload === UploadState.RateLimited) state.batchesPerFlush = Math.max(1, sent);
+      return;
+    }
+    sent++;
   }
 }
 
