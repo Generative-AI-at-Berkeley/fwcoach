@@ -61,6 +61,7 @@ describe('POST /v1/logs', () => {
     const app = buildApp({
       store: {
         kind: store.kind,
+        ready: () => store.ready(),
         store: (deviceId, messages) => {
           deviceIds.push(deviceId);
           return store.store(deviceId, messages);
@@ -68,10 +69,11 @@ describe('POST /v1/logs', () => {
       },
       logger: false,
     });
+    const token = 'synthetic-token-E0001';
     await app.inject({
       method: 'POST',
       url: '/v1/logs',
-      headers: { authorization: 'Bearer synthetic-token-E0001' },
+      headers: { authorization: `Bearer ${token}` },
       payload: batch,
     });
     // packages/testkit/src/traffic.test.ts pins the same pair for generateDay.
