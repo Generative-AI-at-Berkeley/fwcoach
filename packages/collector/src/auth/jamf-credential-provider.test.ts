@@ -1,4 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -65,10 +72,14 @@ function setup(
   return { stateDir, make };
 }
 
-const registered = (token: string) => ({
+const registered = (token: string, deviceId = 'dev_SYNTHETIC0001') => ({
   status: 200,
-  body: { device_id: 'dev_SYNTHETIC0001', credential: token },
+  body: { device_id: deviceId, credential: token },
 });
+
+const storedDeviceId = (stateDir: string) =>
+  (JSON.parse(readFileSync(join(stateDir, DEVICE_FILE), 'utf8')) as { device_id: string })
+    .device_id;
 
 describe('JamfCredentialProvider', () => {
   it('registers once with the Jamf credential and keeps the device credential at mode 0600', async () => {
@@ -151,5 +162,102 @@ describe('JamfCredentialProvider', () => {
     expect(JSON.parse(readFileSync(join(stateDir, DEVICE_FILE), 'utf8'))).toMatchObject({
       credential: fresh,
     });
+  });
+
+  it('registers again when the stored credential has expired and rotation is refused', async () => {
+    const clock = { now: start };
+    const issued = new Date(start.getTime() - 2 * DAY);
+    const fresh = jwt('fresh', start, DAY);
+    const { url } = await pipeline({
+      [ROTATE_PATH]: [{ status: 401 }],
+      [REGISTER_PATH]: [registered(fresh, 'dev_SYNTHETIC0002')],
+    });
+    const { stateDir, make } = setup(url, clock);
+    writeFileSync(
+      join(stateDir, DEVICE_FILE),
+      JSON.stringify({
+        device_id: 'dev_SYNTHETIC0001',
+        credential: jwt('expired', issued, DAY),
+        received_at: issued.toISOString(),
+      }),
+    );
+
+    const provider = make();
+    expect((await provider.current()).token).toBe(fresh);
+    expect(await provider.deviceId()).toBe('dev_SYNTHETIC0002');
+  });
+
+  it('registers once when called concurrently on first run', async () => {
+    const clock = { now: start };
+    const { url, calls } = await pipeline({
+      [REGISTER_PATH]: [
+        registered(jwt('a', start, DAY), 'dev_SYNTHETIC0001'),
+        registered(jwt('b', start, DAY), 'dev_SYNTHETIC0002'),
+      ],
+    });
+    const provider = setup(url, clock).make();
+
+    const [first, second] = await Promise.all([provider.deviceId(), provider.deviceId()]);
+    expect(calls.filter((c) => c.path === REGISTER_PATH)).toHaveLength(1);
+    expect(second).toBe(first);
+  });
+
+  it('keeps the device after a 401 when rotation fails for another reason', async () => {
+    const clock = { now: start };
+    const first = jwt('first', start, DAY);
+    const second = jwt('second', start, DAY);
+    const { url, calls } = await pipeline({
+      [REGISTER_PATH]: [
+        registered(first),
+        registered(jwt('fresh', start, DAY), 'dev_SYNTHETIC0002'),
+      ],
+      [ROTATE_PATH]: [{ status: 503 }, { status: 200, body: { credential: second } }],
+    });
+    const { stateDir, make } = setup(url, clock);
+    const provider = make();
+    await provider.current();
+
+    await provider.invalidate();
+    await expect(provider.current()).rejects.toThrow('HTTP 503');
+    expect(calls.filter((c) => c.path === REGISTER_PATH)).toHaveLength(1);
+    expect(storedDeviceId(stateDir)).toBe('dev_SYNTHETIC0001');
+
+    // The refused credential is not handed out again. The next call rotates.
+    expect((await provider.current()).token).toBe(second);
+  });
+
+  it.each(['/telemetry', '/telemetry/'])(
+    'keeps the path prefix of the base URL %s',
+    async (prefix) => {
+      const clock = { now: start };
+      const first = jwt('first', start, DAY);
+      const { url, calls } = await pipeline({
+        [`/telemetry${REGISTER_PATH}`]: [registered(first)],
+        [`/telemetry${ROTATE_PATH}`]: [
+          { status: 200, body: { credential: jwt('second', start, DAY) } },
+        ],
+      });
+      const provider = setup(`${url}${prefix}`, clock).make();
+      await provider.current();
+      clock.now = new Date(start.getTime() + 0.95 * DAY);
+      await provider.current();
+
+      expect(calls.map((c) => c.path)).toEqual([
+        `/telemetry${REGISTER_PATH}`,
+        `/telemetry${ROTATE_PATH}`,
+      ]);
+    },
+  );
+
+  it('writes device.json at mode 0600 even when a leftover temp file is 0644', async () => {
+    const clock = { now: start };
+    const { url } = await pipeline({ [REGISTER_PATH]: [registered(jwt('first', start, DAY))] });
+    const { stateDir, make } = setup(url, clock);
+    const temp = join(stateDir, `${DEVICE_FILE}.tmp`);
+    writeFileSync(temp, '');
+    chmodSync(temp, 0o644);
+
+    await make().current();
+    expect(statSync(join(stateDir, DEVICE_FILE)).mode & 0o777).toBe(0o600);
   });
 });
