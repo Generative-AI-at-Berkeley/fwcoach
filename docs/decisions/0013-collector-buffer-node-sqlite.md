@@ -28,15 +28,20 @@ reads Cursor's databases with `node:sqlite` too.
   then evict the oldest rows until the total is under `bufferMaxBytes`.
 - Byte counts are the event's JSON length, the same measure `MemoryBuffer`
   uses, so both pass the same `bufferContract` tests.
-- A file SQLite cannot open, or one that fails `PRAGMA quick_check`, is
-  renamed to `buffer.sqlite.corrupt-<ms>` with its WAL files, and the buffer
-  starts empty. The daemon logs a warning and keeps running.
+- A file SQLite reports as corrupt or not a database, or one that fails
+  `PRAGMA quick_check`, is renamed to `buffer.sqlite.corrupt-<ms>` with its
+  WAL files, and the buffer starts empty. The daemon logs a warning and keeps
+  running. Any other open error (permissions, full disk) is thrown, so a
+  healthy buffer is never discarded.
+- A buffered event that no longer validates (written by another collector
+  version) is dropped with a warning when `peek` reaches it, so it cannot
+  fail every flush.
 
 ## Consequences
 
 - The Node floor moves from 22.12 to 22.13, the first 22.x where
-  `node:sqlite` needs no flag. Node 22 and 24 still print an
-  `ExperimentalWarning` once at startup.
+  `node:sqlite` needs no flag. Node 22 prints an `ExperimentalWarning` once
+  at startup. Node 24 does not.
 - The packaging decision (bundled Node or single-file build) has to keep
   `node:sqlite`, which is built into Node and so ships with either.
 - A corrupt buffer loses what it held. Those events are not re-read, because

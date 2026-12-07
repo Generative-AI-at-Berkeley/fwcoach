@@ -23,12 +23,14 @@ export class DiskBuffer implements EventBuffer {
   private constructor(
     private readonly db: DatabaseSync,
     private readonly maxBytes: number,
+    private readonly logger: Logger,
   ) {}
 
   /**
-   * Opens or creates the buffer in `stateDir`. A file SQLite cannot read is
-   * moved aside with a warning and replaced, so a corrupt buffer costs its
-   * contents but never puts the daemon in a crash loop.
+   * Opens or creates the buffer in `stateDir`. A corrupt file is moved aside
+   * with a warning and replaced, so it costs its contents but never puts the
+   * daemon in a crash loop. Any other failure (permissions, a full disk, a
+   * locked file) is thrown: the buffer may be healthy and must be kept.
    */
   static open(stateDir: string, maxBytes: number, logger: Logger): DiskBuffer {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -37,6 +39,7 @@ export class DiskBuffer implements EventBuffer {
     try {
       db = openDatabase(path);
     } catch (error) {
+      if (!isCorrupt(error)) throw error;
       const aside = `${path}.corrupt-${Date.now()}`;
       logger.warn({ err: error, movedTo: aside }, 'buffer unreadable, moved aside');
       // WAL and shared-memory files belong to the corrupt database. Left in
@@ -44,7 +47,7 @@ export class DiskBuffer implements EventBuffer {
       for (const suffix of ['', '-wal', '-shm']) renameIfExists(path + suffix, aside + suffix);
       db = openDatabase(path);
     }
-    return new DiskBuffer(db, maxBytes);
+    return new DiskBuffer(db, maxBytes, logger);
   }
 
   append(events: readonly TelemetryEvent[]): Promise<void> {
@@ -61,7 +64,7 @@ export class DiskBuffer implements EventBuffer {
     return Promise.resolve();
   }
 
-  peek({
+  async peek({
     maxEvents,
     maxBytes,
   }: {
@@ -69,16 +72,28 @@ export class DiskBuffer implements EventBuffer {
     maxBytes: number;
   }): Promise<TelemetryEvent[]> {
     const rows = this.db
-      .prepare('SELECT body, bytes FROM events ORDER BY seq LIMIT ?')
-      .all(maxEvents) as { body: string; bytes: number }[];
+      .prepare('SELECT event_id, body, bytes FROM events ORDER BY seq LIMIT ?')
+      .all(maxEvents) as { event_id: string; body: string; bytes: number }[];
     const out: TelemetryEvent[] = [];
+    const invalid: string[] = [];
     let bytes = 0;
     for (const row of rows) {
       if (out.length > 0 && bytes + row.bytes > maxBytes) break;
-      out.push(TelemetryEvent.parse(JSON.parse(row.body)));
+      // A row written by another collector version may no longer validate.
+      // Left in place it would fail every flush, so it is dropped and logged.
+      const parsed = TelemetryEvent.safeParse(JSON.parse(row.body));
+      if (!parsed.success) {
+        invalid.push(row.event_id);
+        continue;
+      }
+      out.push(parsed.data);
       bytes += row.bytes;
     }
-    return Promise.resolve(out);
+    if (invalid.length > 0) {
+      this.logger.warn({ count: invalid.length }, 'buffered events no longer valid, dropped');
+      await this.ack(invalid);
+    }
+    return out;
   }
 
   ack(eventIds: readonly string[]): Promise<void> {
@@ -149,13 +164,24 @@ function openDatabase(path: string): DatabaseSync {
       );
     `);
     const check = db.prepare('PRAGMA quick_check').get() as { quick_check: string };
-    if (check.quick_check !== 'ok') throw new Error(`quick_check: ${check.quick_check}`);
+    if (check.quick_check !== 'ok') throw new QuickCheckFailed(`quick_check: ${check.quick_check}`);
     return db;
   } catch (error) {
     db.close();
     throw error;
   }
 }
+
+// SQLITE_CORRUPT and SQLITE_NOTADB, as primary result codes.
+const CORRUPT_CODES = new Set([11, 26]);
+
+function isCorrupt(error: unknown): boolean {
+  if (error instanceof QuickCheckFailed) return true;
+  const code = (error as { errcode?: unknown }).errcode;
+  return typeof code === 'number' && CORRUPT_CODES.has(code & 0xff);
+}
+
+class QuickCheckFailed extends Error {}
 
 function renameIfExists(from: string, to: string): void {
   try {

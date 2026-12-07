@@ -1,9 +1,21 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+
+import { TelemetryEvent } from '@fwcoach/contracts';
 
 import { describe, expect, it } from 'vitest';
 
@@ -83,6 +95,44 @@ describe('DiskBuffer durability', () => {
     expect((await buffer.stats()).events).toBe(0);
     expect(readdirSync(stateDir).some((f) => f.startsWith(`${BUFFER_FILE}.corrupt-`))).toBe(true);
     expect(lines.join('')).toContain('buffer unreadable, moved aside');
+    buffer.close();
+  });
+
+  it('keeps a buffer it cannot open for a reason other than corruption', () => {
+    const stateDir = freshDir();
+    mkdirSync(join(stateDir, BUFFER_FILE));
+
+    expect(() => DiskBuffer.open(stateDir, 1_000_000, silent)).toThrow();
+    expect(statSync(join(stateDir, BUFFER_FILE)).isDirectory()).toBe(true);
+    expect(readdirSync(stateDir)).toEqual([BUFFER_FILE]);
+  });
+
+  it('drops a buffered event that no longer validates instead of failing every flush', async () => {
+    const stateDir = freshDir();
+    const valid = TelemetryEvent.parse(
+      JSON.parse(
+        readFileSync(
+          createRequire(import.meta.url).resolve(
+            '@fwcoach/contracts/fixtures/v2/sessionStart.json',
+          ),
+          'utf8',
+        ),
+      ),
+    );
+    DiskBuffer.open(stateDir, 1_000_000, silent).close();
+    const raw = new DatabaseSync(join(stateDir, BUFFER_FILE));
+    raw
+      .prepare('INSERT INTO events (event_id, body, bytes) VALUES (?, ?, ?)')
+      .run('old-version-event', '{"event_type":"retired_type"}', 30);
+    raw.close();
+    const buffer = DiskBuffer.open(stateDir, 1_000_000, silent);
+    await buffer.append([valid]);
+
+    expect(
+      (await buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 })).map((e) => e.event_id),
+    ).toEqual([valid.event_id]);
+    expect((await buffer.stats()).events).toBe(1);
+    expect(existsSync(join(stateDir, BUFFER_FILE))).toBe(true);
     buffer.close();
   });
 });
