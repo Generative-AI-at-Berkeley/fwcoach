@@ -13,6 +13,25 @@ CI runs this on every PR (the `e2e` job in `.github/workflows/ci.yml`),
 which also proves the images build and the stack comes up healthy. Until each
 ticket lands, its todos show what is left.
 
+## The runner
+
+`runner.ts` is what every check in `pipeline.e2e.test.ts` starts from. The
+file's `beforeAll` waits for the stack, builds the org, generates the day and
+replays it once, so a ticket's check only has to query.
+
+| Helper               | What it does                                                                                                                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `waitForStack()`     | Waits for ingest-mock and the API to answer `/readyz`, with ingest-mock on the Postgres store. Throws a clear error otherwise.                                                                                  |
+| `syntheticOrg()`     | `generateOrg()` from testkit (BE-2) once it stops throwing "not implemented". Until then AG-1's fixture in `fixture-org.ts`: ten engineers in three departments. The org is not written to Postgres yet (BE-2). |
+| `DAY`, `SEED`        | The replayed day (yesterday, UTC) and the seed. Pass both to `generateDay()`.                                                                                                                                   |
+| `replayDay(traffic)` | Uploads each device's events through the collector's own `DiskBuffer`, `flushOnce` and `HttpUploader`, with the token ingest-mock maps to that device. Returns each device's upload outcomes.                   |
+| `query(sql, params)` | A parameterised query against the stack's Postgres, as the owner, so it reads past row-level security.                                                                                                          |
+| `closeDb()`          | Ends the pool. Already called in `afterAll`.                                                                                                                                                                    |
+
+`replayDay` leaves `traffic.oversized` to BE-1's check. The defaults match
+the compose stack, and `INGEST_URL`, `API_URL` and `DATABASE_URL` override
+them (see `config.ts`).
+
 ## Dashboard smoke test
 
 Playwright, in `dashboard/`. Boots the built dashboard in mock mode and visits
