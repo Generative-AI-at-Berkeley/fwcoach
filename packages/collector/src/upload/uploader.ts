@@ -31,7 +31,11 @@ export type UploadOutcome =
    * not a retry case. `reason` is the server's detail, or `HTTP 400`.
    */
   | { kind: 'rejected_request'; reason: string }
-  /** 413: too big. Split the batch in half and upload each half. A single event that is still too big becomes event_rejected. */
+  /**
+   * 413, or the connection reset while sending a body over
+   * RESET_MEANS_TOO_LARGE_BYTES. Split the batch in half and upload each
+   * half. A single event that is still too big becomes event_rejected.
+   */
   | { kind: 'too_large' }
   /** 429. Keep the batch and wait at least `retryAfterMs`. */
   | { kind: 'rate_limited'; retryAfterMs: number }
@@ -52,6 +56,20 @@ export interface Uploader {
 
 /** A request that hangs this long is treated as a network failure. */
 const REQUEST_TIMEOUT_MS = 60_000;
+
+/**
+ * A server or proxy that refuses a large body often closes the socket while
+ * the client is still writing it, so the client sees ECONNRESET or EPIPE
+ * instead of the 413. Above this size a reset is read as too_large, so the
+ * daemon splits the batch rather than resending the same body for as long as
+ * its backoff lasts. A smaller body fits in the socket buffers before the
+ * server can answer, so its 413 arrives as a 413 and a reset is a plain
+ * network failure.
+ */
+const RESET_MEANS_TOO_LARGE_BYTES = 64 * 1024;
+
+/** Codes for a connection the server cut while the request was being sent. */
+const RESET_CODES: ReadonlySet<string> = new Set(['ECONNRESET', 'EPIPE']);
 
 /**
  * Sends one OTLP batch (see `encodeBatch` in contracts) to `${ingestUrl}/v1/logs`
@@ -83,16 +101,16 @@ export class HttpUploader implements Uploader {
       }
       response = await this.post(body);
     }
-    if (!(response instanceof Response)) return { kind: 'retryable', reason: response.reason };
+    if (!(response instanceof Response)) return response;
     return toOutcome(response);
   }
 
-  private async post(body: string): Promise<Response | { reason: string }> {
+  private async post(body: string): Promise<Response | UploadOutcome> {
     let token: string;
     try {
       ({ token } = await this.credentials.current());
     } catch (error) {
-      return { reason: `credential unavailable: ${failureCode(error)}` };
+      return { kind: 'retryable', reason: `credential unavailable: ${failureCode(error)}` };
     }
     try {
       return await fetch(endpoint(this.ingestUrl, OTLP_LOGS_PATH), {
@@ -102,7 +120,11 @@ export class HttpUploader implements Uploader {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
-      return { reason: failureCode(error) };
+      const code = failureCode(error);
+      if (RESET_CODES.has(code) && Buffer.byteLength(body) > RESET_MEANS_TOO_LARGE_BYTES) {
+        return { kind: 'too_large' };
+      }
+      return { kind: 'retryable', reason: code };
     }
   }
 }

@@ -55,6 +55,35 @@ async function stub(...handlers: Handler[]): Promise<{ url: string; seen: Seen[]
   return { url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`, seen };
 }
 
+/**
+ * A stub ingest that destroys the socket, without reading or answering, when
+ * a request's declared body is over `limitBytes`. That is how a proxy's 413
+ * often reaches a client that is still writing a large body.
+ */
+async function resetAbove(limitBytes: number): Promise<string> {
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    if (Number(req.headers['content-length']) > limitBytes) {
+      req.socket.destroy();
+      return;
+    }
+    req.resume();
+    req.on('end', () => res.end('{}'));
+  });
+  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+  closers.push(
+    () =>
+      new Promise((done) =>
+        server.close(() => {
+          done();
+        }),
+      ),
+  );
+  return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+}
+
+/** Enough copies of the fixture to encode to well over 64 KiB. */
+const largeBatch = Array.from({ length: 500 }, () => event);
+
 const reply =
   (status: number, body: unknown = {}, headers: Record<string, string> = {}): Handler =>
   (_seen, res) => {
@@ -64,6 +93,11 @@ const reply =
 
 /** Never answers, so the client's timeout decides. */
 const hang: Handler = () => undefined;
+
+/** Resets the connection (TCP RST) without a response. */
+const reset: Handler = (_seen, res) => {
+  res.socket?.resetAndDestroy();
+};
 
 /** Drops the connection without a response. */
 const drop: Handler = (_seen, res) => {
@@ -141,6 +175,28 @@ describe('HttpUploader', () => {
     const { url } = await stub(reply(200));
     await Promise.all(closers.splice(0).map((close) => close()));
     expect(await uploader(url).upload([event])).toEqual({
+      kind: 'retryable',
+      reason: 'ECONNREFUSED',
+    });
+  });
+
+  it('treats a reset while sending a large body as too_large, so the daemon splits it', async () => {
+    const url = await resetAbove(64 * 1024);
+    expect(await uploader(url).upload(largeBatch)).toEqual({ kind: 'too_large' });
+  });
+
+  it('reports a reset on a small body as retryable', async () => {
+    const { url } = await stub(reset);
+    expect(await uploader(url).upload([event])).toEqual({
+      kind: 'retryable',
+      reason: 'ECONNRESET',
+    });
+  });
+
+  it('reports a refused connection as retryable even for a large body', async () => {
+    const { url } = await stub(reply(200));
+    await Promise.all(closers.splice(0).map((close) => close()));
+    expect(await uploader(url).upload(largeBatch)).toEqual({
       kind: 'retryable',
       reason: 'ECONNREFUSED',
     });
