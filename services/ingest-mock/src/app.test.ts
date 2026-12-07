@@ -55,6 +55,29 @@ describe('POST /v1/logs', () => {
     expect(store.messages.size).toBe(1);
   });
 
+  it('derives the device ID from the bearer token the way testkit expects', async () => {
+    const deviceIds: string[] = [];
+    const store = new MemoryEventStore();
+    const app = buildApp({
+      store: {
+        kind: store.kind,
+        store: (deviceId, messages) => {
+          deviceIds.push(deviceId);
+          return store.store(deviceId, messages);
+        },
+      },
+      logger: false,
+    });
+    await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: { authorization: 'Bearer synthetic-token-E0001' },
+      payload: batch,
+    });
+    // packages/testkit/src/traffic.test.ts pins the same pair for generateDay.
+    expect(deviceIds).toEqual(['dev_9f845e839995604c']);
+  });
+
   it.todo('answers 429 with Retry-After past the burst limit (BE-1)');
 });
 
