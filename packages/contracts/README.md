@@ -16,6 +16,7 @@ What lives here:
 | `src/ids.ts`         | Deterministic event IDs, which is what makes retries safe.                 |
 | `src/proposed.ts`    | Fields we want Freshworks to add. Not accepted yet. See below.             |
 | `fixtures/v2/*.json` | One synthetic example per event type. Tests on both sides load these.      |
+| `schema/*.json`      | The same contract as JSON Schema, generated. Do not edit by hand.          |
 
 ## Rules
 
@@ -34,6 +35,20 @@ What lives here:
 - A missing key means "not measured". `0` means "measured as zero". Never fill a
   gap with `0` to make a schema pass. The cost and coverage numbers depend on
   this distinction.
+
+## JSON Schema
+
+`pnpm gen:contracts-schema` writes `schema/telemetry-event.schema.json` and
+`schema/delivery-message.schema.json` from the Zod schemas, using zod's own
+`toJSONSchema`. Commit the result with any schema change. CI regenerates them
+and fails on a diff. Freshworks can validate their side against these files,
+which are importable as `@fwcoach/contracts/schema/<file>`. Two checks are
+Zod only, because JSON Schema cannot express them: `repo.name` must not be a
+path, and `msg_id` must equal `payload.event_id`.
+
+`json-schema.test.ts` also validates every `fixtures/v2` event against
+`schema/telemetry-event.schema.json` with ajv, without Zod, the way a consumer
+of the export would.
 
 ## Proposed fields
 

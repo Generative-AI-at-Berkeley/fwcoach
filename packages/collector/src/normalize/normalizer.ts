@@ -26,6 +26,23 @@ export interface NormalizeContext {
 const pipelineIdes = new Set<string>(Object.values(PipelineIde));
 
 /**
+ * An observation that does not make a valid event. The message names the
+ * event type and the failing paths, never the values: a value may be the
+ * content we are refusing to send.
+ */
+export class NormalizeError extends Error {
+  override readonly name = 'NormalizeError';
+  constructor(
+    readonly eventType: string,
+    readonly paths: readonly string[],
+  ) {
+    super(
+      `Observation for ${eventType} is not a valid event. Fix the adapter mapping at: ${paths.join(', ')}`,
+    );
+  }
+}
+
+/**
  * Observation -> v2 event. The one place shared blocks are filled, so every
  * adapter produces identical shapes (AG-2 owns this file).
  *
@@ -57,7 +74,7 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
 
   // Parse rather than cast: an adapter bug should fail here, on the machine,
   // with a clear message, not as a rejected record on the server.
-  return TelemetryEvent.parse({
+  const parsed = TelemetryEvent.safeParse({
     schema: SCHEMA_NAME,
     schema_version: SCHEMA_VERSION,
     event_id: eventId(ctx.harness, obs.type, ...obs.sourceKey),
@@ -95,4 +112,9 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
     data: obs.data,
     ext: Object.keys(fwcoach).length > 0 ? { fwcoach } : {},
   });
+  if (parsed.success) return parsed.data;
+  throw new NormalizeError(
+    obs.type,
+    parsed.error.issues.map((i) => `${['$', ...i.path.map(String)].join('.')} (${i.code})`),
+  );
 }
