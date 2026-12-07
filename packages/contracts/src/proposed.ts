@@ -27,8 +27,6 @@ export const COLLECTOR_IDE = 'fwcoach';
 export const FwcoachExt = z.object({
   /** Harness value the pipeline does not accept in `source.ide` yet. */
   harness: HarnessSchema.optional(),
-  /** Set on `daemon_heartbeat` and `event_rejected`, which no harness emits. */
-  source_ide: z.literal(COLLECTOR_IDE).optional(),
   /**
    * Local only, not in the proposal: it always equals `session.session_id`
    * because subagent events carry the parent's session ID (ADR 0003).

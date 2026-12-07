@@ -38,9 +38,11 @@ So the collector holds Kiro events in its local buffer and does not upload them
 until Freshworks answers question 3 below. The mock ingest accepts `kiro`, so
 development and the demo are not blocked.
 
-Until `fwcoach` is accepted, `daemon_heartbeat` and `event_rejected` go out
-with `source.ide: "claude-code"` and `ext.fwcoach.source_ide: "fwcoach"`.
-Their event types already tell them apart from Claude Code traffic.
+`daemon_heartbeat` and `event_rejected` go out with `source.ide: "fwcoach"`
+now, so nothing that counts devices per harness from `source.ide` counts a
+collector install as a Claude Code device. The mock accepts it. If the real
+pipeline rejects it before Freshworks accepts the value, only collector health
+events are lost, never usage events.
 
 ## Subagent link (every event emitted inside a subagent run)
 
