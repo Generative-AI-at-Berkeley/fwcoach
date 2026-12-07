@@ -75,14 +75,24 @@ describe('TelemetryEvent', () => {
     expect(result.error?.issues ?? []).toEqual([]);
   });
 
-  // A collector that never uploaded, running on the dev token, has neither date.
-  it('accepts a heartbeat with no upload yet and no credential expiry', () => {
+  // Not registered yet, or the dev token, which never expires. Neither has a date.
+  it.each(['none', 'present'])(
+    'accepts a heartbeat with no upload yet and credential %s without expiry',
+    (state) => {
+      const event = fixture('daemon_heartbeat');
+      const data = event['data'] as Record<string, Record<string, unknown>>;
+      data['upload'] = { last_success_at: null, state: 'backing_off' };
+      data['credential'] = { state, expires_at: null };
+      const result = TelemetryEvent.safeParse(event);
+      expect(result.error?.issues ?? []).toEqual([]);
+    },
+  );
+
+  it('rejects a heartbeat with an expiry but no credential', () => {
     const event = fixture('daemon_heartbeat');
     const data = event['data'] as Record<string, Record<string, unknown>>;
-    data['upload'] = { last_success_at: null, state: 'backing_off' };
-    data['credential'] = { expires_at: null };
-    const result = TelemetryEvent.safeParse(event);
-    expect(result.error?.issues ?? []).toEqual([]);
+    data['credential'] = { state: 'none', expires_at: '2026-11-03T09:00:00.000Z' };
+    expect(TelemetryEvent.safeParse(event).success).toBe(false);
   });
 
   it('rejects event_rejected carrying the rejected event itself', () => {

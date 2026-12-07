@@ -10,6 +10,17 @@ export const UploadState = {
 } as const;
 export type UploadState = (typeof UploadState)[keyof typeof UploadState];
 
+/** Whether the collector holds a credential to upload with. */
+export const CredentialState = {
+  /**
+   * Not registered yet, or registration is failing. A credential without an
+   * `exp` claim is refused at registration, so it also shows up here.
+   */
+  None: 'none',
+  Present: 'present',
+} as const;
+export type CredentialState = (typeof CredentialState)[keyof typeof CredentialState];
+
 const count = z.number().int().nonnegative();
 
 /**
@@ -41,9 +52,13 @@ export const DaemonHeartbeatData = z.strictObject({
       UploadState.Unauthorized,
     ]),
   }),
-  credential: z.strictObject({
-    /** Read from the credential itself. Null for the local development token, which never expires. */
-    expires_at: z.iso.datetime({ offset: true }).nullable(),
-  }),
+  credential: z.discriminatedUnion('state', [
+    z.strictObject({ state: z.literal(CredentialState.None), expires_at: z.null() }),
+    z.strictObject({
+      state: z.literal(CredentialState.Present),
+      /** Read from the credential itself. Null only for the local development token, which never expires. */
+      expires_at: z.iso.datetime({ offset: true }).nullable(),
+    }),
+  ]),
 });
 export type DaemonHeartbeatData = z.infer<typeof DaemonHeartbeatData>;
