@@ -284,9 +284,8 @@ const BATCHES_PER_FLUSH = 10;
 /**
  * Uploads from the buffer until it is empty, the flush has sent its share of
  * batches, the server pushes back, or the signal aborts. Each outcome decides
- * the batch's fate (docs/contracts/ingest.md, "Behaviour both sides
- * implement"), so no batch can block the buffer: accepted and partial are
- * acked, a refused request is acked and counted, too_large is split, and the
+ * the batch's fate, so no batch can block the buffer: accepted and partial are
+ * acked, a refused request is acked and logged, too_large is split, and the
  * rest keep the batch and set when to try again. While that time has not
  * come, this returns without uploading.
  *
