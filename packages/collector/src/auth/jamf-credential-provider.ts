@@ -23,11 +23,21 @@ export const ROTATE_PATH = '/v1/devices/credential';
 /** Rotate once less than this share of the credential's lifetime is left. */
 const ROTATE_AT_REMAINING = 0.1;
 
+/**
+ * Each registration mints a device_id. If ingest keeps refusing the
+ * credential while registration accepts, re-registering on every retry would
+ * create a new device each backoff cycle, so a refused device waits this long
+ * after its last registration before registering again.
+ */
+const REGISTER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 const StoredDevice = z.object({
   device_id: z.string().min(1),
   credential: z.string().min(1),
   /** When we received the credential. With its `exp`, gives the lifetime to rotate against. */
   received_at: z.iso.datetime(),
+  /** Kept on disk so a restart does not reset the registration cooldown. */
+  registered_at: z.iso.datetime(),
 });
 type StoredDevice = z.infer<typeof StoredDevice>;
 
@@ -117,13 +127,17 @@ export class JamfCredentialProvider implements CredentialProvider {
   /**
    * Registers again only when the pipeline refuses the credential. A timeout
    * or 5xx is rethrown, because registering then would mint a new device_id
-   * and may spend a single-use registration credential.
+   * and may spend a single-use registration credential. Within the cooldown
+   * after the last registration the refusal is surfaced instead.
    */
   private async rotateOrRegister(device: StoredDevice): Promise<StoredDevice> {
     try {
       return await this.rotate(device);
     } catch (error) {
       if (!(error instanceof RefusedError)) throw error;
+      const allowedAt = Date.parse(device.registered_at) + REGISTER_COOLDOWN_MS;
+      if (this.now().getTime() < allowedAt)
+        throw new RegistrationCooldownError(new Date(allowedAt));
       return this.register();
     }
   }
@@ -138,7 +152,8 @@ export class JamfCredentialProvider implements CredentialProvider {
     const registration = readFileSync(this.options.registrationCredentialPath, 'utf8').trim();
     const body = RegisterResponse.parse(await this.post(REGISTER_PATH, registration));
     this.options.logger.info({ deviceId: body.device_id }, 'device registered');
-    return { ...body, received_at: this.now().toISOString() };
+    const now = this.now().toISOString();
+    return { ...body, received_at: now, registered_at: now };
   }
 
   private async rotate(device: StoredDevice): Promise<StoredDevice> {
@@ -218,6 +233,19 @@ export class JamfCredentialProvider implements CredentialProvider {
 
 /** The pipeline answered 401 or 403: it no longer accepts the credential sent. */
 class RefusedError extends Error {}
+
+/**
+ * The pipeline refused the device credential, and the device registered too
+ * recently to register again. Retryable: once `allowedAt` passes, the next
+ * call registers.
+ */
+export class RegistrationCooldownError extends Error {
+  constructor(readonly allowedAt: Date) {
+    super(
+      `Device credential refused, and the device registered too recently to register again before ${allowedAt.toISOString()}. Check FWCOACH_INGEST_URL and that the pipeline accepts this device.`,
+    );
+  }
+}
 
 const JwtClaims = z.object({ exp: z.number() });
 

@@ -18,6 +18,7 @@ import {
   DEVICE_FILE,
   JamfCredentialProvider,
   REGISTER_PATH,
+  RegistrationCooldownError,
   ROTATE_PATH,
 } from './jamf-credential-provider.js';
 
@@ -135,10 +136,10 @@ describe('JamfCredentialProvider', () => {
     expect((await provider.current()).token).toBe(first);
   });
 
-  it('registers again after a 401 when rotation is refused too', async () => {
+  it('registers again after a 401 when rotation is refused too, once the cooldown has passed', async () => {
     const clock = { now: start };
-    const first = jwt('first', start, DAY);
-    const fresh = jwt('fresh', start, DAY);
+    const first = jwt('first', start, 2 * DAY);
+    const fresh = jwt('fresh', start, 2 * DAY);
     const { url } = await pipeline({
       [REGISTER_PATH]: [registered(first), registered(fresh)],
       [ROTATE_PATH]: [{ status: 401 }],
@@ -146,8 +147,30 @@ describe('JamfCredentialProvider', () => {
     const provider = setup(url, clock).make();
     await provider.current();
 
+    clock.now = new Date(start.getTime() + DAY);
     await provider.invalidate();
     expect((await provider.current()).token).toBe(fresh);
+  });
+
+  it('does not register again within a day of registering, even after a restart', async () => {
+    const clock = { now: start };
+    const first = jwt('first', start, 2 * DAY);
+    const { url, calls } = await pipeline({
+      [REGISTER_PATH]: [registered(first), registered(jwt('fresh', start, 2 * DAY))],
+      [ROTATE_PATH]: [{ status: 401 }, { status: 401 }],
+    });
+    const { make } = setup(url, clock);
+    const provider = make();
+    await provider.current();
+
+    clock.now = new Date(start.getTime() + DAY - 1);
+    await provider.invalidate();
+    await expect(provider.current()).rejects.toBeInstanceOf(RegistrationCooldownError);
+
+    const restarted = make();
+    await restarted.invalidate();
+    await expect(restarted.current()).rejects.toBeInstanceOf(RegistrationCooldownError);
+    expect(calls.filter((c) => c.path === REGISTER_PATH)).toHaveLength(1);
   });
 
   it('moves an unreadable device file aside and registers again', async () => {
@@ -179,6 +202,7 @@ describe('JamfCredentialProvider', () => {
         device_id: 'dev_SYNTHETIC0001',
         credential: jwt('expired', issued, DAY),
         received_at: issued.toISOString(),
+        registered_at: issued.toISOString(),
       }),
     );
 
@@ -198,6 +222,7 @@ describe('JamfCredentialProvider', () => {
         device_id: 'dev_SYNTHETIC0001',
         credential: jwt('expired', issued, DAY),
         received_at: issued.toISOString(),
+        registered_at: issued.toISOString(),
       }),
     );
 
