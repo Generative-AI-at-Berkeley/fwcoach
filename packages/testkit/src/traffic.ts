@@ -1,4 +1,15 @@
-import type { TelemetryEvent } from '@fwcoach/contracts';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+import {
+  type AgentInvokedData,
+  EventType,
+  eventId,
+  Harness,
+  PipelineIde,
+  TelemetryEvent,
+} from '@fwcoach/contracts';
 
 import type { SyntheticPerson } from './org.js';
 
@@ -11,21 +22,184 @@ export interface DeviceTraffic {
   events: TelemetryEvent[];
 }
 
+/** A synthetic day: what each device uploads, plus the one event no batch can carry. */
+export interface DayTraffic {
+  devices: DeviceTraffic[];
+  /**
+   * One event over the body limit, under the first device's credential. Sent
+   * on its own, ingest answers 413. Inside a device's batch it would take
+   * that device's other events down with it. Null when there are no people.
+   */
+  oversized: DeviceTraffic | null;
+}
+
+/** Over ingest-mock's 5 MiB body limit even alone, so it must become event_rejected. */
+export const OVERSIZED_BYTES = 6 * 1024 * 1024;
+
+const HARNESSES = [Harness.ClaudeCode, Harness.Cursor, Harness.CursorAgent, Harness.Kiro] as const;
+
+/**
+ * What the collector's normalizer puts in `source`: no hook version, since it
+ * reads files rather than running as a hook, and the version each harness
+ * reports, from docs/formats. Cursor Agent travels as cursor because the
+ * pipeline cannot name it yet (docs/contracts/proposed-fields.md). Kiro has
+ * no fallback.
+ */
+const SOURCES: Record<Harness, TelemetryEvent['source']> = {
+  [Harness.ClaudeCode]: source(PipelineIde.ClaudeCode, '2.1.336'),
+  [Harness.Cursor]: source(PipelineIde.Cursor, '3.17.21'),
+  [Harness.CursorAgent]: source(PipelineIde.Cursor, null),
+  [Harness.Kiro]: source(Harness.Kiro, '1.6.8'),
+};
+
+const require = createRequire(import.meta.url);
+const fixture = (name: EventType): TelemetryEvent =>
+  TelemetryEvent.parse(
+    JSON.parse(
+      readFileSync(require.resolve(`@fwcoach/contracts/fixtures/v2/${name}.json`), 'utf8'),
+    ),
+  );
+
 /**
  * A synthetic day of collector traffic for the given people: sessions across
  * all harnesses, some subagent runs, token usage, Kiro credits, skill
- * invocations, plus a few duplicates and one oversized event, so ingestion's
- * idempotency and rejection paths are exercised.
+ * invocations, plus a few duplicates and one oversized event kept apart from
+ * the batches, so ingestion's idempotency and rejection paths are exercised.
  *
- * TODO(AG-1): implement. Validate every event with `TelemetryEvent.parse` and
- * build IDs with `eventId`, so this traffic has exactly the shape real
- * traffic has. Use fixed synthetic values for `device.os` and `os_version`,
- * never the host machine's.
+ * Deterministic for a given seed. Event data comes from the contracts
+ * fixtures, which are synthetic, so this traffic has exactly the shape the
+ * schemas accept. Each person gets one device whose ID is what ingest-mock
+ * derives from its token.
  */
 export function generateDay(
-  _people: readonly SyntheticPerson[],
-  _day: string,
-  _seed: number,
-): DeviceTraffic[] {
-  throw new Error('generateDay not implemented (AG-1)');
+  people: readonly SyntheticPerson[],
+  day: string,
+  seed: number,
+): DayTraffic {
+  const random = mulberry32(seed);
+  const midnight = Date.parse(`${day}T00:00:00Z`);
+  // A person who moved in a reorg has two records but one laptop.
+  const employees = [...new Set(people.map((p) => p.employeeId))].sort();
+
+  const devices = employees.map((employeeId, personIndex): DeviceTraffic => {
+    const token = `synthetic-token-${employeeId}`;
+    const deviceId = `dev_${createHash('sha256').update(token).digest('hex').slice(0, 16)}`;
+    const events: TelemetryEvent[] = [];
+    const sessions = 1 + Math.floor(random() * 3);
+    for (let s = 0; s < sessions; s++) {
+      // Rotating by person index puts every harness in the day once there are four people.
+      const harness = HARNESSES[(personIndex + s) % HARNESSES.length] ?? Harness.ClaudeCode;
+      const sessionId = eventId('synthetic-session', employeeId, day, s);
+      let at = midnight + (8 + s * 3) * 3_600_000 + Math.floor(random() * 3_600_000);
+      const emit = (
+        template: EventType,
+        ext: Record<string, unknown> = {},
+        data: Record<string, unknown> = {},
+      ) => {
+        at += 30_000 + Math.floor(random() * 300_000);
+        const base = fixture(template);
+        events.push(
+          TelemetryEvent.parse({
+            ...base,
+            data: { ...base.data, ...data },
+            event_id: eventId('synthetic', harness, sessionId, events.length, base.event_type),
+            occurred_at: new Date(at).toISOString(),
+            sent_at: new Date(at + 300_000).toISOString(),
+            source: SOURCES[harness],
+            device: { device_id: deviceId, machine_id: null, os: 'darwin', os_version: '25.0.0' },
+            session: { ...base.session, session_id: sessionId, conversation_id: sessionId },
+            ext: { fwcoach: { ...harnessExt(harness), ...ext } },
+          }),
+        );
+      };
+
+      emit(EventType.SessionStart);
+      if (s === 0) emit(EventType.InventorySnapshot);
+      emit(EventType.PostToolUse);
+      emit(EventType.CommandInvoked);
+      if (random() < 0.5) emit(EventType.ToolFailed);
+      if (harness === Harness.ClaudeCode || harness === Harness.Kiro) {
+        const run = { is_subagent: true, subagent_id: eventId('synthetic-subagent', sessionId) };
+        emit(EventType.AgentInvoked, run, harness === Harness.Kiro ? kiroSubagent() : {});
+        emit(EventType.PostToolUse, run);
+      }
+      // Claude Code records one loop per generation (docs/formats/claude-code.md).
+      const generation = {
+        id: eventId('synthetic-generation', sessionId),
+        loop_count: 1,
+        status: 'completed',
+      };
+      if (harness === Harness.Kiro) {
+        // Kiro reports credits, not tokens, so its token classes are left out
+        // (docs/contracts/proposed-fields.md), never zero.
+        emit(
+          EventType.TokenUsage,
+          {
+            credits: {
+              amount: Math.round(random() * 400) / 100,
+              unit: 'credit',
+              source: 'synthetic',
+              spent_at: new Date(at).toISOString(),
+            },
+          },
+          { generation, tokens: {} },
+        );
+      } else {
+        emit(EventType.TokenUsage, {}, { generation });
+      }
+      emit(EventType.SessionEnd);
+    }
+    return { employeeId, deviceId, token, events };
+  });
+
+  const first = devices[0];
+  if (first === undefined) return { devices, oversized: null };
+  // Retries resend the same events. Ingest must store each once.
+  first.events.push(...first.events.slice(0, 2));
+  // Every session starts with sessionStart, so the first device has an event.
+  const big = first.events[0]!;
+  const oversized = {
+    ...first,
+    events: [
+      {
+        ...big,
+        event_id: eventId('synthetic-oversized', first.deviceId, day),
+        ext: { ...big.ext, synthetic_padding: 'x'.repeat(OVERSIZED_BYTES) },
+      },
+    ],
+  };
+  return { devices, oversized };
+}
+
+function source(ide: string, ideVersion: string | null): TelemetryEvent['source'] {
+  return {
+    ide,
+    ide_version: ideVersion,
+    surface: null,
+    hook_version: null,
+    agent_version: '0.1.0',
+  };
+}
+
+/** The fixture's subagent block without `tokens`: Kiro records credits, not tokens. */
+function kiroSubagent(): Record<string, unknown> {
+  const data = fixture(EventType.AgentInvoked).data as AgentInvokedData;
+  const { tokens: _tokens, ...subagent } = data.subagent!;
+  return { subagent };
+}
+
+function harnessExt(harness: Harness): Record<string, unknown> {
+  return harness === Harness.CursorAgent || harness === Harness.Kiro ? { harness } : {};
+}
+
+/** Small seeded PRNG, so a failing run reproduces from its seed. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }

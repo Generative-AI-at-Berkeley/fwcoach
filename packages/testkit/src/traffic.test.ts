@@ -1,0 +1,142 @@
+import { encodeBatch, EventType, Harness, PipelineIde, TelemetryEvent } from '@fwcoach/contracts';
+import { describe, expect, it } from 'vitest';
+
+import type { SyntheticPerson } from './org.js';
+import { generateDay } from './traffic.js';
+
+const person = (n: number): SyntheticPerson => ({
+  employeeId: `E${String(n).padStart(4, '0')}`,
+  ssoSubject: null,
+  workEmail: `engineer${String(n)}@example.com`,
+  displayName: `Synthetic Engineer ${String(n)}`,
+  departmentId: `D${String(n % 3)}`,
+  managerId: null,
+  effectiveFrom: new Date('2026-01-01T00:00:00Z'),
+});
+const people = [1, 2, 3, 4, 5].map(person);
+const day = '2026-12-01';
+
+const all = (seed = 7) => generateDay(people, day, seed).devices.flatMap((d) => d.events);
+/** ingest-mock's default bodyLimit in services/ingest-mock/src/app.ts. */
+const INGEST_BODY_LIMIT = 5 * 1024 * 1024;
+const bodyBytes = (events: TelemetryEvent[]) =>
+  Buffer.byteLength(JSON.stringify(encodeBatch(events, { agentVersion: '0.1.0' })));
+const harnessOf = (e: TelemetryEvent) => e.ext.fwcoach?.harness ?? e.source.ide;
+/** Every key under `value` whose name starts with "token", as a dotted path. */
+const tokenKeys = (value: unknown, path: string): string[] =>
+  typeof value === 'object' && value !== null
+    ? Object.entries(value).flatMap(([key, child]) => [
+        ...(key.startsWith('token') ? [`${path}.${key}`] : []),
+        ...tokenKeys(child, `${path}.${key}`),
+      ])
+    : [];
+
+describe('generateDay', () => {
+  it('is the same for the same seed and differs for another', () => {
+    expect(generateDay(people, day, 7)).toEqual(generateDay(people, day, 7));
+    expect(all(7).map((e) => e.occurred_at)).not.toEqual(all(8).map((e) => e.occurred_at));
+  });
+
+  it('gives each person one device, even one listed twice after a reorg', () => {
+    const moved = { ...person(1), managerId: 'E0002', effectiveFrom: new Date('2026-06-01Z') };
+    const { devices } = generateDay([...people, moved], day, 7);
+    expect(devices.map((d) => d.employeeId)).toEqual(['E0001', 'E0002', 'E0003', 'E0004', 'E0005']);
+  });
+
+  it('emits only events the schema accepts, all on that day', () => {
+    for (const event of all()) {
+      expect(TelemetryEvent.safeParse(event).error?.issues ?? []).toEqual([]);
+      expect(event.occurred_at.startsWith(day)).toBe(true);
+    }
+  });
+
+  it('covers every harness, subagent runs and Kiro credits', () => {
+    const events = all();
+    const harnesses = new Set(events.map((e) => e.ext.fwcoach?.harness ?? e.source.ide));
+    expect([...harnesses].sort()).toEqual(Object.values(Harness).sort());
+    expect(events.some((e) => e.ext.fwcoach?.is_subagent === true)).toBe(true);
+    expect(events.some((e) => e.ext.fwcoach?.credits !== undefined)).toBe(true);
+  });
+
+  it('repeats only the two retried events, every other event has its own ID', () => {
+    const { devices, oversized } = generateDay(people, day, 7);
+    const [first, ...rest] = devices;
+    expect(first!.events.slice(-2)).toEqual(first!.events.slice(0, 2));
+    const ids = [
+      ...first!.events.slice(0, -2),
+      ...rest.flatMap((d) => d.events),
+      ...oversized!.events,
+    ].map((e) => e.event_id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('keeps every device batch under the ingest body limit and sends the oversized event alone', () => {
+    const { devices, oversized } = generateDay(people, day, 7);
+    for (const device of devices) expect(bodyBytes(device.events)).toBeLessThan(INGEST_BODY_LIMIT);
+    expect(oversized?.events).toHaveLength(1);
+    expect(oversized?.token).toBe(devices[0]?.token);
+    expect(bodyBytes(oversized?.events ?? [])).toBeGreaterThan(INGEST_BODY_LIMIT);
+  });
+
+  it('derives the device ID from the token the way ingest-mock does', () => {
+    const [device] = generateDay([person(1)], day, 7).devices;
+    // "dev_" + the first 16 hex of sha256("synthetic-token-E0001"), from shasum.
+    // services/ingest-mock/src/app.test.ts pins the same pair.
+    expect(device).toMatchObject({
+      token: 'synthetic-token-E0001',
+      deviceId: 'dev_9f845e839995604c',
+    });
+  });
+
+  it('sends no hook version and names each harness the way the pipeline can', () => {
+    const ide = {
+      [Harness.ClaudeCode]: PipelineIde.ClaudeCode,
+      [Harness.Cursor]: PipelineIde.Cursor,
+      [Harness.CursorAgent]: PipelineIde.Cursor,
+      [Harness.Kiro]: Harness.Kiro,
+    };
+    for (const event of all()) {
+      expect(event.source.hook_version).toBeNull();
+      expect(event.source.ide).toBe(ide[harnessOf(event) as Harness]);
+    }
+  });
+
+  it('marks agent_invoked and the work inside that run with one subagent ID', () => {
+    const events = all();
+    const invoked = events.filter((e) => e.event_type === EventType.AgentInvoked);
+    expect(invoked.length).toBeGreaterThan(0);
+    for (const event of invoked) {
+      const run = events.filter(
+        (e) =>
+          e.ext.fwcoach?.is_subagent === true &&
+          e.ext.fwcoach.subagent_id === event.ext.fwcoach?.subagent_id,
+      );
+      expect(run.map((e) => e.event_type)).toEqual([EventType.AgentInvoked, EventType.PostToolUse]);
+    }
+  });
+
+  it('counts one loop per generation, never zero', () => {
+    const usage = all().filter((e) => e.event_type === EventType.TokenUsage);
+    expect(usage.length).toBeGreaterThan(0);
+    for (const event of usage) {
+      expect(event.data.generation.loop_count).toBe(1);
+    }
+  });
+
+  it('sends no token field from Kiro except the empty token_usage tokens', () => {
+    const kiro = all().filter((e) => harnessOf(e) === Harness.Kiro);
+    const found = new Set(kiro.flatMap((e) => tokenKeys(e.data, e.event_type)));
+    expect([...found]).toEqual([`${EventType.TokenUsage}.tokens`]);
+  });
+
+  it('sends Kiro token usage with credits and no token counts, never zeros', () => {
+    const kiro = all().filter(
+      (e) => e.event_type === EventType.TokenUsage && e.ext.fwcoach?.harness === Harness.Kiro,
+    );
+    expect(kiro.length).toBeGreaterThan(0);
+    for (const event of kiro) {
+      expect((event.data as { tokens: unknown }).tokens).toEqual({});
+      expect(event.ext.fwcoach?.credits).toBeDefined();
+    }
+  });
+});
