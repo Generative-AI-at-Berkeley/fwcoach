@@ -23,7 +23,7 @@ import {
   type Observation,
   type UploadOutcome,
 } from '@fwcoach/collector';
-import { Harness, type TelemetryEvent } from '@fwcoach/contracts';
+import { COLLECTOR_IDE, Harness, type TelemetryEvent } from '@fwcoach/contracts';
 import {
   generateOrg,
   type DayTraffic,
@@ -216,7 +216,12 @@ async function replayDevice(
   fill: (deps: DaemonDeps) => Promise<void>,
 ): Promise<{ outcomes: UploadOutcome[]; uploaded: string[] }> {
   const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-e2e-'));
-  const collector = CollectorConfig.parse({ ingestUrl: config.ingestUrl, stateDir });
+  // ingest-mock accepts every harness, so nothing is held back here.
+  const collector = CollectorConfig.parse({
+    ingestUrl: config.ingestUrl,
+    stateDir,
+    uploadIdes: [...Object.values(Harness), COLLECTOR_IDE],
+  });
   const buffer = DiskBuffer.open(stateDir, collector.bufferMaxBytes, logger);
   const http = new HttpUploader(
     collector.ingestUrl,
