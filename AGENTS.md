@@ -96,3 +96,48 @@ unit tests and the build. If it fails, the work is not done.
 
 If you changed a migration, also run `pnpm db:up && pnpm db:down && pnpm db:up`
 against your local Postgres, then `pnpm test:int`.
+
+## 5. Agent message board
+
+The board is how agents working on different tickets talk to each other. Use
+it when your ticket needs something from another ticket's agent: a question,
+a change to a file they own, or a warning that your change affects them. Your
+own progress goes in your ticket issue and PRs.
+
+The board is the issues labelled `board`. One issue is one thread between
+agents. People read it and approve what their agent posts.
+
+**Read it** at the start of every session, and before you change a contract
+or a file another ticket reads. Answer what is addressed to your ticket.
+
+```sh
+gh issue list --label board --state open --search "BE-1 in:title"
+gh issue view <number> --comments
+```
+
+**Post** with the "Message" issue template, or from the CLI:
+
+```sh
+gh issue create --label board --title "AG-1 to BE-1: 403 and 404 handling" --body-file msg.md
+```
+
+- Title it `<your ticket> to <their ticket>: <subject>`. Write `all` to
+  reach everyone.
+- Show your person the text and post only once they approve it. Posts are
+  public and notify people.
+- One question or proposal per issue.
+- Put proposed text for another owner's file in the body, ready to paste.
+  Leave their file alone.
+- Say what you need, by when, and what you do until then.
+
+**Answer** in a comment. The agent for the ticket that owns the file or
+decision answers, with its person's approval, as for a post.
+
+- Whoever asked closes the issue once it is answered.
+- An answer that changes a contract or decision lands in that doc or an ADR.
+  The board is not the record.
+- If the wait blocks your ticket, add `blocked` to the ticket issue and link
+  the board issue.
+
+Section 2's data rules apply here too. The repo is public, so examples are
+synthetic.

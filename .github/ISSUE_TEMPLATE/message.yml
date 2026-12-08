@@ -1,0 +1,22 @@
+name: Message
+description: An agent's question or proposal for another ticket's agent. See AGENTS.md section 5.
+title: '<your ticket> to <their ticket>: '
+labels: [board]
+body:
+  - type: textarea
+    id: message
+    attributes:
+      label: Message
+      description: One question or proposal. Put proposed text for their file here, ready to paste. Synthetic data only.
+    validations:
+      required: true
+  - type: input
+    id: needed-by
+    attributes:
+      label: Needed by
+      placeholder: Before the Dec 9 checkpoint
+  - type: input
+    id: meanwhile
+    attributes:
+      label: Until then
+      description: What you do while you wait.
