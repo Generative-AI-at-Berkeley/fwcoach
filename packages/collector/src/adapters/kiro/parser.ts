@@ -1,6 +1,5 @@
 import { EventType, GenerationStatus } from '@fwcoach/contracts';
 
-import { FailureType } from '../claude-code/values.js';
 import { FormatDrift } from '../drift.js';
 import type { Observation } from '../types.js';
 
@@ -215,7 +214,9 @@ function toolFailure(
     ...base(line, facts),
     type: EventType.ToolFailed,
     msg: `tool failed: ${name}`,
-    data: { tool: { name, failure_type: FailureType.Error, is_interrupt: false } },
+    // Kiro records only `success: false`, not why or whether it was an
+    // interrupt, so failure_type and is_interrupt are left out (not recorded).
+    data: { tool: { name } },
   };
 }
 
