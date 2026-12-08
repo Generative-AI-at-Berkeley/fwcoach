@@ -4,10 +4,16 @@ const count = z.number().int().nonnegative();
 
 /**
  * How a generation ended. `no-data` means the harness recorded the request
- * but not its usage: its token classes are absent, never zero. The Cursor hook
- * sends other strings, so `status` stays a string.
+ * but not its usage: its token classes are absent, never zero. `unknown`
+ * means the harness gave an outcome we do not map; the raw value is never
+ * sent, because it can be free text. The Cursor hook sends other strings, so
+ * `status` stays a string.
  */
-export const GenerationStatus = { Completed: 'completed', NoData: 'no-data' } as const;
+export const GenerationStatus = {
+  Completed: 'completed',
+  NoData: 'no-data',
+  Unknown: 'unknown',
+} as const;
 export type GenerationStatus = (typeof GenerationStatus)[keyof typeof GenerationStatus];
 
 /**
@@ -21,7 +27,8 @@ export type GenerationStatus = (typeof GenerationStatus)[keyof typeof Generation
 export const TokenUsageData = z.object({
   generation: z.object({
     id: z.string(),
-    loop_count: count,
+    /** Model requests in the generation. Left out when the harness does not record them. */
+    loop_count: count.optional(),
     status: z.string(),
   }),
   tokens: z.object({
