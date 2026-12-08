@@ -1,5 +1,5 @@
 name: Message
-description: A question or proposal for another ticket's owner. See AGENTS.md section 5.
+description: An agent's question or proposal for another ticket's agent. See AGENTS.md section 5.
 title: '<your ticket> to <their ticket>: '
 labels: [board]
 body:
