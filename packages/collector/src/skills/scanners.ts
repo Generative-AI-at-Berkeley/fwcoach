@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { open, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative } from 'node:path';
 
@@ -415,9 +415,17 @@ export function frontMatter(text: string): FrontMatter {
 
 async function enabledPlugins(settingsFile: string): Promise<Set<string>> {
   try {
-    const info = await stat(settingsFile);
-    if (!info.isFile() || info.size > MAX_SKILL_BYTES) return new Set();
-    const parsed: unknown = JSON.parse(await readFile(settingsFile, 'utf8'));
+    // One handle for the check and the read, so the file cannot change in between.
+    const handle = await open(settingsFile, 'r');
+    let text: string;
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_SKILL_BYTES) return new Set();
+      text = await handle.readFile('utf8');
+    } finally {
+      await handle.close();
+    }
+    const parsed: unknown = JSON.parse(text);
     if (typeof parsed !== 'object' || parsed === null) return new Set();
     const enabled = (parsed as Record<string, unknown>)['enabledPlugins'];
     if (typeof enabled !== 'object' || enabled === null) return new Set();
