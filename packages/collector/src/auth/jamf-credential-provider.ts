@@ -147,8 +147,9 @@ export class JamfCredentialProvider implements CredentialProvider {
 
   /**
    * Registers again only when the pipeline refuses the credential. A timeout
-   * or 5xx is rethrown, because registering then would mint a new device_id
-   * and may spend a single-use registration credential. Within the cooldown
+   * or 5xx is rethrown, because registering then may spend a single-use
+   * registration credential. The mock returns the same device_id for the same
+   * registration credential; the real pipeline has not said. Within the cooldown
    * after the last registration the refusal is surfaced instead.
    */
   private async rotateOrRegister(device: StoredDevice): Promise<StoredDevice> {
