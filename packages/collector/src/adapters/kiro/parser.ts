@@ -1,25 +1,12 @@
 import { EventType, GenerationStatus } from '@fwcoach/contracts';
 
+import { FailureType } from '../claude-code/values.js';
+import { FormatDrift } from '../drift.js';
 import type { Observation } from '../types.js';
-import type { KiroDrift } from './drift.js';
 
 /** Where the credit amount on a turn's event was read (docs/formats/kiro.md). */
 export const TURN_CREDIT_SOURCE = 'kiro:messages.jsonl#usage_summary';
 export const CREDIT_UNIT = 'credit';
-
-/** Facts about the session that every observation from it shares. */
-export interface SessionFacts {
-  sessionId: string;
-  repoName: string | null;
-  model: string | null;
-}
-
-/** One `messages.jsonl` line, after JSON parsing. Only the fields we read are typed. */
-interface Line {
-  id: string;
-  timestamp: string;
-  payload: Record<string, unknown>;
-}
 
 /**
  * Every payload type Kiro 1.6.8 wrote in our test sessions. Anything else is
@@ -42,6 +29,33 @@ const KNOWN_TYPES = new Set([
   'session_start',
 ]);
 
+/** Kiro's turn outcomes that map to a GenerationStatus. Anything else is drift. */
+const TURN_STATUS: Readonly<Partial<Record<string, GenerationStatus>>> = {
+  success: GenerationStatus.Completed,
+};
+
+/** Kiro's drift counter: the shared one with this format's record types. */
+export function kiroDrift(onNew?: (name: string) => void): FormatDrift {
+  return new FormatDrift({ recordTypes: KNOWN_TYPES, fields: {} }, onNew);
+}
+
+/** Facts about the session that every observation from it shares. */
+export interface SessionFacts {
+  sessionId: string;
+  repoName: string | null;
+  model: string | null;
+}
+
+/** One `messages.jsonl` line. Only the fields we read are typed. */
+interface Line {
+  id: string;
+  timestamp: string;
+  payload: Record<string, unknown>;
+}
+
+/** A raw line after a first, silent parse: a line, or the reason it is not one. */
+type Parsed = { line: Line } | { bad: 'unparsable' | 'shape' };
+
 export interface ParseResult {
   observations: Observation[];
   /** How many of the given lines were consumed: everything up to the last `turn_end`. */
@@ -54,31 +68,36 @@ export interface ParseResult {
  * is still writing is read whole on a later pass, with its credits. This is
  * also how a session that is open in Kiro is skipped without reading its lease.
  *
- * Only ids, timestamps, tool names, success flags and credit numbers are read.
- * Never `content`, `args`, `command`, `filePath` or `_meta` (docs/formats/kiro.md).
+ * Drift is counted only for consumed lines, so a bad line in a turn that is
+ * still open is counted once, when its turn completes, not on every pass.
+ *
+ * Only ids, timestamps, tool names, success flags, credit numbers and request
+ * counts are read. Never `content`, `args`, `command`, `filePath` or `_meta`.
  */
 export function parseTurns(
   rawLines: readonly string[],
   facts: SessionFacts,
-  drift: KiroDrift,
+  drift: FormatDrift,
 ): ParseResult {
-  const lines: (Line | null)[] = rawLines.map((raw) => toLine(raw, drift));
+  const parsed = rawLines.map(silentParse);
   let lastEnd = -1;
-  lines.forEach((line, i) => {
-    if (line?.payload['type'] === 'turn_end') lastEnd = i;
+  parsed.forEach((p, i) => {
+    if ('line' in p && p.line.payload['type'] === 'turn_end') lastEnd = i;
   });
 
   const observations: Observation[] = [];
   // Tool names by call id, so a failed result can name its tool. Calls and
   // results are in the same turn, and only whole turns are read.
   const toolNames = new Map<string, string>();
-  for (const line of lines.slice(0, lastEnd + 1)) {
-    if (line === null) continue;
-    const type = line.payload['type'];
-    if (typeof type !== 'string' || !KNOWN_TYPES.has(type)) {
-      drift.record(`record:${typeof type === 'string' ? type : '(none)'}`);
+  for (const p of parsed.slice(0, lastEnd + 1)) {
+    if ('bad' in p) {
+      if (p.bad === 'unparsable') drift.unparsable();
+      else drift.recordType(undefined);
       continue;
     }
+    const { line } = p;
+    const type = line.payload['type'];
+    if (!drift.recordType(type)) continue;
     if (type === 'tool_call') {
       const id = str(line.payload['toolCallId']);
       const name = str(line.payload['toolName']);
@@ -94,25 +113,26 @@ export function parseTurns(
   return { observations, consumed: lastEnd + 1 };
 }
 
-function toLine(raw: string, drift: KiroDrift): Line | null {
-  if (raw.trim() === '') return null;
-  let parsed: unknown;
+function silentParse(raw: string): Parsed {
+  let value: unknown;
   try {
-    parsed = JSON.parse(raw);
+    value = JSON.parse(raw);
   } catch {
-    drift.unparsable();
-    return null;
+    return { bad: 'unparsable' };
   }
-  if (typeof parsed !== 'object' || parsed === null) return null;
-  const record = parsed as Record<string, unknown>;
+  // Valid JSON that is not a line object (a number, a string, an array) is
+  // still a line we cannot use, so it is counted too.
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { bad: 'unparsable' };
+  }
+  const record = value as Record<string, unknown>;
   const id = str(record['id']);
   const timestamp = str(record['timestamp']);
   const payload = record['payload'];
   if (id === null || timestamp === null || typeof payload !== 'object' || payload === null) {
-    drift.record('record:missing-id-timestamp-or-payload');
-    return null;
+    return { bad: 'shape' };
   }
-  return { id, timestamp, payload: payload as Record<string, unknown> };
+  return { line: { id, timestamp, payload: payload as Record<string, unknown> } };
 }
 
 function base(
@@ -134,7 +154,7 @@ function base(
  * One event per completed turn, carrying the turn's credits. Kiro records no
  * token counts, so `tokens` is empty: not measured, never zero.
  */
-function turnUsage(line: Line, facts: SessionFacts, drift: KiroDrift): Observation | null {
+function turnUsage(line: Line, facts: SessionFacts, drift: FormatDrift): Observation | null {
   const summaries = line.payload['promptTurnSummaries'];
   if (!Array.isArray(summaries)) return null;
   let amount = 0;
@@ -145,8 +165,8 @@ function turnUsage(line: Line, facts: SessionFacts, drift: KiroDrift): Observati
     const usage = s['usage'];
     if (typeof usage !== 'number' || !Number.isFinite(usage) || usage < 0) continue;
     if (s['unit'] !== CREDIT_UNIT) {
-      // A unit we have not seen. Count it rather than add it to credits.
-      drift.record(`field:unit:${typeof s['unit'] === 'string' ? s['unit'] : '(none)'}`);
+      // A unit we have not seen. Counted by field name, never by its value.
+      drift.unknownValue('usage_summary', 'unit');
       continue;
     }
     amount += usage;
@@ -154,12 +174,14 @@ function turnUsage(line: Line, facts: SessionFacts, drift: KiroDrift): Observati
   }
   if (!found) return null;
 
-  const turnId = str(line.payload['turnId']) ?? line.id;
+  const rawStatus = str(line.payload['status']);
+  const status = rawStatus === null ? undefined : TURN_STATUS[rawStatus];
+  if (status === undefined) drift.unknownValue('usage_summary', 'status');
   const requestIds = line.payload['requestIds'];
-  // Every usage_summary we saw lists its requests. If one does not, the count
-  // below is not a measurement, so it is flagged as drift.
-  if (!Array.isArray(requestIds)) drift.record('field:usage_summary.requestIds-missing');
-  const status = str(line.payload['status']);
+  // Every usage_summary we saw lists its requests. Without the list there is
+  // no measurement, so loop_count is left out rather than sent as 0.
+  if (!Array.isArray(requestIds)) drift.unknownValue('usage_summary', 'requestIds');
+
   return {
     ...base(line, facts),
     type: EventType.TokenUsage,
@@ -172,10 +194,9 @@ function turnUsage(line: Line, facts: SessionFacts, drift: KiroDrift): Observati
     },
     data: {
       generation: {
-        id: turnId,
-        // Model requests in the turn, which Kiro lists. Measured, not guessed.
-        loop_count: Array.isArray(requestIds) ? requestIds.length : 0,
-        status: status === 'success' ? GenerationStatus.Completed : (status ?? 'unknown'),
+        id: str(line.payload['turnId']) ?? line.id,
+        ...(Array.isArray(requestIds) && { loop_count: requestIds.length }),
+        status: status ?? GenerationStatus.Unknown,
       },
       tokens: {},
     },
@@ -194,7 +215,7 @@ function toolFailure(
     ...base(line, facts),
     type: EventType.ToolFailed,
     msg: `tool failed: ${name}`,
-    data: { tool: { name, failure_type: 'error', is_interrupt: false } },
+    data: { tool: { name, failure_type: FailureType.Error, is_interrupt: false } },
   };
 }
 
