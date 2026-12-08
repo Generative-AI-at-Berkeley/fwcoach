@@ -1068,6 +1068,27 @@
           },
           "required": ["amount", "unit", "source", "spent_at"],
           "additionalProperties": false
+        },
+        "skills": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 257 },
+              "name": { "type": "string", "maxLength": 128 },
+              "scope": { "type": "string", "enum": ["user", "workspace", "plugin"] },
+              "plugin": { "anyOf": [{ "type": "string", "maxLength": 128 }, { "type": "null" }] },
+              "content_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "modified_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "required": ["id", "name", "scope", "plugin", "content_hash", "modified_at"],
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

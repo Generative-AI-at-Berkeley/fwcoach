@@ -1,4 +1,4 @@
-import type { CreditUsage, EventType, Harness } from '@fwcoach/contracts';
+import type { CreditUsage, EventType, Harness, InventorySkill } from '@fwcoach/contracts';
 
 /**
  * What an adapter knows about one thing that happened, before it becomes a v2
@@ -35,6 +35,8 @@ export interface Observation {
   /** Folder name only. The normalizer rejects anything with a separator. */
   repoName?: string | null;
   credits?: CreditUsage;
+  /** The installed skills, on `inventory_snapshot` only. Goes out as `ext.fwcoach.skills`. */
+  skills?: InventorySkill[];
   data: Record<string, unknown>;
 }
 
@@ -74,6 +76,12 @@ export interface CollectResult {
  */
 export interface HarnessAdapter {
   readonly harness: Harness;
+  /**
+   * Where the daemon saves this adapter's cursor. Unset means
+   * `<harness>:events`. Two adapters for one harness (sessions and the skill
+   * inventory) need different keys, or one overwrites the other.
+   */
+  readonly cursorKey?: string;
   detect(): Promise<DetectResult>;
   collect(ctx: CollectContext): Promise<CollectResult>;
   /**
