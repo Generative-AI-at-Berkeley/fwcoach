@@ -145,6 +145,16 @@ describe('HttpUploader', () => {
       reply(400, { detail: 'Body is not an OTLP JSON logs request.' }),
       { kind: 'rejected_request', reason: 'Body is not an OTLP JSON logs request.' },
     ],
+    [
+      'rejected_request on 422',
+      reply(422, { detail: 'Unknown event type.' }),
+      { kind: 'rejected_request', reason: 'Unknown event type.' },
+    ],
+    [
+      'rejected_request on 422 with no detail',
+      reply(422),
+      { kind: 'rejected_request', reason: 'HTTP 422' },
+    ],
     ['too_large', reply(413), { kind: 'too_large' }],
     [
       'rate_limited',
