@@ -16,6 +16,8 @@ export interface InstalledSkill {
   scope: SkillScope;
   /** Plugin or marketplace it came from, when known. */
   plugin: string | null;
+  /** Plugin version from the install folder, when known. Local only: it drives catalog lookups. */
+  version?: string;
   /** SHA-256 of the skill's definition file. Lets the backend spot edited copies. */
   contentHash: string;
   /** Local only. Never uploaded: paths are content under the policy. */
