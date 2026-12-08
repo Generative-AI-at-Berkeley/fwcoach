@@ -132,9 +132,8 @@ describe('KiroAdapter.collect', () => {
     });
 
     const [failed] = ofType(observations, EventType.ToolFailed);
-    expect(failed?.data).toEqual({
-      tool: { name: 'execute_bash', failure_type: 'error', is_interrupt: false },
-    });
+    // Kiro does not record why a tool failed, so the type is left out, not guessed.
+    expect(failed?.data).toEqual({ tool: { name: 'execute_bash' } });
   });
 
   it('never invents tokens: Kiro token classes are left out, not zero', async () => {
