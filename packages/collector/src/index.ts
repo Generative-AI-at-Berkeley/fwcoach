@@ -15,6 +15,7 @@ export { StaticCredentialProvider } from './auth/credential-provider.js';
 export { CollectorConfig, loadConfig } from './config.js';
 export { createLogger, type Logger } from './logger.js';
 export { collectOnce, flushOnce, runDaemon, type CollectStats, type DaemonDeps } from './daemon.js';
+export { recordSent, SentLog } from './sent-log.js';
 export { normalize, type NormalizeContext } from './normalize/normalizer.js';
 export { applyPolicy, ContentLevel } from './policy/content-level.js';
 export type { CatalogEntry, CatalogProvider } from './skills/catalog.js';
