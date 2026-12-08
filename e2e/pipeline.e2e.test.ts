@@ -1,7 +1,15 @@
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
-import { ClaudeCodeAdapter, normalize } from '@fwcoach/collector';
+import {
+  ClaudeCodeAdapter,
+  InventoryAdapter,
+  KiroAdapter,
+  defaultScanners,
+  normalize,
+  skillsCommand,
+} from '@fwcoach/collector';
 import {
   encodeBatch,
   EventType,
@@ -140,8 +148,106 @@ describe('end to end', () => {
       expect(await res.json()).toEqual({});
     });
     it.todo('AG-3: Cursor IDE and Cursor Agent sessions land as two separate harnesses');
-    it.todo('AG-4: Kiro credits land as credits, with their source and spend time');
-    it.todo('AG-4: an installed but never-invoked skill shows as installed with zero invocations');
+    it('AG-4: Kiro credits land as credits, with their source and spend time', async () => {
+      const root = join(
+        import.meta.dirname,
+        '..',
+        'packages',
+        'collector',
+        'fixtures',
+        'kiro',
+        'normal',
+        'kiro',
+      );
+      const { observations } = await new KiroAdapter({ root }).collect({
+        since: undefined,
+        signal: new AbortController().signal,
+      });
+      const ctx = {
+        harness: Harness.Kiro,
+        harnessVersion: null,
+        agentVersion: '0.1.0',
+        deviceId: 'dev_E2E_AG4',
+      };
+      const events = observations.map((o) => normalize(o, ctx));
+      const turns = events.filter((e) => e.event_type === EventType.TokenUsage);
+      expect(turns.map((e) => e.ext.fwcoach?.credits)).toEqual([
+        {
+          amount: 0.0668,
+          unit: 'credit',
+          source: 'kiro:messages.jsonl#usage_summary',
+          spent_at: '2026-11-20T10:00:08.000Z',
+        },
+        {
+          amount: 0.4732,
+          unit: 'credit',
+          source: 'kiro:messages.jsonl#usage_summary',
+          spent_at: '2026-11-20T10:10:08.000Z',
+        },
+      ]);
+      // Credits are never turned into tokens: every token class is absent.
+      for (const turn of turns) expect(turn.data).toMatchObject({ tokens: {} });
+
+      const res = await upload(events);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({});
+    });
+
+    it('AG-4: an installed but never-invoked skill shows as installed with zero invocations', async () => {
+      const home = mkdtempSync(join(tmpdir(), 'fwcoach-e2e-ag4-'));
+      try {
+        // A plugin with two skills, one of them invoked in AG-2's skill fixture session.
+        const claude = join(home, '.claude');
+        const put = (path: string, text: string) => {
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, text);
+        };
+        put(
+          join(claude, 'settings.json'),
+          JSON.stringify({ enabledPlugins: { 'example-plugin@mkt': true } }),
+        );
+        const skills = join(claude, 'plugins/cache/mkt/example-plugin/1.0.0/skills');
+        put(join(skills, 'review/SKILL.md'), '---\nname: review\n---\nReview.\n');
+        put(join(skills, 'lint/SKILL.md'), '---\nname: lint\n---\nLint.\n');
+        const session = await claudeCodeEvents('skill');
+
+        // Installed: the inventory snapshot carries both skills.
+        const [scanner] = defaultScanners({ home });
+        const inventory = new InventoryAdapter({ scanner: scanner!, deviceId: 'dev_E2E_AG4' });
+        const { observations } = await inventory.collect({
+          since: undefined,
+          signal: new AbortController().signal,
+        });
+        const ctx = {
+          harness: Harness.ClaudeCode,
+          harnessVersion: null,
+          agentVersion: '0.1.0',
+          deviceId: 'dev_E2E_AG4',
+        };
+        const snapshot = observations.map((o) => normalize(o, ctx));
+        const ids = snapshot.flatMap((e) => e.ext.fwcoach?.skills ?? []).map((s) => s.id);
+        expect(ids).toEqual(['example-plugin:lint', 'example-plugin:review']);
+
+        // Zero invocations: nothing in the session names lint, and the local report says so.
+        const invoked = session
+          .filter((e) => e.event_type === EventType.CommandInvoked)
+          .map((e) => (e.data as { artifact: { name: string } }).artifact.name);
+        expect(invoked).toContain('example-plugin:review');
+        expect(invoked).not.toContain('example-plugin:lint');
+        const report = await skillsCommand({
+          home,
+          workspaceRoots: [],
+          signal: new AbortController().signal,
+        });
+        expect(report).toContain('example-plugin:lint  (plugin)');
+
+        const res = await upload(snapshot);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({});
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('rollups and cost', () => {
