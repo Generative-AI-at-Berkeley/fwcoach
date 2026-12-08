@@ -565,7 +565,7 @@
                     "is_interrupt": { "type": "boolean" },
                     "duration_ms": { "type": "number", "minimum": 0 }
                   },
-                  "required": ["name", "failure_type", "is_interrupt"],
+                  "required": ["name"],
                   "additionalProperties": false
                 }
               },
@@ -1139,7 +1139,7 @@
         "version": { "type": "string" },
         "scope": { "type": "string" }
       },
-      "required": ["name", "type", "bu", "version"],
+      "required": ["name", "type"],
       "additionalProperties": false
     }
   }
