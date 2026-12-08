@@ -120,6 +120,15 @@ gh attestation verify fwcoach-collector-<version>-darwin-arm64.pkg --repo <org>/
    listed in a comment in the plist. Leave a key out rather than setting it
    to an empty string, which fails validation.
 
+   One optional key changes what leaves the machine. `FWCOACH_UPLOAD_IDES`
+   lists the `source.ide` values the collector uploads, comma separated. The
+   default, `claude-code,cursor,fwcoach`, keeps Kiro events in the buffer
+   until Freshworks accepts `kiro` ([proposed fields](../contracts/proposed-fields.md)).
+   Once it does, set `claude-code,cursor,kiro,fwcoach` and reload, and the
+   held events go out on the next flush. Held events count toward
+   `FWCOACH_BUFFER_MAX_BYTES`, so past it the oldest are evicted and counted
+   in the heartbeat like any others.
+
 3. Deliver the registration credential file to the path in
    `FWCOACH_REGISTRATION_CREDENTIAL_PATH`. It must be readable by the
    engineer's account. The collector reads it to register and never changes
@@ -144,7 +153,8 @@ On the machine, as the engineer:
 
 This prints what `run --once` would send now, one delivery message per line:
 what is still buffered, then what the adapters find past their saved cursors.
-It sends nothing and writes nothing. The heartbeat a running daemon adds is
+Events that `FWCOACH_UPLOAD_IDES` holds are left out. It sends nothing and
+writes nothing. The heartbeat a running daemon adds is
 not predicted. It needs the same `FWCOACH_*` variables in the shell, so copy
 them from the plist, and
 `export FWCOACH_STATE_DIR="$HOME/Library/Application Support/fwcoach/state"`,

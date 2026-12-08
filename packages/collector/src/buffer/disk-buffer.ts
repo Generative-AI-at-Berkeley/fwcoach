@@ -68,13 +68,30 @@ export class DiskBuffer implements EventBuffer {
   async peek({
     maxEvents,
     maxBytes,
+    ides,
   }: {
     maxEvents: number;
     maxBytes: number;
+    ides?: readonly string[];
   }): Promise<TelemetryEvent[]> {
+    // Held events are skipped in the query, before the LIMIT, so a run of
+    // them at the head of the buffer cannot fill the batch with nothing. A
+    // body that is not JSON, or has no source.ide, is not held: it must reach
+    // the drop below. json_extract throws on malformed JSON, hence the CASE.
     const rows = this.db
-      .prepare('SELECT event_id, body, bytes FROM events ORDER BY seq LIMIT ?')
-      .all(maxEvents) as { event_id: string; body: string; bytes: number }[];
+      .prepare(
+        `SELECT event_id, body, bytes FROM events
+         WHERE :ides IS NULL OR coalesce(
+           CASE WHEN json_valid(body) THEN json_extract(body, '$.source.ide') END
+             IN (SELECT value FROM json_each(:ides)),
+           1)
+         ORDER BY seq LIMIT :limit`,
+      )
+      .all({ ides: ides === undefined ? null : JSON.stringify(ides), limit: maxEvents }) as {
+      event_id: string;
+      body: string;
+      bytes: number;
+    }[];
     const out: TelemetryEvent[] = [];
     const invalid: string[] = [];
     let bytes = 0;
@@ -154,11 +171,12 @@ export class DiskBuffer implements EventBuffer {
 }
 
 /**
- * The events a real flush would send next, oldest first, for `--dry-run`.
- * Writes nothing: a read-only open of a WAL database creates the -wal and
- * -shm files when they are missing, so without them (no daemon running, and
- * everything checkpointed) the file is opened immutable instead. Rows that no
- * longer parse are skipped, as a flush would drop them.
+ * Every buffered event, oldest first, for `--dry-run`, held ones included
+ * because they take buffer space. The dry run skips them when it picks what a
+ * flush would send. Writes nothing: a read-only open of a WAL database creates
+ * the -wal and -shm files when they are missing, so without them (no daemon
+ * running, and everything checkpointed) the file is opened immutable instead.
+ * Rows that no longer parse are skipped, as a flush would drop them.
  */
 export function readBuffered(stateDir: string): TelemetryEvent[] {
   const path = join(stateDir, BUFFER_FILE);

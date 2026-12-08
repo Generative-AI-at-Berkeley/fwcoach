@@ -58,7 +58,7 @@ export interface DaemonState {
   /**
    * Batches one flush may send while draining a backlog. Set by a 429 to the
    * batches that got through before it, which is the server's burst, and
-   * cleared once the buffer is empty. Null means BATCHES_PER_FLUSH.
+   * cleared once nothing sendable is left. Null means BATCHES_PER_FLUSH.
    */
   batchesPerFlush: number | null;
   /**
@@ -318,13 +318,13 @@ const BACKOFF_CAP_MS = 30 * 60_000;
 const BATCHES_PER_FLUSH = 10;
 
 /**
- * Uploads from the buffer until it is empty, the flush has sent its share of
- * batches, the server pushes back, or the signal aborts. Each outcome decides
- * the batch's fate, so no batch can block the buffer: accepted and partial are
- * acked, a 400 is acked and logged by count, too_large is split, and the rest
- * (every other 4xx, 5xx, network and credential failure) keep the batch and
- * set when to try again, no sooner than any Retry-After. While that time has
- * not come, this returns without uploading.
+ * Uploads from the buffer until nothing sendable is left, the flush has sent
+ * its share of batches, the server pushes back, or the signal aborts. Each
+ * outcome decides the batch's fate, so no batch can block the buffer: accepted
+ * and partial are acked, a 400 is acked and logged by count, too_large is
+ * split, and the rest (every other 4xx, 5xx, network and credential failure)
+ * keep the batch and set when to try again, no sooner than any Retry-After.
+ * While that time has not come, this returns without uploading.
  *
  * A 429 also lowers the batches per flush to what the server let through, so
  * the rest of a backlog drains at the server's pace without sleeping between
@@ -338,7 +338,9 @@ export async function flushOnce(
   if (clock(deps).getTime() < state.retryAt) return;
   let sent = 0;
   while (!signal.aborted && sent < (state.batchesPerFlush ?? BATCHES_PER_FLUSH)) {
-    const batch = await deps.buffer.peek(BATCH_LIMIT);
+    // Events whose source.ide is not in uploadIdes stay buffered, skipped
+    // rather than blocking the ones behind them.
+    const batch = await deps.buffer.peek({ ...BATCH_LIMIT, ides: deps.config.uploadIdes });
     if (batch.length === 0) {
       state.batchesPerFlush = null;
       return;

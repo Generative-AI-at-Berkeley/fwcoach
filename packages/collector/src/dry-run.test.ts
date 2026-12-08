@@ -112,6 +112,18 @@ describe('dryRun', () => {
     expect(snapshot(stateDir)).toEqual(before);
   });
 
+  it('leaves out events whose source.ide the default config holds', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-dry-run-'));
+    const kiro = { ...adapter([observation(0, 'held')]), harness: Harness.Kiro };
+
+    const messages = await dryRun(
+      options(stateDir, [kiro, adapter([observation(1, 'sent')])]),
+      new AbortController().signal,
+    );
+
+    expect(messages.map((m) => m.payload.session.session_id)).toEqual(['s1']);
+  });
+
   it('does not create stateDir on a machine that never ran the collector', async () => {
     const parent = mkdtempSync(join(tmpdir(), 'fwcoach-dry-run-'));
 

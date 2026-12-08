@@ -39,6 +39,7 @@ export async function dryRun(
   const events = await buffer.peek({
     maxEvents: Number.MAX_SAFE_INTEGER,
     maxBytes: Number.MAX_SAFE_INTEGER,
+    ides: options.config.uploadIdes,
   });
   // The policy rebuilds events in its own key order. DiskBuffer parses each
   // event on the way out, which puts the keys in schema order, so the real

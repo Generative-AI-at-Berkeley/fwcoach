@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  COLLECTOR_IDE,
   decodeBatch,
   EventType,
   eventId,
@@ -27,6 +28,7 @@ import {
 import { JamfCredentialProvider } from './auth/jamf-credential-provider.js';
 import { DiskBuffer } from './buffer/disk-buffer.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
+import { CollectorConfig } from './config.js';
 import { CURSOR_FILE, FileCursorStore } from './cursors.js';
 import {
   collectOnce,
@@ -75,6 +77,7 @@ function deps(adapters: HarnessAdapter[]): DaemonDeps {
       logLevel: 'silent',
       registerPath: '/v1/devices/register',
       rotatePath: '/v1/devices/credential',
+      uploadIdes: [Harness.ClaudeCode, Harness.Cursor, COLLECTOR_IDE],
     },
     adapters,
     buffer: new MemoryBuffer(1_000_000),
@@ -565,6 +568,59 @@ describe('flushOnce', () => {
     expect(server.requests).toHaveLength(0);
     expect(await buffered(d)).toBe(1);
     expect(state.upload).toBe(UploadState.BackingOff);
+  });
+});
+
+const kiro = (n: number): TelemetryEvent => ({
+  ...event(n),
+  source: { ...fixture.source, ide: Harness.Kiro },
+});
+
+describe('flushOnce with a source.ide the pipeline has not accepted', () => {
+  it('by default uploads the heartbeat and accepted harnesses and holds kiro in the buffer', async () => {
+    const server = await ingest(reply(200));
+    const { d, state } = flushDeps(server.url);
+    d.config = CollectorConfig.parse({ ingestUrl: server.url, stateDir: '/tmp/unused' });
+    await d.buffer.append([kiro(1), event(2)]);
+    await emitHeartbeat(d, live(), state);
+
+    await flushOnce(d, live(), state);
+
+    expect(server.requests.flatMap((r) => r.events.map((e) => e.event_type))).toEqual([
+      EventType.SessionStart,
+      EventType.DaemonHeartbeat,
+    ]);
+    expect(await buffered(d)).toBe(1);
+  });
+
+  it('uploads events queued behind more held events than one batch holds', async () => {
+    const server = await ingest(reply(200));
+    const { d, state } = flushDeps(server.url);
+    await d.buffer.append(Array.from({ length: 501 }, (_, i) => kiro(i)));
+    await d.buffer.append([event(1000)]);
+
+    await flushOnce(d, live(), state);
+
+    expect(server.requests.map((r) => r.events.map((e) => e.event_id))).toEqual([
+      [event(1000).event_id],
+    ]);
+    expect(await buffered(d)).toBe(501);
+  });
+
+  it('releases held events on the next flush once the config lists their ide', async () => {
+    const server = await ingest(reply(200));
+    const { d, state } = flushDeps(server.url);
+    await d.buffer.append([kiro(1)]);
+    await flushOnce(d, live(), state);
+    expect(server.requests).toHaveLength(0);
+
+    d.config = { ...d.config, uploadIdes: [...d.config.uploadIdes, Harness.Kiro] };
+    await flushOnce(d, live(), state);
+
+    expect(server.requests.map((r) => r.events.map((e) => e.event_id))).toEqual([
+      [kiro(1).event_id],
+    ]);
+    expect(await buffered(d)).toBe(0);
   });
 });
 
