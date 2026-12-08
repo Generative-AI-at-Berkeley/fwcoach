@@ -207,7 +207,11 @@ export class ClaudeSkillScanner implements SkillScanner {
         // Several cached versions: the most recently written one is in use.
         const current = versions.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0];
         const dir = join(current?.path ?? plugin.path, 'skills');
+        const before = out.length;
         await this.skillFolders(walk, dir, cache, SkillScope.Plugin, plugin.name, out);
+        if (current !== undefined) {
+          for (const skill of out.slice(before)) skill.version = current.name;
+        }
       }
     }
   }
