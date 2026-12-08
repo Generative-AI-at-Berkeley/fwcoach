@@ -33,8 +33,12 @@ Until accepted, Cursor Agent events go out with `source.ide: "cursor"` and the
 real value in `ext.fwcoach.harness`. Kiro has no accepted value to fall back
 to, and if the pipeline rejects an unknown `source.ide` those events are lost.
 So the collector holds Kiro events in its local buffer and does not upload them
-until Freshworks answers question 3 below. The mock ingest accepts `kiro`, so
-development and the demo are not blocked.
+until Freshworks answers question 3 below. The holding is done at upload time
+by the collector (AG-1, decided in #67): a config list names the accepted
+`source.ide` values, and events with any other value stay buffered. The Kiro
+adapter emits everything. When Freshworks accepts `kiro`, adding it to that
+list releases the held events. The mock ingest accepts `kiro`, so development
+and the demo are not blocked.
 
 ## Subagent link (every event emitted inside a subagent run)
 
