@@ -1,4 +1,4 @@
-import { EventType, Harness } from '@fwcoach/contracts';
+import { EventType, Harness, MAX_INVENTORY_SKILLS } from '@fwcoach/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { normalize } from '../normalize/normalizer.js';
@@ -29,11 +29,12 @@ function scannerOf(list: () => InstalledSkill[]): SkillScanner {
   return { harness: Harness.ClaudeCode, scan: () => Promise.resolve(list()) };
 }
 
-function adapter(list: () => InstalledSkill[], clock: { now: Date }) {
+function adapter(list: () => InstalledSkill[], clock: { now: Date }, roots?: string[]) {
   return new InventoryAdapter({
     scanner: scannerOf(list),
     deviceId: 'dev_SYNTHETIC0001',
     now: () => clock.now,
+    ...(roots && { workspaceRoots: roots }),
   });
 }
 
@@ -62,7 +63,7 @@ describe('InventoryAdapter', () => {
     const event = normalize(observations[0]!, ctx);
     expect(event.event_type).toBe(EventType.InventorySnapshot);
     expect(event.data).toEqual({
-      inventory: { ide: 'claude-code', n_plugins: 1, rules: { user: 1, workspace: 0, plugin: 1 } },
+      inventory: { ide: 'claude-code', n_plugins: 1, rules: { user: 1, plugin: 1 } },
     });
     expect(event.ext.fwcoach?.skills).toEqual([
       {
@@ -139,10 +140,84 @@ describe('InventoryAdapter', () => {
     expect(ids[0]).not.toBe(ids[1]);
   });
 
-  it('sends nothing when no skills are installed', async () => {
+  it('sends nothing when no skills were ever installed, and detect() never scans', async () => {
+    let scans = 0;
     const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
-    const inventory = adapter(() => [], clock);
-    await expect(inventory.detect()).resolves.toMatchObject({ installed: false });
+    const inventory = adapter(() => {
+      scans += 1;
+      return [];
+    }, clock);
+    await expect(inventory.detect()).resolves.toMatchObject({ installed: true });
+    expect(scans).toBe(0);
     expect((await inventory.collect({ since: undefined, signal })).observations).toEqual([]);
+    expect(scans).toBe(1);
+  });
+
+  it('gives A, B, then A again on one day three different event IDs', async () => {
+    let installed = [skill('review', HASH_A)];
+    const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
+    const inventory = adapter(() => installed, clock);
+    const ids: string[] = [];
+    for (const hash of [HASH_A, HASH_B, HASH_A]) {
+      installed = [skill('review', hash)];
+      const { observations } = await inventory.collect({ since: undefined, signal });
+      expect(observations).toHaveLength(1);
+      ids.push(normalize(observations[0]!, ctx).event_id);
+    }
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it('reports the last skill being removed once, then stays quiet', async () => {
+    let installed = [skill('review', HASH_A)];
+    const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
+    const inventory = adapter(() => installed, clock);
+    await inventory.collect({ since: undefined, signal });
+
+    installed = [];
+    const { observations } = await inventory.collect({ since: undefined, signal });
+    expect(observations).toHaveLength(1);
+    const event = normalize(observations[0]!, ctx);
+    expect(event.ext.fwcoach?.skills).toEqual([]);
+
+    clock.now = new Date('2026-12-05T08:00:00.000Z');
+    expect((await inventory.collect({ since: undefined, signal })).observations).toEqual([]);
+  });
+
+  it('counts workspace skills only when repos were scanned', async () => {
+    const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
+    const withRoots = adapter(() => [skill('review', HASH_A)], clock, ['/repo']);
+    const { observations } = await withRoots.collect({ since: undefined, signal });
+    expect(observations[0]?.data).toEqual({
+      inventory: { ide: 'claude-code', n_plugins: 0, rules: { user: 1, plugin: 0, workspace: 0 } },
+    });
+  });
+
+  it('saves its cursor under its own key, apart from the session adapter', () => {
+    const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
+    expect(adapter(() => [], clock).cursorKey).toBe('claude-code:inventory');
+  });
+
+  it('caps the skills one snapshot carries', async () => {
+    const many = Array.from({ length: MAX_INVENTORY_SKILLS + 5 }, (_, i) =>
+      skill(`s${String(i).padStart(4, '0')}`, i.toString(16).padStart(64, '0')),
+    );
+    const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
+    const { observations } = await adapter(() => many, clock).collect({ since: undefined, signal });
+    const event = normalize(observations[0]!, ctx);
+    expect(event.ext.fwcoach?.skills).toHaveLength(MAX_INVENTORY_SKILLS);
+  });
+
+  it('sends nothing and keeps its cursor when the scan fails', async () => {
+    const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
+    const inventory = new InventoryAdapter({
+      scanner: { harness: Harness.ClaudeCode, scan: () => Promise.reject(new Error('boom')) },
+      deviceId: 'dev_SYNTHETIC0001',
+      now: () => clock.now,
+    });
+    const since = { day: '2026-12-04', hash: HASH_A, prev: 'none' };
+    await expect(inventory.collect({ since, signal })).resolves.toEqual({
+      observations: [],
+      cursor: since,
+    });
   });
 });

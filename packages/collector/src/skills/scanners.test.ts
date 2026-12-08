@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { Harness } from '@fwcoach/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { InstalledSkill } from './inventory.js';
+import { SkillScope, type InstalledSkill } from './inventory.js';
 import {
   ClaudeSkillScanner,
   CursorRuleScanner,
@@ -18,17 +18,24 @@ import {
   toPublic,
 } from './scanners.js';
 
-// A synthetic home folder and two repos. Folder names and descriptions contain
-// CANARY: paths and descriptions must never reach the public projection.
+// A synthetic home folder and two repos, laid out as docs/formats/claude-code.md
+// and docs/formats/kiro.md describe. Folder names and descriptions contain
+// CANARY: paths and descriptions must never reach the public projection or a log.
 let base: string;
 let home: string;
 let repoA: string;
 let repoB: string;
 const SHARED = '---\nname: shared\ndescription: CANARY shared skill\n---\nDo the shared thing.\n';
+const warnings: unknown[] = [];
+const logger = { warn: (obj: unknown) => warnings.push(obj) };
 
 function put(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
+}
+
+function skillMd(name: string, extra = ''): string {
+  return `---\nname: ${name}\n${extra}---\nBody\n`;
 }
 
 beforeAll(() => {
@@ -36,20 +43,49 @@ beforeAll(() => {
   home = join(base, 'home-CANARY');
   repoA = join(base, 'CANARY-repo-a');
   repoB = join(base, 'CANARY-repo-b');
+  const outside = join(base, 'CANARY-outside');
+  const claude = join(home, '.claude');
+
+  put(join(claude, 'skills/review/SKILL.md'), skillMd('review', 'description: "CANARY review"\n'));
+  put(join(claude, 'skills/no-skill-file/notes.md'), 'not a skill\n');
+  // Synced skills sit two levels down: synced/<bucket>/<name>/SKILL.md.
+  put(join(claude, 'skills/synced/0000aaaa_1111bbbb/sync-one/SKILL.md'), skillMd('sync-one'));
+  put(join(claude, 'skills/synced/0000aaaa_1111bbbb/manifest.json'), '{"skills":[]}\n');
+  // A path as the name falls back to the folder name.
+  put(join(claude, 'skills/bad-name/SKILL.md'), skillMd('/home/someone/CANARY-secret'));
+  // An unclosed block: the body must not be read as keys.
+  put(join(claude, 'skills/unclosed/SKILL.md'), '---\nname: CANARY-from-body\nno closing line\n');
+  // A block scalar description is skipped, not taken literally.
   put(
-    join(home, '.claude/skills/review/SKILL.md'),
-    '---\nname: review\ndescription: "CANARY review"\n---\nBody\n',
+    join(claude, 'skills/folded/SKILL.md'),
+    '---\nname: folded\ndescription: >\n  long text\n---\nBody\n',
   );
-  put(join(home, '.claude/skills/synced/sync-one/SKILL.md'), '---\nname: sync-one\n---\nBody\n');
-  put(join(home, '.claude/skills/no-skill-file/notes.md'), 'not a skill\n');
+  // Over the size limit.
+  put(join(claude, 'skills/huge/SKILL.md'), `---\nname: huge\n---\n${'x'.repeat(1024 * 1024 + 1)}`);
+
+  // A symlinked skill folder inside the root is followed; one pointing outside is not.
+  put(join(claude, 'skills/inner/real/SKILL.md'), skillMd('inner-real'));
+  symlinkSync(join(claude, 'skills/inner/real'), join(claude, 'skills/linked-inside'));
+  put(join(outside, 'escaped/SKILL.md'), skillMd('escaped'));
+  symlinkSync(join(outside, 'escaped'), join(claude, 'skills/escaped'));
+
+  // Plugins: only enabled ones in plugins/cache count. The marketplace clone never does.
   put(
-    join(home, '.claude/plugins/cache/mkt/acme-plugin/1.2.0/skills/lint/SKILL.md'),
-    '---\nname: lint\n---\nLint\n',
+    join(claude, 'settings.json'),
+    JSON.stringify({ enabledPlugins: { 'acme-plugin@mkt': true, 'off-plugin@mkt': false } }),
   );
+  put(join(claude, 'plugins/cache/mkt/acme-plugin/1.2.0/skills/lint/SKILL.md'), skillMd('lint'));
+  put(join(claude, 'plugins/cache/mkt/off-plugin/1.0.0/skills/off/SKILL.md'), skillMd('off'));
+  put(
+    join(claude, 'plugins/marketplaces/mkt/plugins/catalogue-only/skills/cat/SKILL.md'),
+    skillMd('cat'),
+  );
+
   put(join(repoA, '.claude/skills/shared/SKILL.md'), SHARED);
   put(join(repoB, '.claude/skills/shared/SKILL.md'), SHARED);
   put(join(repoA, '.cursor/rules/style.mdc'), '---\ndescription: CANARY style\n---\nUse tabs.\n');
   put(join(repoA, '.cursor/rules/backend/api.mdc'), 'Keep handlers small.\n');
+  put(join(repoA, '.cursor/rules/has spaces CANARY.mdc'), 'Name does not fit the pattern.\n');
   put(join(repoA, '.cursorrules'), 'Legacy rules.\n');
   put(join(home, '.kiro/steering/style.md'), '---\ninclusion: always\n---\nShort functions.\n');
   put(join(repoB, '.kiro/steering/team.md'), 'Team rules.\n');
@@ -64,24 +100,56 @@ function ids(skills: InstalledSkill[]): string[] {
 }
 
 describe('ClaudeSkillScanner', () => {
-  it('finds user, synced, workspace and plugin skills', async () => {
+  it('finds user, synced, workspace and enabled plugin skills', async () => {
     const skills = await new ClaudeSkillScanner({ home }).scan([repoA, repoB]);
-    expect(ids(skills)).toEqual(['acme-plugin:lint', 'review', 'shared', 'shared', 'sync-one']);
-    const lint = skills.find((s) => s.id === 'acme-plugin:lint');
-    expect(lint).toMatchObject({
-      scope: 'plugin',
-      plugin: 'acme-plugin',
-      harness: Harness.ClaudeCode,
+    expect(ids(skills)).toEqual([
+      'acme-plugin:lint',
+      'bad-name',
+      'folded',
+      'inner-real',
+      'review',
+      'shared',
+      'shared',
+      'sync-one',
+      'unclosed',
+    ]);
+  });
+
+  it('reads synced skills two levels down, with the bare name as ID', async () => {
+    const skills = await new ClaudeSkillScanner({ home }).scan([]);
+    expect(skills.find((s) => s.name === 'sync-one')).toMatchObject({
+      id: 'sync-one',
+      scope: SkillScope.User,
+      plugin: null,
     });
-    const review = skills.find((s) => s.id === 'review');
-    expect(review).toMatchObject({ scope: 'user', plugin: null, description: 'CANARY review' });
+  });
+
+  it('lists only enabled plugins from the cache, never the marketplace catalogue', async () => {
+    const skills = await new ClaudeSkillScanner({ home }).scan([]);
+    const plugins = skills.filter((s) => s.scope === SkillScope.Plugin);
+    expect(plugins.map((s) => s.id)).toEqual(['acme-plugin:lint']);
+    expect(plugins[0]?.plugin).toBe('acme-plugin');
+  });
+
+  it('follows symlinks that stay inside the folder and skips ones that leave it', async () => {
+    const skills = await new ClaudeSkillScanner({ home }).scan([]);
+    expect(skills.filter((s) => s.name === 'inner-real')).toHaveLength(1);
+    expect(skills.some((s) => s.name === 'escaped')).toBe(false);
+  });
+
+  it('never sends a name that is not a slug, and never parses an unclosed block', async () => {
+    const skills = await new ClaudeSkillScanner({ home }).scan([]);
+    expect(skills.find((s) => s.localPath.includes('bad-name'))?.name).toBe('bad-name');
+    expect(skills.find((s) => s.localPath.includes('unclosed'))?.name).toBe('unclosed');
+    expect(skills.find((s) => s.name === 'folded')?.description).toBeNull();
+    expect(skills.some((s) => s.name === 'huge')).toBe(false);
   });
 
   it('hashes the definition file with SHA-256', async () => {
     const skills = await new ClaudeSkillScanner({ home }).scan([repoA]);
     const shared = skills.find((s) => s.id === 'shared');
     expect(shared?.contentHash).toBe(createHash('sha256').update(SHARED).digest('hex'));
-    expect(shared?.scope).toBe('workspace');
+    expect(shared?.scope).toBe(SkillScope.Workspace);
   });
 });
 
@@ -89,7 +157,9 @@ describe('CursorRuleScanner', () => {
   it('finds project rules, nested rules and the legacy .cursorrules file', async () => {
     const skills = await new CursorRuleScanner().scan([repoA, repoB]);
     expect(ids(skills)).toEqual(['api', 'cursorrules', 'style']);
-    expect(skills.every((s) => s.harness === Harness.Cursor && s.scope === 'workspace')).toBe(true);
+    for (const skill of skills) {
+      expect(skill).toMatchObject({ harness: Harness.Cursor, scope: SkillScope.Workspace });
+    }
   });
 });
 
@@ -97,8 +167,8 @@ describe('KiroSteeringScanner', () => {
   it('finds global and workspace steering files', async () => {
     const skills = await new KiroSteeringScanner({ home }).scan([repoA, repoB]);
     expect(skills.map((s) => [s.id, s.scope]).sort()).toEqual([
-      ['style', 'user'],
-      ['team', 'workspace'],
+      ['style', SkillScope.User],
+      ['team', SkillScope.Workspace],
     ]);
   });
 });
@@ -107,16 +177,17 @@ describe('inventory', () => {
   it('counts a skill copied into two repos once', async () => {
     const all = await scanAll(defaultScanners({ home }), [repoA, repoB]);
     expect(all.filter((s) => s.id === 'shared')).toHaveLength(1);
-    expect(all).toHaveLength(9);
+    // 8 distinct Claude skills, 3 Cursor rules, 2 Kiro steering files.
+    expect(all).toHaveLength(13);
   });
 
-  it('keeps the same ID when the copies differ in content', () => {
+  it('keeps entries with the same ID but different content apart', () => {
     const skill = (hash: string, path: string): InstalledSkill => ({
       id: 'x',
       name: 'x',
       description: null,
       harness: Harness.Kiro,
-      scope: 'workspace',
+      scope: SkillScope.Workspace,
       plugin: null,
       contentHash: hash,
       localPath: path,
@@ -125,27 +196,43 @@ describe('inventory', () => {
     expect(dedupeSkills([skill('a', '/1'), skill('b', '/2'), skill('a', '/3')])).toHaveLength(2);
   });
 
-  it('carries no paths or descriptions in what leaves the machine', async () => {
-    const all = await scanAll(defaultScanners({ home }), [repoA, repoB]);
-    const outgoing = JSON.stringify(all.map(toPublic));
-    expect(outgoing).not.toContain('CANARY');
+  it('carries no paths or descriptions in what leaves the machine, nor in warnings', async () => {
+    warnings.length = 0;
+    const all = await scanAll(defaultScanners({ home, logger }), [repoA, repoB], logger);
+    expect(JSON.stringify(all.map(toPublic))).not.toContain('CANARY');
     expect(JSON.stringify(all)).toContain('CANARY');
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(JSON.stringify(warnings)).not.toContain('CANARY');
   });
 
   it('returns nothing, not an error, when nothing is installed', async () => {
     await expect(scanAll(defaultScanners({ home: join(base, 'empty') }), [])).resolves.toEqual([]);
+  });
+
+  it('keeps going when one scanner throws', async () => {
+    const broken = { harness: Harness.Cursor, scan: () => Promise.reject(new Error('CANARY')) };
+    const all = await scanAll([broken, new KiroSteeringScanner({ home })], [repoB], logger);
+    expect(ids(all)).toEqual(['style', 'team']);
   });
 });
 
 describe('frontMatter', () => {
   it('reads simple keys and strips quotes', () => {
     expect(frontMatter('---\nname: a\ndescription: "b c"\n---\nbody')).toEqual({
-      name: 'a',
-      description: 'b c',
+      meta: { name: 'a', description: 'b c' },
+      malformed: false,
     });
   });
 
   it('ignores files without a front matter block', () => {
-    expect(frontMatter('name: a\n')).toEqual({});
+    expect(frontMatter('name: a\n')).toEqual({ meta: {}, malformed: false });
+  });
+
+  it('reports an unclosed block and reads nothing from it', () => {
+    expect(frontMatter('---\nname: a\nbody\n')).toEqual({ meta: {}, malformed: true });
+  });
+
+  it('skips block scalars', () => {
+    expect(frontMatter('---\nname: a\ndescription: |-\n  text\n---\n').meta).toEqual({ name: 'a' });
   });
 });

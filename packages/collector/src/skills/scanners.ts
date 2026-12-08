@@ -1,77 +1,233 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, join } from 'node:path';
+import { basename, extname, isAbsolute, join, relative } from 'node:path';
 
 import { Harness } from '@fwcoach/contracts';
 
-import type { InstalledSkill, SkillScanner } from './inventory.js';
+import type { Logger } from '../logger.js';
+import { SkillScope, type InstalledSkill, type SkillScanner } from './inventory.js';
 
 /**
  * Skill scanners for each harness (spec 6.4, P0). Fully offline: they only
  * read local files. What counts as a skill:
  *
- * - Claude Code: `SKILL.md` folders in `<claude>/skills/`, `<repo>/.claude/skills/`,
- *   and each installed plugin's `skills/` folder (docs/formats/claude-code.md).
+ * - Claude Code (docs/formats/claude-code.md): `<claude>/skills/<name>/`,
+ *   synced skills in `<claude>/skills/synced/<bucket>/<name>/`,
+ *   `<repo>/.claude/skills/<name>/`, and skills of enabled plugins under
+ *   `<claude>/plugins/cache/`. `plugins/marketplaces/` is a catalogue clone,
+ *   so it is never read: present there does not mean installed.
  * - Cursor: project rules in `<repo>/.cursor/rules/` (`.mdc`, `.md`) and the
- *   legacy `<repo>/.cursorrules` file. User rules live in Cursor's settings
- *   database, not in files, so they are not listed here (AG-3 to confirm).
- * - Kiro: steering files in `~/.kiro/steering/` and `<repo>/.kiro/steering/`
- *   (docs/formats/kiro.md). Powers are not read yet: no installed Power has
- *   been observed, so the layout is unknown.
+ *   legacy `<repo>/.cursorrules`. User rules live in Cursor's settings
+ *   database, not in files (AG-3 to confirm).
+ * - Kiro (docs/formats/kiro.md): steering files in `~/.kiro/steering/` and
+ *   `<repo>/.kiro/steering/`. Powers are not read: no installed Power has been
+ *   observed yet.
  *
- * `localPath` and `description` stay on this machine. Use `toPublic` before
- * anything leaves it.
+ * Names must match the pattern AG-2 uses for invocations, or the folder name
+ * is used instead, so a path or free text in front matter never goes out.
+ * Symlinks are followed only when the target stays inside the folder being
+ * scanned. `localPath` and `description` stay on this machine: use `toPublic`
+ * before anything leaves it.
  */
 
 export interface ScannerOptions {
   /** The user's home folder. Defaults to the real one; tests point it at a fake. */
   home?: string;
+  /** Warned with the harness and a reason only, never a path or file content. */
+  logger?: Pick<Logger, 'warn'>;
 }
 
-// Plugin trees are a few levels deep (marketplace, plugin, version). Bounded so
-// a symlink loop or a huge cache cannot stall a scan.
-const MAX_PLUGIN_DEPTH = 5;
+/** The skill name pattern AG-2 sends for invocations (docs/formats/claude-code.md). */
+const SAFE_SKILL_NAME = /^[\w.-]{1,128}$/;
+/** Definition files above this are skipped: no real skill file is this big. */
+const MAX_SKILL_BYTES = 1024 * 1024;
 const VERSION_LIKE = /^v?\d+(\.\d+)*([-+].*)?$/;
+
+interface Entry {
+  name: string;
+  path: string;
+  real: string;
+  isDir: boolean;
+  isFile: boolean;
+  size: number;
+  mtime: Date;
+}
+
+interface SkillFile {
+  hash: string;
+  modifiedAt: string;
+  meta: Partial<Record<string, string>>;
+}
+
+/** Shared state for one scan: logging, and the real paths already read. */
+class Walk {
+  private readonly seen = new Set<string>();
+
+  constructor(
+    readonly harness: Harness,
+    private readonly logger: Pick<Logger, 'warn'> | undefined,
+  ) {}
+
+  warn(reason: string): void {
+    this.logger?.warn({ harness: this.harness, reason }, 'skill scan skipped an entry');
+  }
+
+  /** Entries of `dir` with symlinks resolved, kept only if they stay inside `root`. */
+  async entries(dir: string, root: string): Promise<Entry[]> {
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') this.warn(`unreadable folder (${errorCode(error)})`);
+      return [];
+    }
+    const rootReal = await realpath(root).catch(() => null);
+    if (rootReal === null) return [];
+    const out: Entry[] = [];
+    for (const name of names.sort()) {
+      const path = join(dir, name);
+      try {
+        const real = await realpath(path);
+        const rel = relative(rootReal, real);
+        if (rel.startsWith('..') || isAbsolute(rel)) {
+          this.warn('symlink points outside the scanned folder');
+          continue;
+        }
+        const info = await stat(real);
+        out.push({
+          name,
+          path,
+          real,
+          isDir: info.isDirectory(),
+          isFile: info.isFile(),
+          size: info.size,
+          mtime: info.mtime,
+        });
+      } catch (error) {
+        this.warn(`unreadable entry (${errorCode(error)})`);
+      }
+    }
+    return out;
+  }
+
+  /** Reads one definition file once. Null if it is not a regular file, too big, or already read. */
+  async read(entry: Entry): Promise<SkillFile | null> {
+    if (!entry.isFile) return null;
+    if (entry.size > MAX_SKILL_BYTES) {
+      this.warn('definition file over the size limit');
+      return null;
+    }
+    if (this.seen.has(entry.real)) return null;
+    this.seen.add(entry.real);
+    try {
+      // Re-checked on the open handle, so a file swapped for a fifo after the
+      // stat above cannot block the scan.
+      const handle = await open(entry.real, 'r');
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() || info.size > MAX_SKILL_BYTES) return null;
+        const bytes = await handle.readFile();
+        const parsed = frontMatter(bytes.toString('utf8'));
+        if (parsed.malformed) this.warn('front matter without a closing ---');
+        return {
+          hash: createHash('sha256').update(bytes).digest('hex'),
+          modifiedAt: info.mtime.toISOString(),
+          meta: parsed.meta,
+        };
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      this.warn(`unreadable file (${errorCode(error)})`);
+      return null;
+    }
+  }
+
+  /** The front matter name if it fits the pattern, else the fallback if that does, else null. */
+  safeName(preferred: string | undefined, fallback: string): string | null {
+    if (preferred !== undefined && SAFE_SKILL_NAME.test(preferred)) return preferred;
+    if (preferred !== undefined) this.warn('name in front matter does not fit the pattern');
+    if (SAFE_SKILL_NAME.test(fallback)) return fallback;
+    this.warn('file or folder name does not fit the pattern');
+    return null;
+  }
+}
 
 export class ClaudeSkillScanner implements SkillScanner {
   readonly harness = Harness.ClaudeCode;
   private readonly claude: string;
 
-  constructor(options: ScannerOptions = {}) {
+  constructor(private readonly options: ScannerOptions = {}) {
     this.claude = join(options.home ?? homedir(), '.claude');
   }
 
   async scan(workspaceRoots: readonly string[]): Promise<InstalledSkill[]> {
+    const walk = new Walk(this.harness, this.options.logger);
     const found: InstalledSkill[] = [];
-    await this.skillFolders(join(this.claude, 'skills'), 'user', null, found);
-    // Synced skills sit one level down, in skills/synced/<name>/SKILL.md.
-    await this.skillFolders(join(this.claude, 'skills', 'synced'), 'user', null, found);
+    const skills = join(this.claude, 'skills');
+    await this.skillFolders(walk, skills, skills, SkillScope.User, null, found);
+    // Synced skills: synced/<bucket>/<name>/SKILL.md. The bucket is an opaque
+    // ID and manifest.json names no plugin, so the ID is the bare skill name.
+    // Invocations carry `<plugin>:<name>`; BE-3 joins on the part after ':'.
+    const synced = join(skills, 'synced');
+    for (const bucket of await walk.entries(synced, synced)) {
+      if (bucket.isDir) {
+        await this.skillFolders(walk, bucket.path, synced, SkillScope.User, null, found);
+      }
+    }
     for (const root of workspaceRoots) {
-      await this.skillFolders(join(root, '.claude', 'skills'), 'workspace', null, found);
+      const dir = join(root, '.claude', 'skills');
+      await this.skillFolders(walk, dir, dir, SkillScope.Workspace, null, found);
     }
-    for (const dir of await findDirsNamed(
-      join(this.claude, 'plugins'),
-      'skills',
-      MAX_PLUGIN_DEPTH,
-    )) {
-      await this.skillFolders(dir, 'plugin', pluginNameOf(dir), found);
-    }
+    await this.pluginSkills(walk, found);
     return found;
   }
 
+  /**
+   * Skills of enabled plugins only. `enabledPlugins` in settings.json lists
+   * `<plugin>@<marketplace>: true`, and the installed copies live in
+   * `plugins/cache/<marketplace>/<plugin>/[<version>/]skills/`.
+   */
+  private async pluginSkills(walk: Walk, out: InstalledSkill[]): Promise<void> {
+    const enabled = await enabledPlugins(join(this.claude, 'settings.json'));
+    if (enabled.size === 0) return;
+    const cache = join(this.claude, 'plugins', 'cache');
+    for (const marketplace of await walk.entries(cache, cache)) {
+      if (!marketplace.isDir) continue;
+      for (const plugin of await walk.entries(marketplace.path, cache)) {
+        if (!plugin.isDir || !enabled.has(`${plugin.name}@${marketplace.name}`)) continue;
+        if (!SAFE_SKILL_NAME.test(plugin.name)) {
+          walk.warn('plugin name does not fit the pattern');
+          continue;
+        }
+        const versions = (await walk.entries(plugin.path, cache)).filter(
+          (e) => e.isDir && VERSION_LIKE.test(e.name),
+        );
+        // Several cached versions: the most recently written one is in use.
+        const current = versions.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0];
+        const dir = join(current?.path ?? plugin.path, 'skills');
+        await this.skillFolders(walk, dir, cache, SkillScope.Plugin, plugin.name, out);
+      }
+    }
+  }
+
   private async skillFolders(
+    walk: Walk,
     dir: string,
-    scope: InstalledSkill['scope'],
+    root: string,
+    scope: SkillScope,
     plugin: string | null,
     out: InstalledSkill[],
   ): Promise<void> {
-    for (const entry of await listDir(dir)) {
-      if (!entry.isDirectory()) continue;
-      const file = join(dir, entry.name, 'SKILL.md');
-      const read = await readSkillFile(file);
+    for (const folder of await walk.entries(dir, root)) {
+      if (!folder.isDir || folder.name === 'synced') continue;
+      const file = (await walk.entries(folder.path, root)).find((e) => e.name === 'SKILL.md');
+      if (file === undefined) continue;
+      const read = await walk.read(file);
       if (read === null) continue;
-      const name = read.meta['name'] ?? entry.name;
+      const name = walk.safeName(read.meta['name'], folder.name);
+      if (name === null) continue;
       out.push({
         id: plugin === null ? name : `${plugin}:${name}`,
         name,
@@ -80,7 +236,7 @@ export class ClaudeSkillScanner implements SkillScanner {
         scope,
         plugin,
         contentHash: read.hash,
-        localPath: file,
+        localPath: file.path,
         modifiedAt: read.modifiedAt,
       });
     }
@@ -90,13 +246,20 @@ export class ClaudeSkillScanner implements SkillScanner {
 export class CursorRuleScanner implements SkillScanner {
   readonly harness = Harness.Cursor;
 
+  constructor(private readonly options: ScannerOptions = {}) {}
+
   async scan(workspaceRoots: readonly string[]): Promise<InstalledSkill[]> {
+    const walk = new Walk(this.harness, this.options.logger);
     const found: InstalledSkill[] = [];
     for (const root of workspaceRoots) {
-      for (const file of await filesWithExt(join(root, '.cursor', 'rules'), ['.mdc', '.md'])) {
-        await pushFileSkill(file, this.harness, 'workspace', found);
+      for (const file of await filesWithExt(walk, join(root, '.cursor', 'rules'), [
+        '.mdc',
+        '.md',
+      ])) {
+        await pushFileSkill(walk, file, SkillScope.Workspace, found);
       }
-      await pushFileSkill(join(root, '.cursorrules'), this.harness, 'workspace', found);
+      const legacy = (await walk.entries(root, root)).find((e) => e.name === '.cursorrules');
+      if (legacy !== undefined) await pushFileSkill(walk, legacy, SkillScope.Workspace, found);
     }
     return found;
   }
@@ -106,18 +269,19 @@ export class KiroSteeringScanner implements SkillScanner {
   readonly harness = Harness.Kiro;
   private readonly kiro: string;
 
-  constructor(options: ScannerOptions = {}) {
+  constructor(private readonly options: ScannerOptions = {}) {
     this.kiro = join(options.home ?? homedir(), '.kiro');
   }
 
   async scan(workspaceRoots: readonly string[]): Promise<InstalledSkill[]> {
+    const walk = new Walk(this.harness, this.options.logger);
     const found: InstalledSkill[] = [];
-    for (const file of await filesWithExt(join(this.kiro, 'steering'), ['.md'])) {
-      await pushFileSkill(file, this.harness, 'user', found);
+    for (const file of await filesWithExt(walk, join(this.kiro, 'steering'), ['.md'])) {
+      await pushFileSkill(walk, file, SkillScope.User, found);
     }
     for (const root of workspaceRoots) {
-      for (const file of await filesWithExt(join(root, '.kiro', 'steering'), ['.md'])) {
-        await pushFileSkill(file, this.harness, 'workspace', found);
+      for (const file of await filesWithExt(walk, join(root, '.kiro', 'steering'), ['.md'])) {
+        await pushFileSkill(walk, file, SkillScope.Workspace, found);
       }
     }
     return found;
@@ -127,20 +291,24 @@ export class KiroSteeringScanner implements SkillScanner {
 export function defaultScanners(options: ScannerOptions = {}): SkillScanner[] {
   return [
     new ClaudeSkillScanner(options),
-    new CursorRuleScanner(),
+    new CursorRuleScanner(options),
     new KiroSteeringScanner(options),
   ];
 }
 
-/** Every scanner's results, de-duplicated. One unreadable harness never stops the others. */
+/** Every scanner's results, de-duplicated. One failing harness never stops the others. */
 export async function scanAll(
   scanners: readonly SkillScanner[],
   workspaceRoots: readonly string[],
+  logger?: Pick<Logger, 'warn'>,
 ): Promise<InstalledSkill[]> {
   const all: InstalledSkill[] = [];
   for (const scanner of scanners) {
-    const found = await scanner.scan(workspaceRoots).catch(() => []);
-    for (const skill of found) all.push(skill);
+    try {
+      for (const skill of await scanner.scan(workspaceRoots)) all.push(skill);
+    } catch (error) {
+      logger?.warn({ harness: scanner.harness, reason: errorCode(error) }, 'skill scan failed');
+    }
   }
   return dedupeSkills(all);
 }
@@ -178,106 +346,105 @@ export function toPublic(skill: InstalledSkill): PublicSkill {
 }
 
 async function pushFileSkill(
-  file: string,
-  harness: Harness,
-  scope: InstalledSkill['scope'],
+  walk: Walk,
+  file: Entry,
+  scope: SkillScope,
   out: InstalledSkill[],
 ): Promise<void> {
-  const read = await readSkillFile(file);
+  const read = await walk.read(file);
   if (read === null) return;
-  const name = basename(file, extname(file)).replace(/^\./, '');
+  // File names come from repos, so they are checked like front matter names.
+  const name = walk.safeName(undefined, basename(file.name, extname(file.name)).replace(/^\./, ''));
+  if (name === null) return;
   out.push({
     id: name,
     name,
     description: read.meta['description'] ?? null,
-    harness,
+    harness: walk.harness,
     scope,
     plugin: null,
     contentHash: read.hash,
-    localPath: file,
+    localPath: file.path,
     modifiedAt: read.modifiedAt,
   });
 }
 
-interface SkillFile {
-  hash: string;
-  modifiedAt: string;
-  meta: Partial<Record<string, string>>;
+/** Files with one of `exts` in `dir` and one nested level (Cursor allows rule subfolders). */
+async function filesWithExt(walk: Walk, dir: string, exts: readonly string[]): Promise<Entry[]> {
+  const found: Entry[] = [];
+  for (const entry of await walk.entries(dir, dir)) {
+    if (entry.isDir) {
+      for (const nested of await walk.entries(entry.path, dir)) {
+        if (nested.isFile && exts.includes(extname(nested.name))) found.push(nested);
+      }
+    } else if (entry.isFile && exts.includes(extname(entry.name))) {
+      found.push(entry);
+    }
+  }
+  return found;
 }
 
-async function readSkillFile(file: string): Promise<SkillFile | null> {
-  try {
-    const [bytes, info] = await Promise.all([readFile(file), stat(file)]);
-    if (!info.isFile()) return null;
-    return {
-      hash: createHash('sha256').update(bytes).digest('hex'),
-      modifiedAt: info.mtime.toISOString(),
-      meta: frontMatter(bytes.toString('utf8')),
-    };
-  } catch {
-    return null;
-  }
+export interface FrontMatter {
+  meta: Partial<Record<string, string>>;
+  /** A leading `---` with no closing one. */
+  malformed: boolean;
 }
 
 /**
- * `key: value` pairs from a leading `---` block. Enough for `name` and
- * `description`; anything fancier in the YAML is ignored rather than parsed.
+ * `key: value` pairs from a leading `---` block closed by another `---`. An
+ * unclosed block yields nothing, so a file body is never read as keys. Block
+ * scalars (`key: >`, `key: |`) are skipped rather than taken literally.
  */
-export function frontMatter(text: string): Partial<Record<string, string>> {
+export function frontMatter(text: string): FrontMatter {
   const lines = text.split(/\r?\n/);
-  if (lines[0]?.trim() !== '---') return {};
+  if (lines[0]?.trim() !== '---') return { meta: {}, malformed: false };
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === '---');
+  if (end === -1) return { meta: {}, malformed: true };
   const meta: Partial<Record<string, string>> = {};
-  for (const line of lines.slice(1)) {
-    if (line.trim() === '---') break;
+  for (const line of lines.slice(1, end)) {
     const match = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
     if (match === null) continue;
     const [, key, raw] = match;
     if (key === undefined || raw === undefined) continue;
-    const value = raw.trim().replace(/^(['"])(.*)\1$/, '$2');
-    if (value !== '') meta[key] = value;
+    const value = raw.trim();
+    if (value === '' || /^[>|][+-]?\d*$/.test(value)) continue;
+    meta[key] = value.replace(/^(['"])(.*)\1$/, '$2');
   }
-  return meta;
+  return { meta, malformed: false };
 }
 
-/**
- * The plugin a `skills/` folder belongs to: its parent folder, or the one
- * above when the parent is a version number (`<plugin>/1.2.0/skills`).
- */
-function pluginNameOf(skillsDir: string): string {
-  const parent = dirname(skillsDir);
-  const name = basename(parent);
-  return VERSION_LIKE.test(name) ? basename(dirname(parent)) : name;
-}
-
-async function findDirsNamed(root: string, name: string, depth: number): Promise<string[]> {
-  if (depth < 0) return [];
-  const found: string[] = [];
-  for (const entry of await listDir(root)) {
-    if (!entry.isDirectory()) continue;
-    const path = join(root, entry.name);
-    if (entry.name === name) found.push(path);
-    else for (const dir of await findDirsNamed(path, name, depth - 1)) found.push(dir);
-  }
-  return found.sort();
-}
-
-async function filesWithExt(dir: string, exts: readonly string[]): Promise<string[]> {
-  const found: string[] = [];
-  for (const entry of await listDir(dir)) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      // Cursor allows nested rule folders. One level is enough in practice.
-      for (const nested of await listDir(path)) {
-        if (nested.isFile() && exts.includes(extname(nested.name)))
-          found.push(join(path, nested.name));
-      }
-    } else if (entry.isFile() && exts.includes(extname(entry.name))) {
-      found.push(path);
+async function enabledPlugins(settingsFile: string): Promise<Set<string>> {
+  try {
+    // One handle for the check and the read, so the file cannot change in between.
+    const handle = await open(settingsFile, 'r');
+    let text: string;
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_SKILL_BYTES) return new Set();
+      text = await handle.readFile('utf8');
+    } finally {
+      await handle.close();
     }
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== 'object' || parsed === null) return new Set();
+    const enabled = (parsed as Record<string, unknown>)['enabledPlugins'];
+    if (typeof enabled !== 'object' || enabled === null) return new Set();
+    return new Set(
+      Object.entries(enabled as Record<string, unknown>)
+        .filter(([, on]) => on === true)
+        .map(([key]) => key),
+    );
+  } catch {
+    // No readable settings file means no plugins are enabled: nothing to report.
+    return new Set();
   }
-  return found.sort();
 }
 
-async function listDir(path: string) {
-  return readdir(path, { withFileTypes: true }).catch(() => []);
+/** The error's code (ENOENT, EACCES) or class name. Never its message, which can hold a path. */
+function errorCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const value: unknown = error.code;
+    if (typeof value === 'string') return value;
+  }
+  return error instanceof Error ? error.name : 'unknown';
 }

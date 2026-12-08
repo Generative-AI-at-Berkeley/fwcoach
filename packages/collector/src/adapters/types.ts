@@ -76,6 +76,12 @@ export interface CollectResult {
  */
 export interface HarnessAdapter {
   readonly harness: Harness;
+  /**
+   * Where the daemon saves this adapter's cursor. Unset means
+   * `<harness>:events`. Two adapters for one harness (sessions and the skill
+   * inventory) need different keys, or one overwrites the other.
+   */
+  readonly cursorKey?: string;
   detect(): Promise<DetectResult>;
   collect(ctx: CollectContext): Promise<CollectResult>;
   /**

@@ -1070,14 +1070,15 @@
           "additionalProperties": false
         },
         "skills": {
+          "maxItems": 500,
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string" },
-              "name": { "type": "string" },
+              "id": { "type": "string", "maxLength": 257 },
+              "name": { "type": "string", "maxLength": 128 },
               "scope": { "type": "string", "enum": ["user", "workspace", "plugin"] },
-              "plugin": { "type": ["string", "null"] },
+              "plugin": { "anyOf": [{ "type": "string", "maxLength": 128 }, { "type": "null" }] },
               "content_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
               "modified_at": {
                 "type": "string",
