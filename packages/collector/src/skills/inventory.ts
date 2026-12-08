@@ -1,5 +1,9 @@
 import type { Harness } from '@fwcoach/contracts';
 
+/** Where a skill is installed. */
+export const SkillScope = { User: 'user', Workspace: 'workspace', Plugin: 'plugin' } as const;
+export type SkillScope = (typeof SkillScope)[keyof typeof SkillScope];
+
 /**
  * One skill installed on this machine (spec 6.4, P0). The same shape feeds
  * skill_dim on the backend, which de-duplicates across engineers by
@@ -11,7 +15,7 @@ export interface InstalledSkill {
   name: string;
   description: string | null;
   harness: Harness;
-  scope: 'user' | 'workspace' | 'plugin';
+  scope: SkillScope;
   /** Plugin or marketplace it came from, when known. */
   plugin: string | null;
   /** SHA-256 of the skill's definition file. Lets the backend spot edited copies. */
@@ -23,12 +27,8 @@ export interface InstalledSkill {
 
 /**
  * Finds installed skills for one harness. What counts as a skill differs by
- * harness: Claude skills and plugin skills, Cursor rules, Kiro steering files
- * and Powers, and repo-level instruction files.
- *
- * TODO(AG-4): implement for every harness (P0). Start with Claude skills:
- * the spec calls them the biggest gap.
- * Works fully offline. Test against public skills installed on your own machine.
+ * harness: Claude skills and plugin skills, Cursor rules, Kiro steering files.
+ * Implementations live in scanners.ts. Fully offline.
  */
 export interface SkillScanner {
   readonly harness: Harness;
