@@ -9,9 +9,10 @@ import { post, type PostResponse } from './post.js';
  * What happened to one upload. Every outcome says what to do with the batch,
  * so the daemon never has to guess.
  *
- * Only a 400 is permanent: the server read the body and refused it, so
- * resending gets the same answer and the batch is acked as rejected_request.
- * Every other 4xx except 401, 413 and 429 (which have their own outcomes) is
+ * Only a 400 or 422 is permanent: the server read the body and refused its
+ * content, so resending gets the same answer and the batch is acked as
+ * rejected_request. Retrying it would also block every batch behind it. Every
+ * other 4xx except 401, 413 and 429 (which have their own outcomes) is
  * retryable. A 403 from a gateway or a 404 from a wrong ingestUrl says nothing
  * about the batch, and acking it would delete the whole backlog. The batch
  * stays buffered until the config is fixed. Past the buffer's maxBytes the
@@ -28,9 +29,9 @@ export type UploadOutcome =
    */
   | { kind: 'partial'; rejectedCount: number; errorMessage: string }
   /**
-   * 400. Ack it. The server records what it refuses, so the heartbeat's
+   * 400 or 422. Ack it. The server records what it refuses, so the heartbeat's
    * `dropped` does not count it. A collector bug, not a retry case. `reason`
-   * is the server's detail, or `HTTP 400`. The daemon logs the count and kind
+   * is the server's detail, or `HTTP <status>`. The daemon logs the count and kind
    * only, because the detail may echo record values.
    */
   | { kind: 'rejected_request'; reason: string }
@@ -175,9 +176,9 @@ function toOutcome(response: PostResponse): UploadOutcome {
     }
     return { kind: 'accepted' };
   }
-  if (status === 400) {
+  if (status === 400 || status === 422) {
     const detail = ProblemDetail.safeParse(jsonBody(response));
-    return { kind: 'rejected_request', reason: detail.data?.detail ?? 'HTTP 400' };
+    return { kind: 'rejected_request', reason: detail.data?.detail ?? `HTTP ${String(status)}` };
   }
   switch (status) {
     case 401:
