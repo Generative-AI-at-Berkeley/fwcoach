@@ -600,6 +600,20 @@ describe('collectOnce cursors', () => {
     expect(statSync(join(stateDir, CURSOR_FILE)).mode & 0o777).toBe(0o600);
   });
 
+  it('saves the event cursor under <harness>:events, apart from other readers of the harness', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
+    const { adapter } = cursorAdapter();
+
+    await collectOnce(
+      { ...deps([adapter]), cursors: FileCursorStore.open(stateDir, silent) },
+      live(),
+    );
+
+    expect(JSON.parse(readFileSync(join(stateDir, CURSOR_FILE), 'utf8'))).toEqual({
+      'claude-code:events': { offset: 1 },
+    });
+  });
+
   it('writes the cursor file at 0600 over a leftover temp file from a crash', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
     writeFileSync(join(stateDir, `${CURSOR_FILE}.tmp`), '{}', { mode: 0o644 });
@@ -615,7 +629,7 @@ describe('collectOnce cursors', () => {
   });
 
   it('keeps the cursor where it was when the buffer append fails', async () => {
-    const cursors = new Map<Harness, Cursor>();
+    const cursors = new Map<string, Cursor>();
     const { adapter, since } = cursorAdapter();
     const full = new MemoryBuffer(1_000_000);
     full.append = () => Promise.reject(new Error('disk full'));
@@ -627,7 +641,7 @@ describe('collectOnce cursors', () => {
   });
 
   it('keeps the cursor where it was when a later part of a large pass fails to buffer', async () => {
-    const cursors = new Map<Harness, Cursor>();
+    const cursors = new Map<string, Cursor>();
     const large: HarnessAdapter = {
       ...fakeAdapter({}),
       collect: () =>
@@ -652,7 +666,7 @@ describe('collectOnce cursors', () => {
 
     await collectOnce({ ...deps([large]), cursors, buffer }, live());
 
-    expect(cursors.get(Harness.ClaudeCode)).toBeUndefined();
+    expect(cursors.get('claude-code:events')).toBeUndefined();
   });
 
   it('starts from the beginning when the cursor file is unreadable, and keeps it aside', async () => {
@@ -685,7 +699,7 @@ describe('collectOnce without a device ID', () => {
 
     expect(await collectOnce(d, live())).toEqual({ buffered: 0, dropped: 0 });
     expect(since).toEqual([]);
-    expect(d.cursors.get(Harness.ClaudeCode)).toBeUndefined();
+    expect(d.cursors.get('claude-code:events')).toBeUndefined();
   });
 });
 

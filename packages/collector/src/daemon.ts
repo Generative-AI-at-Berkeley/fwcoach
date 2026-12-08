@@ -142,8 +142,10 @@ export async function collectOnce(
       }
       if (!detected.installed) continue;
 
+      // TODO(AG-4): use the adapter's cursorKey once HarnessAdapter has one.
+      const cursorKey = `${adapter.harness}:events`;
       const { observations, cursor } = await adapter.collect({
-        since: deps.cursors.get(adapter.harness),
+        since: deps.cursors.get(cursorKey),
         signal,
       });
       let sendable = 0;
@@ -156,7 +158,7 @@ export async function collectOnce(
         await deps.buffer.append(events);
         sendable += events.length;
       }
-      deps.cursors.set(adapter.harness, cursor);
+      deps.cursors.set(cursorKey, cursor);
       // Counted only once the cursor moves, so a pass that is read again does not count twice.
       stats.dropped += observations.length - sendable;
       stats.buffered += sendable;

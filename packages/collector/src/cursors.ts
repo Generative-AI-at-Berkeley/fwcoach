@@ -10,17 +10,19 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Harness } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import type { Cursor } from './adapters/types.js';
 import type { Logger } from './logger.js';
 
-/** Where each adapter got to. `--dry-run` uses a plain Map so it moves nothing. */
+/**
+ * Where each adapter got to, by a key like `claude-code:events`. `--dry-run`
+ * uses a plain Map so it moves nothing.
+ */
 export interface CursorStore {
-  get(harness: Harness): Cursor | undefined;
+  get(key: string): Cursor | undefined;
   /** Durable when it returns. */
-  set(harness: Harness, cursor: Cursor): void;
+  set(key: string, cursor: Cursor): void;
 }
 
 export const CURSOR_FILE = 'cursors.json';
@@ -65,12 +67,12 @@ export class FileCursorStore implements CursorStore {
     }
   }
 
-  get(harness: Harness): Cursor | undefined {
-    return this.cursors[harness];
+  get(key: string): Cursor | undefined {
+    return this.cursors[key];
   }
 
-  set(harness: Harness, cursor: Cursor): void {
-    this.cursors[harness] = cursor;
+  set(key: string, cursor: Cursor): void {
+    this.cursors[key] = cursor;
     const temp = `${this.path}.tmp`;
     // `open` sets the mode only when it creates the file, so a 0644 leftover
     // from a crash would carry over to cursors.json.
@@ -98,7 +100,7 @@ export class FileCursorStore implements CursorStore {
  * is missing or does not parse gives no cursors, as `FileCursorStore.open`
  * would after moving it aside.
  */
-export function readCursors(stateDir: string): Map<Harness, Cursor> {
+export function readCursors(stateDir: string): Map<string, Cursor> {
   let raw: string;
   try {
     raw = readFileSync(join(stateDir, CURSOR_FILE), 'utf8');
@@ -107,7 +109,7 @@ export function readCursors(stateDir: string): Map<Harness, Cursor> {
     throw error;
   }
   try {
-    return new Map(Object.entries(StoredCursors.parse(JSON.parse(raw))) as [Harness, Cursor][]);
+    return new Map(Object.entries(StoredCursors.parse(JSON.parse(raw))));
   } catch {
     return new Map();
   }
