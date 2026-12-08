@@ -16,7 +16,7 @@ import type { InstalledSkill } from './inventory.js';
 /** Harnesses whose adapters emit skill invocations today. */
 const USAGE_MEASURED: ReadonlySet<Harness> = new Set([Harness.ClaudeCode]);
 
-export interface SkillUsage {
+interface SkillUsage {
   skill: InstalledSkill;
   /** Invocations seen in session files still on disk. Null when not measured. */
   uses: number | null;
