@@ -13,10 +13,11 @@ export function defaultAdapters(
 ): HarnessAdapter[] {
   const sessions = [new ClaudeCodeAdapter(options), new CursorAdapter(), new KiroAdapter(options)];
   // The inventory needs the device ID for its event IDs, so it only runs in the daemon.
-  const { deviceId } = options;
+  const { deviceId, logger } = options;
   if (deviceId === undefined) return sessions;
-  const inventories = defaultScanners().map(
-    (scanner) => new InventoryAdapter({ scanner, deviceId }),
+  const extra = logger === undefined ? {} : { logger };
+  const inventories = defaultScanners(extra).map(
+    (scanner) => new InventoryAdapter({ scanner, deviceId, ...extra }),
   );
   return [...sessions, ...inventories];
 }
