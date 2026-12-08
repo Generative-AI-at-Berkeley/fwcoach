@@ -1,11 +1,11 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
 import { EventType, Harness } from '@fwcoach/contracts';
 
 import type { Logger } from '../../logger.js';
-import { readCompleteLines } from '../claude-code/lines.js';
+import { readCompleteLines } from '../lines.js';
 import type {
   CollectContext,
   CollectResult,
@@ -15,8 +15,8 @@ import type {
   HarnessAdapter,
   Observation,
 } from '../types.js';
-import { KiroDrift } from './drift.js';
-import { parseTurns, type SessionFacts } from './parser.js';
+import type { FormatDrift } from '../drift.js';
+import { kiroDrift, parseTurns, type SessionFacts } from './parser.js';
 
 /**
  * The IDE layout in docs/formats/kiro.md, checked on Kiro 1.6.8:
@@ -36,11 +36,20 @@ export interface KiroOptions {
   logger?: Pick<Logger, 'warn'>;
 }
 
-/** What the cursor keeps per session: the byte offset after the last whole turn, and whether sessionStart went out. */
+/**
+ * What the cursor keeps per session: the byte offset after the last whole
+ * turn, whether sessionStart went out, and the id of the file's first line.
+ * The id tells a rewritten messages.jsonl (Kiro may compact it) from the file
+ * we read before, even when the new one is the same size or bigger.
+ */
 interface SessionState {
   o: number;
   s: 0 | 1;
+  f?: string;
 }
+
+/** Enough to hold any first line we have seen. A longer one is treated as unknown. */
+const FIRST_LINE_BYTES = 64 * 1024;
 
 /**
  * Reads Kiro sessions. See docs/formats/kiro.md for the layout and which
@@ -52,11 +61,13 @@ interface SessionState {
 export class KiroAdapter implements HarnessAdapter {
   readonly harness = Harness.Kiro;
   private readonly sessions: string;
-  private readonly driftCounter: KiroDrift;
+  private readonly driftCounter: FormatDrift;
+  private readonly logger: Pick<Logger, 'warn'> | undefined;
 
   constructor(options: KiroOptions = {}) {
     this.sessions = join(options.root ?? join(homedir(), '.kiro'), 'sessions');
-    this.driftCounter = new KiroDrift((name) =>
+    this.logger = options.logger;
+    this.driftCounter = kiroDrift((name) =>
       options.logger?.warn({ harness: this.harness, drift: name }, 'unknown Kiro format'),
     );
   }
@@ -100,8 +111,13 @@ export class KiroAdapter implements HarnessAdapter {
       try {
         const state = await this.read(session, decode(previous), observations);
         cursor[session.key] = JSON.stringify(state);
-      } catch {
-        // Unreadable right now (deleted, mid-rewrite, permissions). Keep the old position and retry.
+      } catch (error) {
+        // Unreadable right now (deleted, mid-rewrite, permissions). Keep the
+        // old position and retry. Only the error's code is logged, never a path.
+        this.logger?.warn(
+          { harness: this.harness, error: errorCode(error) },
+          'Kiro session skipped',
+        );
         if (previous !== undefined) cursor[session.key] = previous;
       }
     }
@@ -123,10 +139,16 @@ export class KiroAdapter implements HarnessAdapter {
       (s) => s.size,
       () => 0,
     );
-    // A file shorter than our offset was replaced, so start it again. Event IDs
-    // are stable, so anything re-sent is de-duplicated upstream.
+    // A file shorter than our offset, or one that starts with a different line,
+    // was replaced, so read it again from the start. Event IDs are stable, so
+    // anything re-sent is de-duplicated upstream.
+    const first = size === 0 ? undefined : await firstLineId(messages);
+    const replaced =
+      saved !== undefined && (saved.o > size || (saved.f !== undefined && saved.f !== first));
     const state: SessionState =
-      saved !== undefined && saved.o <= size ? { ...saved } : { o: 0, s: saved?.s ?? 0 };
+      saved !== undefined && !replaced ? { ...saved } : { o: 0, s: saved?.s ?? 0 };
+    if (first !== undefined) state.f = first;
+    else delete state.f;
 
     const createdAt = meta['createdAt'];
     if (state.s === 0 && typeof createdAt === 'string') {
@@ -207,10 +229,41 @@ function decode(value: string | number | undefined): SessionState | undefined {
   try {
     const parsed = JSON.parse(value) as Partial<SessionState>;
     if (typeof parsed.o !== 'number' || parsed.o < 0) return undefined;
-    return { o: parsed.o, s: parsed.s === 1 ? 1 : 0 };
+    const state: SessionState = { o: parsed.o, s: parsed.s === 1 ? 1 : 0 };
+    if (typeof parsed.f === 'string') state.f = parsed.f;
+    return state;
   } catch {
     return undefined;
   }
+}
+
+/** The `id` of the first complete line, or undefined if there is none yet. */
+async function firstLineId(path: string): Promise<string | undefined> {
+  const handle = await open(path, 'r');
+  try {
+    const buffer = Buffer.alloc(FIRST_LINE_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, FIRST_LINE_BYTES, 0);
+    const end = buffer.subarray(0, bytesRead).indexOf(0x0a);
+    if (end === -1) return undefined;
+    const parsed: unknown = JSON.parse(buffer.subarray(0, end).toString('utf8'));
+    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    const id = (parsed as Record<string, unknown>)['id'];
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    // A first line that is not JSON has no id to compare. The parser counts it.
+    return undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The error's code (ENOENT, EACCES) or class name. Never its message, which can hold a path. */
+function errorCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const value: unknown = error.code;
+    if (typeof value === 'string') return value;
+  }
+  return error instanceof Error ? error.name : 'unknown';
 }
 
 async function isDir(path: string): Promise<boolean> {

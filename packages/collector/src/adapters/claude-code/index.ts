@@ -16,7 +16,7 @@ import type {
 } from '../types.js';
 import type { Logger } from '../../logger.js';
 import { DriftCounter } from './drift.js';
-import { readCompleteLines } from './lines.js';
+import { readCompleteLines } from '../lines.js';
 import { FileState, freshState, parseLines } from './parser.js';
 
 /** The layout in docs/formats/claude-code.md, checked on 2.1.332 and 2.1.336. */

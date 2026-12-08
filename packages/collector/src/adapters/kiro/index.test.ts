@@ -1,8 +1,16 @@
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  appendFileSync,
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { EventType, Harness } from '@fwcoach/contracts';
+import { EventType, GenerationStatus, Harness } from '@fwcoach/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { normalize } from '../../normalize/normalizer.js';
@@ -220,5 +228,82 @@ describe('KiroAdapter.collect', () => {
     const second = await collect(dir, first.cursor);
     expect(second.observations).toEqual([]);
     expect(JSON.parse(Object.values(second.cursor)[0] as string)).toEqual({ o: 0, s: 1 });
+  });
+
+  /** Rewrites messages.jsonl line by line. */
+  function editLines(dir: string, edit: (line: Record<string, unknown>) => void): void {
+    const file = messagesOf(dir);
+    const lines = readFileSync(file, 'utf8').split('\n');
+    const out = lines.map((raw) => {
+      if (raw === '') return raw;
+      const line = JSON.parse(raw) as Record<string, unknown>;
+      edit(line);
+      return JSON.stringify(line);
+    });
+    writeFileSync(file, out.join('\n'));
+  }
+
+  it('counts a bad line in an open turn once, when the turn completes', async () => {
+    const dir = copyCase('in-progress');
+    const written = readFileSync(messagesOf(dir), 'utf8').split('\n').length - 1;
+    appendFileSync(messagesOf(dir), 'not json\n');
+    const adapter = new KiroAdapter({ root: dir });
+    const first = await adapter.collect({ since: undefined, signal });
+    const second = await adapter.collect({ since: first.cursor, signal });
+    expect(adapter.drift().unparsableLines).toBe(0);
+
+    const whole = readFileSync(messagesOf(root('normal')), 'utf8').split('\n');
+    appendFileSync(messagesOf(dir), whole.slice(written).join('\n'));
+    const third = await adapter.collect({ since: second.cursor, signal });
+    expect(ofType(third.observations, EventType.TokenUsage)).toHaveLength(1);
+    await adapter.collect({ since: third.cursor, signal });
+    expect(adapter.drift().unparsableLines).toBe(1);
+  });
+
+  it('maps an unknown turn status to unknown and never sends the raw value', async () => {
+    const dir = copyCase('normal');
+    editLines(dir, (line) => {
+      const payload = line['payload'] as Record<string, unknown>;
+      if (payload['type'] === 'usage_summary') payload['status'] = 'aborted by user CANARY';
+    });
+    const adapter = new KiroAdapter({ root: dir });
+    const { observations } = await adapter.collect({ since: undefined, signal });
+    const turns = ofType(observations, EventType.TokenUsage);
+    expect(turns).toHaveLength(2);
+    for (const turn of turns) {
+      expect(turn.data['generation']).toMatchObject({ status: GenerationStatus.Unknown });
+    }
+    expect(JSON.stringify(observations.map((o) => normalize(o, ctx)))).not.toContain('CANARY');
+    expect(adapter.drift().names).toMatchObject({ 'value:usage_summary.status': 2 });
+  });
+
+  it('leaves loop_count out when a turn lists no requests, instead of sending 0', async () => {
+    const dir = copyCase('normal');
+    editLines(dir, (line) => {
+      const payload = line['payload'] as Record<string, unknown>;
+      if (payload['type'] === 'usage_summary') delete payload['requestIds'];
+    });
+    const adapter = new KiroAdapter({ root: dir });
+    const { observations } = await adapter.collect({ since: undefined, signal });
+    const [turn] = ofType(observations, EventType.TokenUsage);
+    expect(turn?.data['generation']).not.toHaveProperty('loop_count');
+    expect(() => normalize(turn!, ctx)).not.toThrow();
+    expect(adapter.drift().names).toMatchObject({ 'value:usage_summary.requestIds': 2 });
+  });
+
+  it('reads a rewritten messages.jsonl again even when it is the same size', async () => {
+    const dir = copyCase('normal');
+    const first = await collect(dir);
+    const before = readFileSync(messagesOf(dir), 'utf8');
+    // Same bytes except the first line's id, as a compaction rewrite might leave it.
+    writeFileSync(messagesOf(dir), before.replace('context_snapshot_2', 'context_snapshot_3'));
+    expect(readFileSync(messagesOf(dir), 'utf8')).toHaveLength(before.length);
+
+    const second = await collect(dir, first.cursor);
+    expect(second.observations.map((o) => o.type)).toEqual([
+      EventType.TokenUsage,
+      EventType.ToolFailed,
+      EventType.TokenUsage,
+    ]);
   });
 });
