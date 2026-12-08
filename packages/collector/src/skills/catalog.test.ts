@@ -114,7 +114,9 @@ describe('allowedHosts', () => {
       '/mkt/plugins/review-kit/skills/review/SKILL.md': '---\nname: review\n---\nReview.\n',
     };
     const fetchImpl = vi.fn<typeof fetch>((input) => {
-      const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+      const path = new URL(
+        input instanceof Request ? input.url : input instanceof URL ? input.href : input,
+      ).pathname;
       const body = files[path];
       return Promise.resolve(new Response(body ?? '', { status: body === undefined ? 404 : 200 }));
     });
@@ -124,7 +126,10 @@ describe('allowedHosts', () => {
       'review-kit:review',
     ]);
     expect(entries.map((e) => [e.id, e.version])).toEqual([['review-kit:review', '1.3.0']]);
-    for (const [url] of fetchImpl.mock.calls) expect(new URL(String(url)).hostname).toBe(host);
+    for (const [input] of fetchImpl.mock.calls) {
+      const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+      expect(new URL(url).hostname).toBe(host);
+    }
   });
 });
 
