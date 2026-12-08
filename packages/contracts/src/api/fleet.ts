@@ -11,7 +11,7 @@ import { Day, Range } from './common.js';
  * It answers "are collectors reporting, and is anything being dropped", so
  * it counts devices and uploads, never usage per person.
  */
-export const RejectionReason = z.enum(['invalid_schema', 'not_base64', 'too_large']);
+export const RejectionReason = z.enum(['invalid_schema', 'not_base64', 'not_json', 'too_large']);
 export type RejectionReason = z.infer<typeof RejectionReason>;
 
 export const FleetHealth = z.strictObject({

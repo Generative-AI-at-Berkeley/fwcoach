@@ -39,4 +39,45 @@ describe('TelemetryEvent', () => {
   it('rejects an unknown event_type', () => {
     expect(TelemetryEvent.safeParse({ ...sample, event_type: 'nope' }).success).toBe(false);
   });
+
+  function fixture(type: string): Record<string, unknown> {
+    return JSON.parse(readFileSync(join(dir, `${type}.json`), 'utf8')) as Record<string, unknown>;
+  }
+
+  it('rejects a tracked artifact without a name', () => {
+    const event = fixture('postToolUse');
+    const data = event['data'] as { artifacts: Record<string, unknown>[] };
+    delete data.artifacts[0]?.['name'];
+    expect(TelemetryEvent.safeParse(event).success).toBe(false);
+  });
+
+  // A Claude Code user skill is a bare folder: no plugin manifest, so no bu or version.
+  it.each(['artifact_first_seen', 'postToolUse'])(
+    'accepts a %s artifact without bu or version',
+    (type) => {
+      const event = fixture(type);
+      const data = event['data'] as { artifact?: Record<string, unknown>; artifacts?: unknown[] };
+      const userSkill = { name: 'example-user-skill', type: 'skill', scope: 'user' };
+      if (type === 'postToolUse') data.artifacts = [userSkill];
+      else data.artifact = userSkill;
+      const result = TelemetryEvent.safeParse(event);
+      expect(result.error?.issues ?? []).toEqual([]);
+    },
+  );
+
+  // Claude Code records that a tool failed but not why, so these are left out.
+  it('accepts a tool failure without failure_type or is_interrupt', () => {
+    const event = fixture('tool_failed');
+    const tool = (event['data'] as { tool: Record<string, unknown> }).tool;
+    delete tool['failure_type'];
+    delete tool['is_interrupt'];
+    const result = TelemetryEvent.safeParse(event);
+    expect(result.error?.issues ?? []).toEqual([]);
+  });
+
+  it('rejects a negative tool duration', () => {
+    const event = fixture('tool_failed');
+    (event['data'] as { tool: Record<string, unknown> }).tool['duration_ms'] = -1;
+    expect(TelemetryEvent.safeParse(event).success).toBe(false);
+  });
 });

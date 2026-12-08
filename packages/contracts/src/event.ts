@@ -2,8 +2,14 @@ import { z } from 'zod';
 
 import { EventType } from './event-type.js';
 import { AgentInvokedData } from './events/agent-invoked.js';
+import { ArtifactFirstSeenData } from './events/artifact-first-seen.js';
+import { CommandInvokedData } from './events/command-invoked.js';
+import { InventorySnapshotData } from './events/inventory-snapshot.js';
+import { PostToolUseData } from './events/post-tool-use.js';
+import { SessionEndData } from './events/session-end.js';
 import { SessionStartData } from './events/session-start.js';
 import { TokenUsageData } from './events/token-usage.js';
+import { ToolFailedData } from './events/tool-failed.js';
 import { unmodelledData } from './events/unmodelled.js';
 import { FwcoachExt } from './proposed.js';
 
@@ -86,23 +92,23 @@ function variant<T extends EventType, D extends z.ZodType>(type: T, data: D) {
  * One v2 event. Discriminated on `event_type`, so `event.data` narrows after a
  * check on the type.
  *
- * TODO(AG-2, AG-3): replace each `unmodelledData` with a real schema in events/ and
- * add its fixture.
+ * TODO(AG-3): model the pdlc_* types. TODO(AG-1): model daemon_heartbeat and
+ * event_rejected. Each gets a schema in events/ and a fixture.
  */
 export const TelemetryEvent = z.discriminatedUnion('event_type', [
   variant(EventType.SessionStart, SessionStartData),
-  variant(EventType.SessionEnd, unmodelledData),
-  variant(EventType.InventorySnapshot, unmodelledData),
-  variant(EventType.CommandInvoked, unmodelledData),
+  variant(EventType.SessionEnd, SessionEndData),
+  variant(EventType.InventorySnapshot, InventorySnapshotData),
+  variant(EventType.CommandInvoked, CommandInvokedData),
   variant(EventType.PdlcStageStarted, unmodelledData),
   variant(EventType.PdlcStageFileLoaded, unmodelledData),
   variant(EventType.PdlcGateCheck, unmodelledData),
   variant(EventType.PdlcStageCompleted, unmodelledData),
-  variant(EventType.ToolFailed, unmodelledData),
+  variant(EventType.ToolFailed, ToolFailedData),
   variant(EventType.AgentInvoked, AgentInvokedData),
   variant(EventType.TokenUsage, TokenUsageData),
-  variant(EventType.PostToolUse, unmodelledData),
-  variant(EventType.ArtifactFirstSeen, unmodelledData),
+  variant(EventType.PostToolUse, PostToolUseData),
+  variant(EventType.ArtifactFirstSeen, ArtifactFirstSeenData),
   variant(EventType.DaemonHeartbeat, unmodelledData),
   variant(EventType.EventRejected, unmodelledData),
 ]);

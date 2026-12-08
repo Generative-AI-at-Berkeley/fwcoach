@@ -7,8 +7,15 @@ export * from './observability.js';
 export * from './otlp.js';
 export * from './proposed.js';
 export { AgentInvokedData } from './events/agent-invoked.js';
+export { InvokedArtifact, Invocation, TrackedArtifact } from './events/artifact.js';
+export { ArtifactFirstSeenData } from './events/artifact-first-seen.js';
+export { CommandInvokedData } from './events/command-invoked.js';
+export { InventorySnapshotData } from './events/inventory-snapshot.js';
+export { PostToolUseData } from './events/post-tool-use.js';
+export { SessionEndData } from './events/session-end.js';
 export { SessionStartData } from './events/session-start.js';
 export { TokenUsageData } from './events/token-usage.js';
+export { ToolFailedData } from './events/tool-failed.js';
 export type { DirectoryRecord } from './directory.js';
 // Query API response shapes, namespaced so `api.Cost` cannot clash with an event type.
 export * as api from './api/index.js';
