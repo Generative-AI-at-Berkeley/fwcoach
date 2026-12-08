@@ -46,7 +46,7 @@ jobs:
       - run: pnpm gen:openapi
       - run: git diff --exit-code docs/openapi.json
       # packages/contracts/schema is generated from the Zod schemas. Fail if it is stale.
-      - run: pnpm contracts:schema
+      - run: pnpm gen:contracts-schema
       - run: git diff --exit-code packages/contracts/schema
 
   test:

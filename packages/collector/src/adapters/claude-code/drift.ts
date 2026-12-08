@@ -1,4 +1,5 @@
 import { FormatDrift } from '../drift.js';
+import { RecordType } from './record-type.js';
 
 /**
  * What Claude Code 2.1.332 and 2.1.336 write (docs/formats/claude-code.md).
@@ -6,12 +7,12 @@ import { FormatDrift } from '../drift.js';
  * shows up as a number instead of quietly breaking parsing. Add a name here
  * once the format doc says what it is.
  */
-const RECORD_TYPES = new Set([
-  'user',
-  'assistant',
-  'system',
+const RECORD_TYPES = new Set<string>([
+  RecordType.User,
+  RecordType.Assistant,
+  RecordType.System,
   'attachment',
-  'cost-state',
+  RecordType.CostState,
   'api-request',
   'api-request-blob',
   'api-request-shape',
@@ -43,7 +44,7 @@ const COMMON = [
 // Fields are checked only on the records the adapter reads, plus the usage
 // block, where a new token class would otherwise be dropped without a trace.
 const FIELDS: Record<string, ReadonlySet<string>> = {
-  user: new Set([
+  [RecordType.User]: new Set([
     ...COMMON,
     ...['message', 'promptId', 'isMeta', 'toolUseResult', 'origin', 'permissionDecision'],
     ...['permissionMode', 'promptSource', 'rowSource', 'sandboxed', 'sentAtMs'],
@@ -51,7 +52,7 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
     ...['toolResultFileRefusal', 'toolResultScreened', 'turnCompanion', 'turnOrigin'],
     ...['turnPosition', 'turnPromptId'],
   ]),
-  assistant: new Set([
+  [RecordType.Assistant]: new Set([
     ...COMMON,
     ...['message', 'requestId', 'advisorModel', 'apiBlockIndex', 'attributionAgent'],
     ...['attributionSkill', 'effort', 'madeBy', 'perTurnEffort', 'promptCacheRequested'],
@@ -59,8 +60,15 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
     ...['thinkingDisplay', 'thinkingDurationMs', 'toolInputStreamMs', 'wireIngestContext'],
     ...['wireToolInputs'],
   ]),
-  system: new Set([...COMMON, 'content', 'durationMs', 'isMeta', 'messageCount', 'subtype']),
-  'cost-state': new Set([
+  [RecordType.System]: new Set([
+    ...COMMON,
+    'content',
+    'durationMs',
+    'isMeta',
+    'messageCount',
+    'subtype',
+  ]),
+  [RecordType.CostState]: new Set([
     ...['type', 'sessionId', 'modelUsage', 'hasUnknownModelCost', 'startTime', 'totalCostUSD'],
     ...['totalAPIDuration', 'totalAPIDurationWithoutRetries', 'totalDuration'],
     ...['totalLinesAdded', 'totalLinesRemoved', 'totalToolDuration'],

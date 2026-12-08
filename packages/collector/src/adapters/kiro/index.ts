@@ -166,11 +166,28 @@ export class KiroAdapter implements HarnessAdapter {
     }
 
     if (size === 0 || state.o === size) return state;
-    const { lines } = await readCompleteLines(messages, state.o);
+    // Kiro sessions are small, so the whole unread tail is gathered before
+    // parsing: a turn can span a chunk boundary.
+    const lines: string[] = [];
+    const ends: number[] = [];
+    for await (const chunk of readCompleteLines(messages, state.o)) {
+      // A line's end offset, counted back from the chunk's end. Exact even when
+      // oversized lines were skipped before it.
+      const chunkEnds: number[] = [];
+      let pos = chunk.end;
+      for (let i = chunk.lines.length - 1; i >= 0; i -= 1) {
+        chunkEnds[i] = pos;
+        pos -= Buffer.byteLength(chunk.lines[i] ?? '', 'utf8') + 1;
+      }
+      if (chunk.oversized > 0) this.driftCounter.unparsable(chunk.oversized);
+      lines.push(...chunk.lines);
+      ends.push(...chunkEnds);
+    }
     const { observations, consumed } = parseTurns(lines, facts, this.driftCounter);
     for (const observation of observations) out.push(observation);
-    // Advance only past whole turns. Each line was split off a newline, hence the +1.
-    for (const line of lines.slice(0, consumed)) state.o += Buffer.byteLength(line, 'utf8') + 1;
+    // Advance only past whole turns.
+    const end = consumed > 0 ? ends[consumed - 1] : undefined;
+    if (end !== undefined) state.o = end;
     return state;
   }
 
