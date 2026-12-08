@@ -9,6 +9,7 @@ import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { loadConfig } from './config.js';
 import { collectOnce, flushOnce, runDaemon, type DaemonDeps } from './daemon.js';
 import { createLogger } from './logger.js';
+import { skillsCommand } from './skills/command.js';
 import { HttpUploader } from './upload/uploader.js';
 
 const { version } = JSON.parse(
@@ -23,6 +24,10 @@ Usage:
   fwcoach run --dry-run    One collection pass. Prints the exact OTLP request that
                            would be sent, and sends nothing.
   fwcoach status           Show which harnesses were found and any warnings.
+  fwcoach skills [--repo <path>]...
+                           Installed skills, the ones you use most and the ones
+                           you never use. Offline: reads only this machine. The
+                           current folder counts as a repo; add more with --repo.
   fwcoach --version
 `;
 
@@ -35,6 +40,7 @@ async function main(argv: string[]): Promise<number> {
       'dry-run': { type: 'boolean', default: false },
       version: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
+      repo: { type: 'string', multiple: true },
     },
   });
 
@@ -51,6 +57,12 @@ async function main(argv: string[]): Promise<number> {
       print(`${adapter.harness}: ${found} ${result.warnings.join('; ')}`.trimEnd());
     }
     return 0;
+  }
+
+  if (command === 'skills') {
+    const controller = new AbortController();
+    const roots = [process.cwd(), ...(values.repo ?? [])];
+    return print(await skillsCommand({ workspaceRoots: roots, signal: controller.signal }));
   }
 
   if (command !== 'run') {
