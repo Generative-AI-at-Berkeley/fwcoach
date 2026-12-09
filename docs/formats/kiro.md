@@ -56,10 +56,11 @@ the discriminator. Lines seen, in order of one turn: `agent_note`, `user`,
 | line `timestamp`                            | `occurred_at`                | Yes                     | RFC 3339 UTC, written when the line is appended.                                    |
 | `turn_start.turnId` / `executionId`         | `session.prompt_id`          | Yes                     | Equal to each other in every turn we saw. Use `turnId`.                             |
 | `tool_call.toolName`, `toolCallId`          | `data.tool.name`             | Yes                     | `read_file`, `execute_bash` and others. Ignore `args`: it holds paths and commands. |
-| `tool_result.success`                       | `data.result.ok`             | Yes                     | Ignore `content`, `filePath` and `_meta.kiro.checkpoint`.                           |
+| `tool_result.success`                       | `tool_failed` when `false`   | Yes                     | Kiro records no failure type, so `failure_type` and `is_interrupt` are left out.    |
 | `usage_summary.promptTurnSummaries[].usage` | `ext.fwcoach.credits.amount` | Once per completed turn | With `unit: "credit"`. See [Tokens and credits](#tokens-and-credits).               |
 | `usage_summary.elapsedTime`                 | turn duration                | Yes                     | Milliseconds.                                                                       |
-| `usage_summary.status`                      | turn outcome                 | Yes                     | `success` seen.                                                                     |
+| `usage_summary.requestIds[]`                | `generation.loop_count`      | Yes, so far             | Its length. Left out, never 0, if the list is missing.                              |
+| `usage_summary.status`                      | `generation.status`          | Yes                     | `success` maps to `completed`. Anything else is `unknown` plus drift, never raw.    |
 | `turn_end.stopReason`                       | turn outcome                 | Yes                     | `end_turn` seen.                                                                    |
 | `steering_inclusion.documents[]`            | skill invocation             | When steering applied   | Steering file IDs used in this turn. Join to the inventory.                         |
 | `session_start.steeringDocuments[]`         | skill invocation             | Yes                     | `{id, displayName, scope}`. Drop `content`.                                         |
@@ -68,8 +69,7 @@ Do not read: `user.content`, `assistant.content`, `assistant.reasoningSignature`
 `agent_note.content`, `session_start.content`, any `args`, `question`,
 `command`, `filePath`, `checkpoint` or snapshot. `tool_result._meta.kiro.resources`
 can name a Git hosting account and repository, so drop it too. Lease files carry
-`hostId`, the machine hostname, which must not leave the machine either. Read
-only `pid` from a lease.
+`hostId`, the machine hostname. The adapter never opens lease files at all.
 
 ## Sessions and subagents
 
@@ -136,14 +136,19 @@ shows a monthly allowance ("0 / 50" before our test).
 - `session.json` and `index.json` are rewritten in place. Read the whole file
   and retry once on a JSON parse error rather than reading a half-written
   file.
-- `messages.jsonl` is appended. Read only complete lines (ending in `\n`) and
-  keep a byte offset per session as the cursor.
-- A turn is complete when its `turn_end` line is present. Emit a turn's events
-  only after that, so credits arrive with their turn.
-- Leases: a `.lease` file stays after the turn finishes, so a lease alone does
-  not mean the session is mid-write. Skip a session only when its last line is
-  not `turn_end` and its lease `pid` is still running. Pick it up on the next
-  pass.
+- `messages.jsonl` is appended. Read only complete lines (ending in `\n`).
+- A turn is complete when its `turn_end` line is present. The cursor is the
+  byte offset just after the last `turn_end`, so a turn Kiro is still writing,
+  in a session that is open right now, is read whole on a later pass with its
+  credits. This is how an open session is handled: no lease is read, and a
+  lease alone does not mean the session is mid-write anyway, because it stays
+  after the turn ends.
+- Drift (unknown types, lines that are not JSON objects) is counted only for
+  lines up to that offset, so a bad line in an open turn counts once.
+- The cursor also keeps the first line's `id`. If it changes, the file was
+  rewritten (Kiro may compact it), and the session is read again from the
+  start even when the new file is the same size. Stable event IDs mean the
+  re-sent events de-duplicate upstream.
 - Event IDs: build `eventId()` from `[sessionId, line.id]`. Every line in
   `messages.jsonl` has its own `id`, and all 95 lines across our two test
   sessions were unique. The id is derived from Kiro's own records, for example
