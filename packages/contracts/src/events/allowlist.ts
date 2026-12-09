@@ -3,7 +3,9 @@ import { EventType } from '../event-type.js';
 /**
  * ADR 0015: per event type, every field whose value may leave the device.
  * The collector removes any field not listed for the level it runs at, at any
- * depth.
+ * depth. docs/privacy/collection-notice.md is generated from these tables
+ * (`pnpm --filter @fwcoach/collector gen:notice`), so add a field here and
+ * regenerate in the same PR.
  *
  * A path is dot-separated keys from the event root. `[]` steps into every
  * item of a list.
@@ -66,6 +68,25 @@ const NONE: FieldAllowlist = { L0: [], L1: [] };
 // TODO(AG-3): tables for the pdlc_* types and the pdlc block's stage keys.
 // Until then their data and every pdlc key but `active` are removed.
 const UNMODELLED = NONE;
+
+// The daemon writes these itself: counts, states and timestamps, the same at every level.
+const HEARTBEAT_PATHS = [
+  'data.buffer.events',
+  'data.buffer.bytes',
+  'data.buffer.max_bytes',
+  'data.buffer.evicted',
+  'data.dropped',
+  'data.upload.last_success_at',
+  'data.upload.state',
+  'data.credential.state',
+  'data.credential.expires_at',
+];
+const REJECTED_PATHS = [
+  'data.rejected.event_id',
+  'data.rejected.event_type',
+  'data.rejected.bytes',
+  'data.rejected.reason',
+];
 
 /** Per event type, the fields of `data` that may be sent. */
 export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
@@ -206,10 +227,8 @@ export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
       'data.artifact.version',
     ],
   },
-  // TODO(AG-1): list their fields once the data schemas land (#57). Until
-  // then their data is removed.
-  [EventType.DaemonHeartbeat]: UNMODELLED,
-  [EventType.EventRejected]: UNMODELLED,
+  [EventType.DaemonHeartbeat]: { L0: HEARTBEAT_PATHS, L1: HEARTBEAT_PATHS },
+  [EventType.EventRejected]: { L0: REJECTED_PATHS, L1: REJECTED_PATHS },
 };
 
 /** Per event type, every field that may be sent: the shared blocks and its data. */
