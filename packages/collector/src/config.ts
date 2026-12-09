@@ -1,3 +1,4 @@
+import { COLLECTOR_IDE, Harness, PipelineIde } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import { ContentLevel } from './policy/content-level.js';
@@ -38,8 +39,20 @@ export const CollectorConfig = z.object({
   registerPath: z.string().min(1).default('/v1/devices/register'),
   rotatePath: z.string().min(1).default('/v1/devices/credential'),
   /**
-   * Bearer token for ingest-mock in local development. TODO(AG-1): replace
-   * with the Jamf credential flow; then this is only for tests.
+   * `source.ide` values to upload. Events with any other value wait in the
+   * buffer until this lists them, so it flips once Freshworks accepts a new
+   * value (docs/contracts/proposed-fields.md). The default is what the
+   * pipeline accepts today, plus the collector's own events: held, the
+   * heartbeat would never report, and at one per pass it would crowd real
+   * events out of the buffer.
+   */
+  uploadIdes: z
+    .array(z.enum([...Object.values(Harness), COLLECTOR_IDE]))
+    .min(1)
+    .default([...Object.values(PipelineIde), COLLECTOR_IDE]),
+  /**
+   * Bearer token for ingest-mock in local development. Used only when no
+   * registration credential is configured.
    */
   devToken: z.string().min(1).optional(),
 });
@@ -56,6 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollectorConfi
     registrationCredentialPath: env['FWCOACH_REGISTRATION_CREDENTIAL_PATH'],
     registerPath: env['FWCOACH_REGISTER_PATH'],
     rotatePath: env['FWCOACH_ROTATE_PATH'],
+    uploadIdes: env['FWCOACH_UPLOAD_IDES']?.split(',').map((ide) => ide.trim()),
     devToken: env['FWCOACH_DEV_TOKEN'],
   });
   if (!parsed.success) {
