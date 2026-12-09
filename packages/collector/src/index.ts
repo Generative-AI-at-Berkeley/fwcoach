@@ -10,6 +10,7 @@ export type {
 export { defaultAdapters } from './adapters/registry.js';
 export type { EventBuffer, BufferStats } from './buffer/types.js';
 export { MemoryBuffer } from './buffer/memory-buffer.js';
+export { FileCursorStore } from './cursors.js';
 export type { CredentialProvider, DeviceCredential } from './auth/credential-provider.js';
 export { StaticCredentialProvider } from './auth/credential-provider.js';
 export {
