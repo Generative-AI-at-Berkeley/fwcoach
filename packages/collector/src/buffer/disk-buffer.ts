@@ -1,6 +1,7 @@
-import { mkdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 
 import { TelemetryEvent } from '@fwcoach/contracts';
 
@@ -166,6 +167,28 @@ export class DiskBuffer implements EventBuffer {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+}
+
+/**
+ * Every buffered event, oldest first, for `--dry-run`, held ones included
+ * because they take buffer space. The dry run skips them when it picks what a
+ * flush would send. Writes nothing: a read-only open of a WAL database creates
+ * the -wal and -shm files when they are missing, so without them (no daemon
+ * running, and everything checkpointed) the file is opened immutable instead.
+ * Rows that no longer parse are skipped, as a flush would drop them.
+ */
+export function readBuffered(stateDir: string): TelemetryEvent[] {
+  const path = join(stateDir, BUFFER_FILE);
+  if (!existsSync(path)) return [];
+  const url = pathToFileURL(path);
+  if (!existsSync(`${path}-wal`)) url.searchParams.set('immutable', '1');
+  const db = new DatabaseSync(url, { readOnly: true });
+  try {
+    const rows = db.prepare('SELECT body FROM events ORDER BY seq').all() as { body: string }[];
+    return rows.flatMap((row) => parseEvent(row.body) ?? []);
+  } finally {
+    db.close();
   }
 }
 

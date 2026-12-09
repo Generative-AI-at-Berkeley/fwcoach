@@ -42,10 +42,11 @@ export class StaticCredentialProvider implements CredentialProvider {
 }
 
 /**
- * The provider the daemon uses until JamfCredentialProvider lands: the dev
- * token when one is configured, otherwise a provider that fails every upload
- * with a fix the reader can act on. The daemon logs the failed flush and
- * keeps the events buffered, so nothing is lost while the token is missing.
+ * The provider the daemon uses when no registration credential is configured,
+ * as in local development: the dev token when one is set, otherwise a
+ * provider that fails every upload with a fix the reader can act on. The
+ * daemon logs the failed flush and keeps the events buffered, so nothing is
+ * lost while the token is missing.
  */
 export function devCredentials(token: string | undefined): CredentialProvider {
   if (token !== undefined) return new StaticCredentialProvider(token);
