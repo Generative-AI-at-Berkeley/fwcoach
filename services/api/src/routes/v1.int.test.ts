@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.js';
 import { createPool } from '../db.js';
+import { reportPolicyReady } from './report-scope.js';
 
 // CI's db job runs these against a freshly migrated database, as the service user.
 const url = process.env['APP_DATABASE_URL'];
@@ -74,6 +75,25 @@ describe.runIf(url)('query API contract', () => {
     // No schema for these in packages/contracts. They are not part of the dashboard contract.
     expect((await app.inject('/healthz')).json()).toEqual({ status: 'ok' });
     expect((await app.inject('/readyz')).json()).toEqual({ status: 'ok' });
+  });
+
+  it('returns 503 for valid usage requests until the BE-2 read policies are installed', async () => {
+    const client = await pool.connect();
+    let ready: boolean;
+    try {
+      ready = await reportPolicyReady(client);
+    } finally {
+      client.release();
+    }
+    if (ready) return;
+    for (const path of ['/v1/org/synthetic/overview', '/v1/leaders/synthetic/rollup']) {
+      const res = await app.inject({
+        url: `${path}?from=2026-12-01&to=2026-12-08`,
+        headers: admin,
+      });
+      expect(res.statusCode).toBe(503);
+      parseProblem(res);
+    }
   });
 
   describe.each(contracts)('$route', ({ path, schema, ticket }) => {

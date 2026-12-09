@@ -1,0 +1,250 @@
+import { api, HarnessSchema } from '@fwcoach/contracts';
+import type { FastifyInstance } from 'fastify';
+import type pg from 'pg';
+import { z } from 'zod';
+
+import { Role } from '../auth/principal.js';
+import { withCaller } from '../db.js';
+import { problem } from '../problem.js';
+import { dataThrough, reportPolicyReady, reportRange } from './report-scope.js';
+
+const cost = { costUsd: null, costCoverage: 0 };
+const depthQuery = z.looseObject({
+  depth: z.coerce.number().int().positive().max(2147483647).default(1),
+});
+
+const measurements = `
+  facts as (
+    select r.day, r.engineer_id, r.harness, r.requests, r.requests_with_total as measured,
+      r.tokens_total as tokens, r.tokens_subagent as subagent, r.credits, null::text as started
+    from app.request_rollup_daily r join member m using (day, engineer_id)
+    union all
+    select s.day, s.engineer_id, s.harness, 0, 0, null, null, null,
+      case when started_at is not null then session_id end
+    from app.session_activity_daily s join member m using (day, engineer_id)
+  )
+  select engineer_id as engineer, harness, sum(requests)::float8 as requests,
+    sum(measured)::float8 as measured, sum(tokens)::float8 as tokens,
+    sum(subagent)::float8 as subagent, sum(credits)::float8 as credits,
+    count(distinct started)::int as sessions
+  from facts group by engineer_id, harness`;
+
+type Usage = {
+  engineer: string;
+  harness: string;
+  requests: number;
+  measured: number;
+  tokens: number | null;
+  subagent: number | null;
+  credits: number | null;
+  sessions: number;
+};
+
+function sum(rows: Usage[], field: 'tokens' | 'subagent' | 'credits') {
+  const known = rows.flatMap((row) => row[field] ?? []);
+  return known.length === 0 ? null : known.reduce((a, b) => a + b, 0);
+}
+
+function summary(rows: Usage[], engineers: number) {
+  const tokens = sum(rows, 'tokens');
+  const subagent = sum(rows, 'subagent');
+  return {
+    engineers,
+    activeEngineers: new Set(rows.map((row) => row.engineer)).size,
+    sessions: rows.reduce((total, row) => total + row.sessions, 0),
+    cost,
+    subagentShare: tokens && subagent !== null ? subagent / tokens : null,
+  };
+}
+
+function distribution(ids: string[], rows: Usage[]) {
+  const totals = new Map(ids.map((id) => [id, 0]));
+  for (const row of rows) totals.set(row.engineer, (totals.get(row.engineer) ?? 0) + row.sessions);
+  const sorted = [...totals.values()].sort((a, b) => a - b);
+  const counts = new Map<number, number>();
+  for (const n of sorted) counts.set(n, (counts.get(n) ?? 0) + 1);
+  return {
+    p50: sorted[Math.ceil(sorted.length * 0.5) - 1] ?? null,
+    p90: sorted[Math.ceil(sorted.length * 0.9) - 1] ?? null,
+    buckets: [...counts].map(([n, engineers]) => ({ from: n, to: n, engineers })),
+  };
+}
+
+const days = `select day from app.rollup_day where day >= $1 and day < $2
+  union select $1::date`;
+const orgMembership = `select e.employee_id as engineer_id, d.day
+  from app.engineer e cross join (${days}) d
+  where e.department_id = $3 and ($5 or app.reports_to($4, e.employee_id, d.day))`;
+const leaderMembership = `select e.employee_id as engineer_id, d.day
+  from app.engineer e cross join (${days}) d
+  where app.reports_to($3, e.employee_id, d.day)
+    and ($5 or $4 = $3 or app.reports_to($4, $3, d.day))
+    and ($5 or app.reports_to($4, e.employee_id, d.day))`;
+
+export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
+  app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/overview', async (request, reply) => {
+    const range = reportRange(request.query);
+    if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range.');
+    const caller = request.principal;
+    const admin = caller.roles.includes(Role.PlatformAdmin);
+    return withCaller(
+      pool,
+      caller,
+      async (client) => {
+        if (!(await reportPolicyReady(client)))
+          return problem(reply, 503, 'Rollup access is unavailable.');
+        const params = [range.from, range.to, request.params.orgUnitId, caller.engineerId, admin];
+        const roster = await client.query<{ engineer_id: string }>(
+          `select distinct engineer_id from (${orgMembership}) member`,
+          params,
+        );
+        if (!admin && roster.rows.length === 0)
+          return problem(reply, 403, 'This org is outside your scope.');
+        const unit = await client.query<{ id: string; name: string }>(
+          'select id, name from app.org_unit where id = $1',
+          [request.params.orgUnitId],
+        );
+        if (!unit.rows[0]) return problem(reply, 404, 'Org unit was not found.');
+        const { rows } = await client.query<Usage>(
+          `with member as (${orgMembership}), ${measurements}`,
+          params,
+        );
+        const harnesses = [...new Set(rows.map((row) => row.harness))].sort().flatMap((name) => {
+          const harness = HarnessSchema.safeParse(name);
+          if (!harness.success) return [];
+          const usage = rows.filter((row) => row.harness === name);
+          const requests = usage.reduce((n, row) => n + row.requests, 0);
+          const measured = usage.reduce((n, row) => n + row.measured, 0);
+          return [
+            {
+              harness: harness.data,
+              activeEngineers: new Set(usage.map((row) => row.engineer)).size,
+              sessions: usage.reduce((n, row) => n + row.sessions, 0),
+              tokens: sum(usage, 'tokens'),
+              tokenCoverage: requests ? measured / requests : 0,
+              credits: sum(usage, 'credits'),
+              cost,
+            },
+          ];
+        });
+        const { engineers, activeEngineers, subagentShare } = summary(rows, roster.rows.length);
+        return api.OrgOverview.parse({
+          orgUnit: unit.rows[0],
+          range,
+          dataThrough: await dataThrough(client, range),
+          engineers,
+          activeEngineers,
+          subagentShare,
+          cost,
+          harnesses,
+          sessionsPerEngineer: distribution(
+            roster.rows.map((row) => row.engineer_id),
+            rows,
+          ),
+        });
+      },
+      { snapshot: true },
+    );
+  });
+
+  app.get<{ Params: { managerId: string } }>(
+    '/leaders/:managerId/rollup',
+    async (request, reply) => {
+      const range = reportRange(request.query);
+      const query = depthQuery.safeParse(request.query);
+      if (!range || !query.success)
+        return problem(reply, 400, 'Provide a valid UTC range and depth.');
+      const caller = request.principal;
+      const admin = caller.roles.includes(Role.PlatformAdmin);
+      const target = request.params.managerId;
+      return withCaller(
+        pool,
+        caller,
+        async (client) => {
+          if (!(await reportPolicyReady(client)))
+            return problem(reply, 503, 'Rollup access is unavailable.');
+          const params = [range.from, range.to, target, caller.engineerId, admin];
+          const roster = await client.query(
+            `select distinct engineer_id from (${leaderMembership}) member`,
+            params,
+          );
+          if (!admin && roster.rows.length === 0)
+            return problem(reply, 403, 'This leader is outside your scope.');
+          const manager = await client.query<{ id: string; name: string }>(
+            'select employee_id as id, display_name as name from app.engineer where employee_id = $1',
+            [target],
+          );
+          if (!manager.rows[0]) return problem(reply, 404, 'Leader was not found.');
+          const { rows } = await client.query<Usage>(
+            `with member as (${leaderMembership}), ${measurements}`,
+            params,
+          );
+          const teams = await client.query<{ id: string; name: string; days: string[] }>(
+            `
+        with recursive tree(id, day, depth, visited) as (
+          select $3::text, d.day, 0, array[$3::text] from (${days}) d
+          union all
+          select edge.engineer_id, tree.day, tree.depth + 1, tree.visited || edge.engineer_id
+          from tree join app.manager_edge edge on edge.manager_id = tree.id
+          where tree.depth < $6 and not edge.engineer_id = any(tree.visited)
+            and edge.valid_from <= tree.day and (edge.valid_to is null or edge.valid_to > tree.day)
+        )
+        select e.employee_id as id, e.display_name as name, array_agg(distinct tree.day::text) as days
+        from tree join app.engineer e on e.employee_id = tree.id
+        where depth > 0 and ($5 or $3 = $4 or app.reports_to($4, $3, tree.day))
+          and exists (select 1 from app.manager_edge edge where edge.manager_id = tree.id
+            and edge.valid_from <= tree.day and (edge.valid_to is null or edge.valid_to > tree.day))
+        group by e.employee_id, e.display_name order by name, id`,
+            [...params, query.data.depth],
+          );
+          const summaries = [];
+          for (const team of teams.rows) {
+            const member = `${leaderMembership} and d.day = any($7::date[])
+            and app.reports_to($6, e.employee_id, d.day)`;
+            const perTeam = [...params, team.id, team.days];
+            const members = await client.query(
+              `select distinct engineer_id from (${member}) s`,
+              perTeam,
+            );
+            const usage = await client.query<Usage>(
+              `with member as (${member}), ${measurements}`,
+              perTeam,
+            );
+            summaries.push({
+              managerId: team.id,
+              managerName: team.name,
+              ...summary(usage.rows, members.rows.length),
+            });
+          }
+          const { rows: chain } = await client.query<{ id: string; name: string }>(
+            `
+          with recursive chain(id, level, visited) as (
+            select $1::text, 0, array[$1::text]
+            where $4 or $3 = $1 or app.reports_to($3, $1, $2::date - 1)
+            union all
+            select edge.manager_id, chain.level + 1, chain.visited || edge.manager_id
+            from chain join app.manager_edge edge on edge.engineer_id = chain.id
+            where edge.valid_from < $2 and (edge.valid_to is null or edge.valid_to >= $2)
+              and not edge.manager_id = any(chain.visited)
+          )
+          select e.employee_id as id, e.display_name as name from chain
+          join app.engineer e on e.employee_id = chain.id where level > 0 order by level desc
+        `,
+            [target, range.to, caller.engineerId, admin],
+          );
+          return api.LeaderRollup.parse({
+            manager: manager.rows[0],
+            depth: query.data.depth,
+            range,
+            dataThrough: await dataThrough(client, range),
+            chain,
+            teams: summaries,
+            total: summary(rows, roster.rows.length),
+            directReports: [],
+          });
+        },
+        { snapshot: true },
+      );
+    },
+  );
+}
