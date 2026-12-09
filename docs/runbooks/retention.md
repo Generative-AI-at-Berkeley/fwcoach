@@ -22,7 +22,7 @@ node dist/jobs/cli.js retention              # inside the API image
 ```
 
 1. **Dry run.** Pass the dry-run flag (TODO(BE-1): name it in `jobs/cli.ts`).
-   It lists the monthly `event` partitions and the `session_fact` rows it
+   It lists the monthly `event` partitions and the `session_activity_daily` rows it
    would delete, and drops nothing.
 2. **Verify the list.**
    - Every partition is older than the cutoff: the start of the month 13

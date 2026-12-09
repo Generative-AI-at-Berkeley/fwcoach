@@ -119,6 +119,12 @@ harness and model grain. `rollup_day` records successfully completed days,
 including empty days. The worker reads raw events under the
 `fwcoach_rollup` role. HTTP access requires the BE-2 caller policies.
 
+`session_activity_daily` keeps the retained observations behind the
+`session_fact` view. Refreshing one day leaves the other observations for
+the same session intact. The ingest insert queues affected days in the same
+transaction. The default worker drains completed queued days before rebuilding
+yesterday and purges session detail outside the retention window.
+
 | Table                  | Grain                            | Notes                                                                                                                                                                                                    |
 | ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_fact`         | one session                      | engineer, harness, repo name, start, end, request count, token totals, credit totals, `cost_usd` (nullable), `cost_source`, end reason, `parent_session_id`, `is_subagent`, `is_orphan`. Kept 13 months. |
