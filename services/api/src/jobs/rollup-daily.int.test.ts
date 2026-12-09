@@ -1,210 +1,190 @@
-import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 
-import { EventType, Harness, TelemetryEvent, eventId } from '@fwcoach/contracts';
+import { EventType, Harness } from '@fwcoach/contracts';
 import pg from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 
-const url = process.env['APP_DATABASE_URL'];
-const require = createRequire(import.meta.url);
-const template = TelemetryEvent.parse(require('@fwcoach/contracts/fixtures/v2/token_usage.json'));
-if (template.event_type !== EventType.TokenUsage) throw new Error('Expected a token usage fixture');
+import { rollupDay } from './rollup-daily.js';
 
-type TokenEvent = typeof template;
-type Tokens = TokenEvent['data']['tokens'];
-type FixtureEvent = { engineer: string | null; event: TokenEvent };
-type RollupRow = {
-  engineer: string;
-  harness: string;
+const adminUrl = process.env['DATABASE_URL'];
+const apiUrl = process.env['APP_DATABASE_URL'];
+const engineer = 'synthetic-be3-engineer';
+const device = 'synthetic-be3-device';
+const first = new Date(Date.now() - 230 * 86_400_000);
+
+function dayAt(index: number): string {
+  return new Date(first.getTime() + index * 86_400_000).toISOString().slice(0, 10);
+}
+
+type Usage = {
   model: string;
-  requests: number;
-  requestsWithTokens: number;
-  requestsWithTotal: number;
-  input: number | null;
-  output: number | null;
-  cacheRead: number | null;
-  cacheWrite: number | null;
-  total: number | null;
+  harness: Harness;
+  total?: number | undefined;
+  output?: number | undefined;
+};
+type Event = Usage & {
+  generation: string;
+  session: string;
+  child?: string;
+  engineer?: string | undefined;
+};
+type Row = {
+  harness: string;
+  model_id: string;
+  requests: string;
+  requests_with_tokens: string;
+  requests_with_total: string;
+  tokens_output: string | null;
+  tokens_total: string | null;
 };
 
-const engineer = 'synthetic-be3-engineer';
-const model = 'synthetic-model';
-const status = { Completed: 'completed', NoData: 'no-data' } as const;
-
-// This read-only slice can run before BE-2 supplies protection for persisted facts.
-const dailyUsage = `
-  with generations as (
-    select distinct on (engineer_id, harness, session_id, child, generation)
-      engineer_id as engineer, harness, model, tokens
-    from (
-      select engineer_id, coalesce(payload #>> '{ext,fwcoach,harness}', harness) as harness,
-        session_id, payload #>> '{ext,fwcoach,subagent_id}' as child,
-        payload #>> '{data,generation,id}' as generation,
-        payload #>> '{model,resolved}' as model, payload #> '{data,tokens}' as tokens,
-        occurred_at, msg_id
-      from app.event
-      where occurred_at >= $1::timestamptz and occurred_at < $2::timestamptz
-        and event_type = $3 and device_id = $4
-    ) as scoped
-    where engineer_id is not null
-    order by engineer_id, harness, session_id, child, generation, occurred_at, msg_id
-  )
-  select engineer, harness, model, count(*)::int as requests,
-    (count(*) filter (where tokens ?| array['input','output','cache_read','cache_write','total']))::int
-      as "requestsWithTokens",
-    count(tokens->>'total')::int as "requestsWithTotal",
-    sum((tokens->>'input')::numeric)::text as input,
-    sum((tokens->>'output')::numeric)::text as output,
-    sum((tokens->>'cache_read')::numeric)::text as "cacheRead",
-    sum((tokens->>'cache_write')::numeric)::text as "cacheWrite",
-    sum((tokens->>'total')::numeric)::text as total
-  from generations
-  group by engineer, harness, model
-  order by engineer, harness, model`;
-
-function utcStart(offset: number): string {
-  return new Date(Date.UTC(2031, 0, 1 + offset)).toISOString();
-}
-
-function usage(
-  offset: number,
-  generation: string,
-  tokens: Tokens,
-  harness: Harness = Harness.Cursor,
-  copy = 0,
-): FixtureEvent {
-  const occurredAt = utcStart(offset);
-  const id = eventId('be-3-fixture', offset, generation, copy);
-  const event = TelemetryEvent.parse({
-    ...template,
-    event_id: id,
-    occurred_at: occurredAt,
-    sent_at: occurredAt,
-    source: { ...template.source, ide: harness },
-    model: { ...template.model, resolved: model },
-    data: {
-      generation: {
-        id: generation,
-        loop_count: 1,
-        status: Object.keys(tokens).length ? status.Completed : status.NoData,
-      },
-      tokens,
-    },
-  });
-  if (event.event_type !== EventType.TokenUsage) throw new Error('Expected token usage');
-  return { engineer, event };
-}
-
-function sumKnown(values: (number | undefined)[]): number | null {
-  const measured = values.filter((value) => value !== undefined);
-  return measured.length ? measured.reduce((sum, value) => sum + value, 0) : null;
-}
-
-function foldDay(events: FixtureEvent[]): RollupRow[] {
-  const rows: RollupRow[] = [];
-  for (const harness of [Harness.ClaudeCode, Harness.Cursor]) {
-    const generations = new Map<string, Tokens>();
-    for (const { event, engineer: attributed } of events) {
-      if (!attributed || event.source.ide !== harness) continue;
-      const key = event.data.generation.id;
-      if (!generations.has(key)) generations.set(key, event.data.tokens);
-    }
-    const tokens = [...generations.values()];
-    if (!tokens.length) continue;
-    rows.push({
-      engineer,
-      harness,
-      model,
-      requests: tokens.length,
-      requestsWithTokens: tokens.filter((measurement) => Object.keys(measurement).length > 0)
-        .length,
-      requestsWithTotal: tokens.filter((measurement) => measurement.total !== undefined).length,
-      input: sumKnown(tokens.map((measurement) => measurement.input)),
-      output: sumKnown(tokens.map((measurement) => measurement.output)),
-      cacheRead: sumKnown(tokens.map((measurement) => measurement.cache_read)),
-      cacheWrite: sumKnown(tokens.map((measurement) => measurement.cache_write)),
-      total: sumKnown(tokens.map((measurement) => measurement.total)),
+function foldDay(events: Event[]): Row[] {
+  const generations = new Map<string, Event>();
+  const groups = new Map<string, Usage[]>();
+  for (const event of events) {
+    if (!event.engineer) continue;
+    const key = JSON.stringify([event.harness, event.session, event.child, event.generation]);
+    const prior = generations.get(key);
+    generations.set(key, {
+      ...event,
+      total: event.total ?? prior?.total,
+      output: event.output ?? prior?.output,
     });
   }
-  return rows;
+  for (const event of generations.values()) {
+    const group = JSON.stringify([event.harness, event.model]);
+    const rows = groups.get(group) ?? [];
+    rows.push(event);
+    groups.set(group, rows);
+  }
+  function total(values: Usage[], field: 'total' | 'output'): string | null {
+    const known = values.flatMap((value) => value[field] ?? []);
+    return known.length ? String(known.reduce((a, b) => a + b, 0)) : null;
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, values]) => ({
+      harness: values[0]!.harness,
+      model_id: values[0]!.model,
+      requests: String(values.length),
+      requests_with_tokens: String(
+        values.filter((x) => x.total !== undefined || x.output !== undefined).length,
+      ),
+      requests_with_total: String(values.filter((x) => x.total !== undefined).length),
+      tokens_output: total(values, 'output'),
+      tokens_total: total(values, 'total'),
+    }));
 }
 
-type Counts = 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'total';
-type SqlRow = Omit<RollupRow, Counts> & Record<Counts, string | null>;
-
-function readCounts(row: SqlRow): RollupRow {
-  return {
-    ...row,
-    input: row.input === null ? null : Number(row.input),
-    output: row.output === null ? null : Number(row.output),
-    cacheRead: row.cacheRead === null ? null : Number(row.cacheRead),
-    cacheWrite: row.cacheWrite === null ? null : Number(row.cacheWrite),
-    total: row.total === null ? null : Number(row.total),
+function sample(index: number): Event[] {
+  const cursor = {
+    model: 'synthetic-cursor',
+    harness: Harness.Cursor,
+    session: 's1',
+    engineer,
+    generation: `measured-${index}`,
+    total: index % 3 === 0 ? 0 : index,
   };
+  const claude = {
+    model: 'synthetic-claude-a',
+    harness: Harness.ClaudeCode,
+    session: 's1',
+    engineer,
+    generation: `class-only-${index}`,
+    output: index * 2,
+  };
+  return [
+    cursor,
+    cursor,
+    { ...cursor, output: index + 1, total: undefined },
+    {
+      model: cursor.model,
+      harness: cursor.harness,
+      session: 's1',
+      engineer,
+      generation: `missing-${index}`,
+    },
+    { ...cursor, engineer: undefined, total: 10_000 },
+    claude,
+    { ...claude, model: 'synthetic-claude-b', session: 's2' },
+    { ...claude, child: 'child-1' },
+  ];
 }
 
-describe.runIf(url)('daily token rollup on app.event', () => {
-  const pool = new pg.Pool({ connectionString: url });
-  afterAll(() => pool.end());
+describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
+  const owner = new pg.Pool({ connectionString: adminUrl });
+  const worker = new pg.Pool({ connectionString: adminUrl, options: '-c role=fwcoach_rollup' });
+  const api = new pg.Pool({ connectionString: apiUrl });
+  afterAll(async () => {
+    await Promise.all([owner.end(), worker.end(), api.end()]);
+  });
 
-  it('matches an independent fold over 200 days and preserves missing totals', async () => {
-    const days = Array.from({ length: 200 }, (_, day) => {
-      const measured = day % 3 === 0 ? { total: 0 } : { input: day, total: day };
-      return [
-        usage(day, 'measured', measured),
-        usage(day, 'measured', measured, Harness.Cursor, 1),
-        usage(day, 'missing', {}),
-        usage(
-          day,
-          'class-only',
-          { output: day * 2, cache_read: day * 3, cache_write: day * 4 },
-          Harness.ClaudeCode,
-        ),
-        { ...usage(day, 'unattributed', { total: 10_000 }), engineer: null },
-      ];
-    });
-    const client = await pool.connect();
+  it('rejects the current UTC day', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    await expect(rollupDay(worker, today)).rejects.toThrow('completed UTC day');
+  });
+
+  it('matches a reference fold for 200 UTC days and replaces a day idempotently', async () => {
+    const days = Array.from({ length: 200 }, (_, index) => sample(index));
+    const fixtures = days.flatMap((events, index) =>
+      events.map((event) => ({
+        id: randomUUID(),
+        occurred_at: `${dayAt(index)}T00:00:00.000Z`,
+        engineer_id: event.engineer ?? null,
+        harness: event.harness,
+        session_id: event.session,
+        payload: {
+          model: { name: event.model, resolved: null },
+          data: {
+            generation: { id: event.generation },
+            tokens: { total: event.total, output: event.output },
+          },
+          ext: { fwcoach: { subagent_id: event.child } },
+        },
+      })),
+    );
+    await owner.query('select app.ensure_event_partitions($1::date, 8)', [dayAt(0)]);
+    const { rowCount } = await worker.query(
+      'select 1 from app.rollup_day where day between $1 and $2 limit 1',
+      [dayAt(0), dayAt(199)],
+    );
+    if (rowCount) throw new Error('Run the rollup integration test against a clean test database.');
     try {
-      await client.query('begin');
-      await client.query("set local time zone 'America/Los_Angeles'");
-      await client.query('select app.ensure_event_partitions($1::date, 7)', ['2031-01-01']);
-      const fixtures = days.flat().map(({ engineer: attributed, event }) => ({
-        id: event.event_id,
-        occurred_at: event.occurred_at,
-        device: event.device.device_id,
-        engineer: attributed,
-        harness: event.source.ide,
-        type: event.event_type,
-        session_id: event.session.session_id,
-        payload: event,
-      }));
-      await client.query(
-        `insert into app.event
-          (msg_id, occurred_at, device_id, engineer_id, harness, event_type, session_id, payload)
-        select id, occurred_at, device, engineer, harness, type, session_id, payload
-        from jsonb_to_recordset($1::jsonb) as
-          fixture(id uuid, occurred_at timestamptz, device text, engineer text, harness text,
-            type text, session_id text, payload jsonb)`,
-        [JSON.stringify(fixtures)],
+      await owner.query(
+        `insert into app.event (msg_id, occurred_at, device_id, engineer_id, harness, event_type, session_id, payload)
+         select id, occurred_at, $2, engineer_id, harness, $3, session_id, payload
+         from jsonb_to_recordset($1::jsonb) as fixture(
+           id uuid, occurred_at timestamptz, engineer_id text, harness text, session_id text, payload jsonb
+         )`,
+        [JSON.stringify(fixtures), device, EventType.TokenUsage],
       );
-
-      const actual: RollupRow[][] = [];
-      for (let day = 0; day < days.length; day++) {
-        const { rows } = await client.query<SqlRow>(dailyUsage, [
-          utcStart(day),
-          utcStart(day + 1),
-          EventType.TokenUsage,
-          template.device.device_id,
-        ]);
-        actual.push(rows.map(readCounts));
+      async function read(day: string) {
+        const { rows } = await worker.query<Row>(
+          `select harness, model_id, requests, requests_with_tokens, requests_with_total,
+             tokens_output, tokens_total
+           from app.request_rollup_daily where engineer_id = $1 and day = $2 order by harness, model_id`,
+          [engineer, day],
+        );
+        return rows;
       }
-      expect(actual).toEqual(days.map(foldDay));
-      expect(actual[0]).toMatchObject([
-        { requests: 1, requestsWithTokens: 1, requestsWithTotal: 0, total: null, output: 0 },
-        { requests: 2, requestsWithTokens: 1, requestsWithTotal: 1, total: 0 },
-      ]);
+      for (const [index, events] of days.entries()) {
+        const day = dayAt(index);
+        await rollupDay(worker, day);
+        expect(await read(day), day).toEqual(foldDay(events));
+      }
+      const before = await read(dayAt(0));
+      await rollupDay(worker, dayAt(0));
+      expect(await read(dayAt(0))).toEqual(before);
+      await expect(api.query('select * from app.request_rollup_daily')).rejects.toMatchObject({
+        code: '42501',
+      });
     } finally {
-      await client.query('rollback');
-      client.release();
+      await owner.query('delete from app.event where device_id = $1', [device]);
+      await worker.query('delete from app.request_rollup_daily where engineer_id = $1', [engineer]);
+      await worker.query('delete from app.rollup_day where day >= $1 and day <= $2', [
+        dayAt(0),
+        dayAt(199),
+      ]);
     }
   });
 });

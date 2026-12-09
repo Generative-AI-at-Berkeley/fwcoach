@@ -80,6 +80,10 @@ POSTGRES_PORT=55432 API_PORT=18080 docker compose up -d --wait
 
 ## Tests
 
+For the rollup CLI, set `ROLLUP_DATABASE_URL` to a separate database login
+that has been granted `fwcoach_rollup`. Keep the HTTP API on
+`APP_DATABASE_URL`.
+
 | Command         | Runs                                           | Needs                                          |
 | --------------- | ---------------------------------------------- | ---------------------------------------------- |
 | `pnpm test`     | Unit tests                                     | nothing                                        |

@@ -1,4 +1,4 @@
-import { loadConfig } from '../config.js';
+import { loadJobConfig } from '../config.js';
 import { createPool } from '../db.js';
 import { applyRetention } from './retention.js';
 import { rollupDay } from './rollup-daily.js';
@@ -12,7 +12,7 @@ import { JobName, runJob } from './run-job.js';
  * Set JOB_METRICS_DIR to record each run for node_exporter (docs/observability.md).
  */
 const [name, arg] = process.argv.slice(2);
-const config = loadConfig();
+const config = loadJobConfig(name === JobName.Rollup);
 // A rollup scans a whole day, which can outlast the per-request statement
 // timeout. The other timeouts still apply.
 const pool = createPool(config.databaseUrl, { ...config.db, statementTimeoutMs: 0 });
