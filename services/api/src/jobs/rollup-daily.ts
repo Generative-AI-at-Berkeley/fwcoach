@@ -117,6 +117,21 @@ export async function rollupDay(pool: pg.Pool, day: string): Promise<number> {
     const result = await client.query(insertUsage, [day, EventType.TokenUsage, Harness.ClaudeCode]);
     const sessions = await client.query(insertSessions, [day, EventType.SessionStart]);
     const skills = await rebuildSkills(client, day);
+    await client.query(
+      `insert into app.harness_dim
+       select harness from app.request_rollup_daily where day = $1
+       union select harness from app.session_activity_daily where day = $1
+       order by harness
+       on conflict do nothing`,
+      [day],
+    );
+    await client.query(
+      `insert into app.model_dim (harness, model_id)
+       select distinct harness, model_id from app.request_rollup_daily
+       where day = $1 and model_id is not null order by harness, model_id
+       on conflict do nothing`,
+      [day],
+    );
     await client.query('insert into app.rollup_day (day) values ($1) on conflict do nothing', [
       day,
     ]);
