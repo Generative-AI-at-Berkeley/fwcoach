@@ -16,6 +16,7 @@ import { encodeBatch, OTLP_LOGS_PATH } from '@fwcoach/contracts';
 import {
   generateDay,
   generateOrg,
+  type DayTraffic,
   type DeviceTraffic,
   type SyntheticPerson,
 } from '@fwcoach/testkit';
@@ -70,6 +71,11 @@ function fail(message: string): never {
 
 function errorLine(error: unknown): string {
   return error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error);
+}
+
+function connectionCut(error: unknown): boolean {
+  const code = (error as { cause?: { code?: unknown } }).cause?.code;
+  return code === 'EPIPE' || code === 'ECONNRESET';
 }
 
 function psql(sql: string): string | null {
@@ -149,23 +155,25 @@ async function replayTraffic(
     return;
   }
   const day = yesterdayUtc();
-  let devices: DeviceTraffic[];
+  let traffic: DayTraffic;
   try {
-    devices = generateDay(people, day, config.seed);
+    traffic = generateDay(people, day, config.seed);
   } catch (error) {
     degrade('AG-1', errorLine(error));
     return;
   }
 
   const url = `http://localhost:${config.ingestPort}${OTLP_LOGS_PATH}`;
-  let sent = 0;
-  let rejected = 0;
-  for (const device of devices) {
-    const response = await fetch(url, {
+  const post = (device: DeviceTraffic) =>
+    fetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${device.token}`, 'content-type': 'application/json' },
       body: JSON.stringify(encodeBatch(device.events, { agentVersion: AGENT_VERSION })),
     });
+  let sent = 0;
+  let rejected = 0;
+  for (const device of traffic.devices) {
+    const response = await post(device);
     if (!response.ok) {
       fail(
         `ingest-mock answered ${response.status} for a synthetic batch. Check docker compose -p ${PROJECT} logs ingest-mock.`,
@@ -175,7 +183,22 @@ async function replayTraffic(
     sent += device.events.length;
     rejected += body.partialSuccess?.rejectedLogRecords ?? 0;
   }
-  say(`   ${day}: ${sent} events from ${devices.length} devices, ${rejected} rejected`);
+  if (traffic.oversized !== null) {
+    // Fastify answers 413 without reading the body and closes the socket, so
+    // the client sees either the 413 or the connection cut mid-upload.
+    const refused = await post(traffic.oversized).then(
+      (response) => response.status === 413,
+      (error: unknown) => connectionCut(error),
+    );
+    if (!refused) {
+      fail(
+        `ingest-mock did not refuse the oversized synthetic event with 413. Check its body limit in docker compose -p ${PROJECT} logs ingest-mock.`,
+      );
+    }
+    sent += traffic.oversized.events.length;
+    rejected += traffic.oversized.events.length;
+  }
+  say(`   ${day}: ${sent} events from ${traffic.devices.length} devices, ${rejected} rejected`);
   if (!hasEvents) {
     degrade('BE-1', 'ingest-mock keeps events in memory, so the API cannot read them yet');
   }
