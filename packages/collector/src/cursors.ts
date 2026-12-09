@@ -1,0 +1,99 @@
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
+import { join } from 'node:path';
+
+import { z } from 'zod';
+
+import type { Cursor } from './adapters/types.js';
+import type { Logger } from './logger.js';
+
+/**
+ * Where each adapter got to, by a key like `claude-code:events`. `--dry-run`
+ * uses a plain Map so it moves nothing.
+ */
+export interface CursorStore {
+  get(key: string): Cursor | undefined;
+  /** Durable when it returns. */
+  set(key: string, cursor: Cursor): void;
+}
+
+export const CURSOR_FILE = 'cursors.json';
+
+const StoredCursors = z.record(z.string(), z.record(z.string(), z.union([z.string(), z.number()])));
+
+/**
+ * Cursors in stateDir/cursors.json, mode 0600. Every write goes to a temp
+ * file, is fsynced and renamed, and the directory is fsynced, so a crash
+ * leaves the old cursors or the new ones, never half. Losing the file costs only a re-read: event IDs are
+ * stable, so the server drops the duplicates.
+ */
+export class FileCursorStore implements CursorStore {
+  private constructor(
+    private readonly stateDir: string,
+    private readonly path: string,
+    private readonly cursors: Record<string, Cursor>,
+  ) {}
+
+  /** A file that does not parse is moved aside, and every adapter starts from the beginning. */
+  static open(stateDir: string, logger: Logger): FileCursorStore {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const path = join(stateDir, CURSOR_FILE);
+    const stored = load(path);
+    if (stored !== null) return new FileCursorStore(stateDir, path, stored);
+    const aside = `${path}.corrupt-${String(Date.now())}`;
+    renameSync(path, aside);
+    logger.warn({ movedTo: aside }, 'cursor file unreadable, moved aside, reading from the start');
+    return new FileCursorStore(stateDir, path, {});
+  }
+
+  get(key: string): Cursor | undefined {
+    return this.cursors[key];
+  }
+
+  set(key: string, cursor: Cursor): void {
+    this.cursors[key] = cursor;
+    const temp = `${this.path}.tmp`;
+    // `open` sets the mode only when it creates the file, so a 0644 leftover
+    // from a crash would carry over to cursors.json.
+    rmSync(temp, { force: true });
+    const fd = openSync(temp, 'wx', 0o600);
+    try {
+      writeSync(fd, JSON.stringify(this.cursors));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, this.path);
+    // The rename is durable only once the directory entry is on disk.
+    const dir = openSync(this.stateDir, 'r');
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
+  }
+}
+
+/** The cursors in `path`, none if it is missing, or null if it does not parse. */
+function load(path: string): Record<string, Cursor> | null {
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  try {
+    return StoredCursors.parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}

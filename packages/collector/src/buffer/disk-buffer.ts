@@ -67,13 +67,30 @@ export class DiskBuffer implements EventBuffer {
   async peek({
     maxEvents,
     maxBytes,
+    ides,
   }: {
     maxEvents: number;
     maxBytes: number;
+    ides?: readonly string[];
   }): Promise<TelemetryEvent[]> {
+    // Held events are skipped in the query, before the LIMIT, so a run of
+    // them at the head of the buffer cannot fill the batch with nothing. A
+    // body that is not JSON, or has no source.ide, is not held: it must reach
+    // the drop below. json_extract throws on malformed JSON, hence the CASE.
     const rows = this.db
-      .prepare('SELECT event_id, body, bytes FROM events ORDER BY seq LIMIT ?')
-      .all(maxEvents) as { event_id: string; body: string; bytes: number }[];
+      .prepare(
+        `SELECT event_id, body, bytes FROM events
+         WHERE :ides IS NULL OR coalesce(
+           CASE WHEN json_valid(body) THEN json_extract(body, '$.source.ide') END
+             IN (SELECT value FROM json_each(:ides)),
+           1)
+         ORDER BY seq LIMIT :limit`,
+      )
+      .all({ ides: ides === undefined ? null : JSON.stringify(ides), limit: maxEvents }) as {
+      event_id: string;
+      body: string;
+      bytes: number;
+    }[];
     const out: TelemetryEvent[] = [];
     const invalid: string[] = [];
     let bytes = 0;

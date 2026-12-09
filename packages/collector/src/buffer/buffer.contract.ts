@@ -41,6 +41,17 @@ export function bufferContract(name: string, make: (maxBytes: number) => Promise
       expect((await buffer.stats()).events).toBe(1);
     });
 
+    it('skips events whose source.ide is not listed, however many, and keeps them', async () => {
+      const buffer = await make(1_000_000);
+      const held = (n: number) => ({ ...withId(n), source: { ...base.source, ide: 'kiro' } });
+      await buffer.append([held(1), held(2), withId(3)]);
+
+      const batch = await buffer.peek({ maxEvents: 1, maxBytes: 1_000_000, ides: ['claude-code'] });
+
+      expect(batch.map((e) => e.event_id)).toEqual([withId(3).event_id]);
+      expect((await buffer.stats()).events).toBe(3);
+    });
+
     it('evicts the oldest event when full and counts it', async () => {
       const size = Buffer.byteLength(JSON.stringify(withId(1)));
       const buffer = await make(size * 2);
