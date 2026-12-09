@@ -4,12 +4,8 @@
   "id": "sess_00000000-0000-4000-8000-00000000a001",
   "title": "CANARY spec title",
   "agentMode": "spec",
-  "workspacePaths": [
-    "/home/dev/CANARY/example-repo"
-  ],
-  "rootPaths": [
-    "/home/dev/CANARY/example-repo"
-  ],
+  "workspacePaths": ["/home/dev/CANARY/example-repo"],
+  "rootPaths": ["/home/dev/CANARY/example-repo"],
   "createdAt": "2026-11-20T09:59:58.000Z",
   "lastModifiedAt": "2026-11-20T10:30:00.000Z",
   "modelId": "auto",
