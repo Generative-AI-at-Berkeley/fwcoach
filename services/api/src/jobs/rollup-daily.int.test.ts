@@ -4,7 +4,7 @@ import { EventType, Harness } from '@fwcoach/contracts';
 import pg from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { rollupDay } from './rollup-daily.js';
+import { rollupDay, rollupDirtyDays } from './rollup-daily.js';
 
 const adminUrl = process.env['DATABASE_URL'];
 const apiUrl = process.env['APP_DATABASE_URL'];
@@ -124,6 +124,47 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
     await expect(rollupDay(worker, today)).rejects.toThrow('completed UTC day');
   });
 
+  it('rebuilds a three-day-late event and keeps child usage in the parent session', async () => {
+    const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+    const id = 'synthetic-be3-late';
+    const occurred = `${day}T01:00:00Z`;
+    const insert = `insert into app.event (
+      msg_id, occurred_at, device_id, engineer_id, harness, event_type, session_id, payload
+    ) values ($1, $2, $3, $3, $4, $5, 'synthetic-parent', $6)`;
+    async function event(type: EventType, payload: object) {
+      await api.query(insert, [randomUUID(), occurred, id, Harness.ClaudeCode, type, payload]);
+    }
+    try {
+      await owner.query('select app.ensure_event_partitions($1::date)', [day]);
+      await event(EventType.SessionStart, {});
+      await event(EventType.TokenUsage, {
+        data: { generation: { id: 'p' }, tokens: { total: 100 } },
+      });
+      await rollupDay(worker, day);
+      await event(EventType.TokenUsage, {
+        data: { generation: { id: 'c' }, tokens: { total: 30 } },
+        ext: { fwcoach: { subagent_id: 'synthetic-child', is_subagent: true } },
+      });
+      await rollupDirtyDays(worker);
+      const usage = await worker.query(
+        'select tokens_total, tokens_subagent from app.request_rollup_daily where day = $1 and engineer_id = $2',
+        [day, id],
+      );
+      expect(usage.rows).toEqual([{ tokens_total: '130', tokens_subagent: '30' }]);
+      const sessions = await worker.query(
+        'select session_id, is_orphan from app.session_fact where engineer_id = $1',
+        [id],
+      );
+      expect(sessions.rows).toEqual([{ session_id: 'synthetic-parent', is_orphan: false }]);
+    } finally {
+      await owner.query('delete from app.event where device_id = $1', [id]);
+      await worker.query('delete from app.request_rollup_daily where engineer_id = $1', [id]);
+      await worker.query('delete from app.session_activity_daily where engineer_id = $1', [id]);
+      await worker.query('delete from app.rollup_day where day = $1', [day]);
+      await worker.query('delete from app.rollup_dirty_day where day = $1', [day]);
+    }
+  });
+
   it('matches a reference fold for 200 UTC days and replaces a day idempotently', async () => {
     const days = Array.from({ length: 200 }, (_, index) => sample(index));
     const fixtures = days.flatMap((events, index) =>
@@ -181,6 +222,9 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
     } finally {
       await owner.query('delete from app.event where device_id = $1', [device]);
       await worker.query('delete from app.request_rollup_daily where engineer_id = $1', [engineer]);
+      await worker.query('delete from app.session_activity_daily where engineer_id = $1', [
+        engineer,
+      ]);
       await worker.query('delete from app.rollup_day where day >= $1 and day <= $2', [
         dayAt(0),
         dayAt(199),
