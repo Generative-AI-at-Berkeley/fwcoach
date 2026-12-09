@@ -77,7 +77,7 @@ export function buildApp({
     }
   });
 
-  void app.register(v1({ authMode, limits }), { prefix: '/v1' });
+  void app.register(v1({ authMode, limits, pool }), { prefix: '/v1' });
   return app;
 }
 
