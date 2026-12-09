@@ -1,8 +1,8 @@
 # Kiro format
 
 - Versions observed: Kiro IDE 1.6.8 (stable, darwin-arm64), macOS, fresh install
-- Last verified: 2026-12-01 by the AG-4 owner, against a throwaway workspace with two synthetic chats
-- Not yet observed: the Kiro CLI, a sub-execution, an installed Power. See [Unknown](#unknown).
+- Last verified: 2026-12-09 by the AG-4 owner, against a throwaway workspace: two synthetic chats and one spec task run with three subagents
+- Not yet observed: the Kiro CLI, an installed Power. See [Unknown](#unknown).
 
 Kiro 1.6.8 does not match the layouts the spec lists. The IDE now writes
 sessions under `~/.kiro/sessions/` in a third layout (workspace buckets, a
@@ -25,7 +25,9 @@ digest, 32 characters long, names the workspace folder under
 | `~/.kiro/sessions/<bucket>/.index/index.json`                                    | Session list for one workspace             | JSON, `schemaVersion: 3`                       | `entries[]` with id, title, mode, timestamps, workspace paths. Has its own `.lock`.                                                       |
 | `~/.kiro/session-index/<bucket>.jsonl`                                           | Append log of index changes                | JSONL `{op, sessionPath, at}`                  | `op: "add"` seen. `at` is epoch ms. Cheapest way to find new sessions.                                                                    |
 | `~/.kiro/session-leases/sess_<uuid>.lease`                                       | Which process has the session open         | JSON                                           | `pid`, `parentPid`, `acquiredAt`, `clientName` (`kiro-ide`), `hostId` (machine hostname, never read). Still present after the turn ended. |
-| `~/.kiro/session-relationships/`                                                 | Probably parent and sub-execution links    | Unknown                                        | Only a `.lock` so far. No sub-execution ran in our test.                                                                                  |
+| `~/.kiro/sessions/<bucket>/sess_<uuid>/sub-executions/<subSessionId>.jsonl`      | Events from one subagent run               | JSONL, same line shape as `messages.jsonl`     | Written while the run is going. No `usage_summary`. See [Sessions and subagents](#sessions-and-subagents).                                |
+| `~/.kiro/spec-sessions/<bucket>.json`                                            | Which session runs each spec               | JSON object, spec name to session id           | The spec name is project content. Not read.                                                                                               |
+| `~/.kiro/session-relationships/`                                                 | Unknown                                    | Unknown                                        | Only a `.lock`, even after three subagents ran. Not read.                                                                                 |
 | `~/.kiro/workspace-roots/<bucket>/`                                              | Workspace registration                     | Directory                                      | Empty in our test.                                                                                                                        |
 | `~/.kiro/steering/*.md`                                                          | Global steering files                      | Markdown with front matter                     | Kiro's user-scope skill equivalent.                                                                                                       |
 | `<workspace>/.kiro/steering/*.md`                                                | Workspace steering files                   | Markdown with front matter                     | Not created in our test, documented by Kiro. To verify.                                                                                   |
@@ -77,16 +79,32 @@ A session is one `sess_<uuid>` folder. A turn runs from `turn_start` to
 `turn_end`, and every line in between carries the same `turnId`. Approvals
 (`pending_interaction`, `interaction_resolved`) sit inside the turn.
 
-We did not trigger a sub-execution, so the parent link is not verified. Two
-signals point to where it will be:
+A spec task run (`agentMode: "spec"`) delegated three subagents. Each run is
+bracketed in the parent's `messages.jsonl`:
 
-- `session_metadata` with `key: "creditSplit"` has a `delegated` field next to
-  `main`, so Kiro accounts for delegated (subagent) work separately.
-- `~/.kiro/session-relationships/` exists with a lock and no data yet.
+- `sub_agent_start`: `parentExecutionId` (the parent turn), `subSessionId`,
+  `subAgentName` (`fast-task-workflow`, `spec-task-execution`), `toolName`,
+  and `prompt`, `explanation` and `toolArgs`, which are content and never read.
+- `sub_agent_complete`: `parentExecutionId`, `subSessionId`, `status`
+  (`success` seen) and `response`, which is content.
 
-Until verified, the adapter records no subagent link for Kiro, and ADR 0003's
-mapping for Kiro stays pending. The spec's `sub-executions/` folder inside a
-session did not appear.
+The run's own events are in `sub-executions/<subSessionId>.jsonl`. Every
+payload there has `executionId` (the parent turn) and `subExecutionId`. Types
+seen: `steering_inclusion`, `tool_call`, `tool_result`, `assistant`. There is
+no `turn_start`, `turn_end` or `usage_summary`.
+
+What the adapter sends:
+
+- One `agent_invoked` per `sub_agent_complete`, under the parent session.
+  `duration_ms` is complete minus start. `model` is null because Kiro does not
+  record the subagent's model. No token total.
+- A sub-execution file is read once, whole, when the parent turn holding its
+  `sub_agent_complete` is consumed. A running subagent waits with its turn.
+- Failed tools from that file go out under the parent session with
+  `is_subagent` and `subagent_id` set to `subSessionId` (ADR 0003). The event
+  ID comes from `[sessionId, subSessionId, line.id]`.
+
+`session-relationships/` stayed empty, so it is not read.
 
 ## Tokens and credits
 
@@ -104,8 +122,14 @@ count.
   It appears at turn start with an empty `executionId`. It is likely session
   housekeeping such as title generation. Record it as its own credits record
   so totals match what Kiro bills.
-- Whether `usage_summary.usage` includes `delegated` is not known yet. Rollups
-  must not add `delegated` on top until this is checked (ADR 0003).
+- `usage_summary.usage` includes `delegated`. In the spec run, final `main`
+  (0.903) plus `delegated` (1.140) equalled `usage` (2.043). `delegated` grows
+  only while a subagent runs and `main` only between runs. So the turn's
+  credits already cover every subagent. The adapter sends credits once, on the
+  turn, and never from a sub-execution (ADR 0003).
+- A subagent's own credits are the change in `delegated` between its
+  `sub_agent_start` and `sub_agent_complete`. Not sent yet: no field in the
+  contract carries a subagent's credits without them being summed twice.
 - Whether `creditSplit` resets per turn or accumulates across a session is not
   known. Both sessions had one turn. Use `usage_summary`, which is per turn by
   name.
@@ -163,11 +187,11 @@ shows a monthly allowance ("0 / 50" before our test).
 - **Kiro CLI**: not installed. The spec's three-file layout (`cli/<id>.json`,
   `<id>.jsonl`, `<id>.lock`) and the CLI's SQLite store are unverified. Next
   step: install the CLI and run one chat in the scratch workspace.
-- **Sub-executions**: not triggered. Need a task that makes Kiro delegate, then
-  check `session-relationships/` and `creditSplit.delegated`.
-- **Spec mode**: our spec prompt ran in `vibe` mode and wrote spec files
-  anyway. A session started from the Spec button may record a different
-  `agentMode`.
+- **Spec mode**: a chat prompt for a spec ran in `vibe` mode. "Run all tasks"
+  from the spec view started a session with `agentMode: "spec"`. Both parse the
+  same way.
+- **Subagent failure**: only `status: "success"` seen. Any other value maps to
+  `unknown` and is counted as drift.
 - **Powers**: none installed.
 - **Line ids under compaction**: whether line ids survive when Kiro compacts
   context (`disableAutoCompaction: false` in `session.json`). If Kiro rewrites
