@@ -81,4 +81,17 @@ with the database migration role. Until the policies and read grants are
 available, these routes return 503. Named direct reports remain disabled
 pending the access decision. BE-4 supplies pricing.
 
+### Skill adoption
+
+`GET /v1/skills/adoption?from=2026-12-01&to=2026-12-08` reports installs
+as of the last available day. The active count includes users who remain
+installed. Historical invocation counts include people who uninstalled.
+A partial inventory can add evidence of an install. Only an explicitly
+complete snapshot for the same scope clears a prior install.
+
+Enable reads after the BE-2 policies are available by applying
+[`db/enable-skill-adoption-reads.sql`](../db/enable-skill-adoption-reads.sql).
+The per-skill inventory and completeness fields must be passed through
+by the collector and ingest contract before use with live data.
+
 TODO(BE-2, BE-4): add request and response examples for each route as it lands.
