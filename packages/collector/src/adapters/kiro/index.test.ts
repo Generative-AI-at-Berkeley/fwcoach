@@ -306,3 +306,140 @@ describe('KiroAdapter.collect', () => {
     ]);
   });
 });
+
+describe('KiroAdapter sub-executions', () => {
+  const SUB_A = '40000000-0000-4000-8000-00000000000a';
+  const SUB_B = '40000000-0000-4000-8000-00000000000b';
+  const temps: string[] = [];
+  afterEach(() => {
+    for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function copySubagent(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'fwcoach-kiro-sub-'));
+    temps.push(dir);
+    cpSync(root('subagent'), dir, { recursive: true });
+    return dir;
+  }
+
+  function sessionDir(dir: string): string {
+    return join(dir, 'sessions', '0123456789abcdef', SESSION);
+  }
+
+  it('emits one agent_invoked per finished subagent, under the parent session', async () => {
+    const { observations } = await collect(root('subagent'));
+    const agents = ofType(observations, EventType.AgentInvoked);
+    expect(agents.map((a) => a.data)).toEqual([
+      {
+        artifact: { name: 'fast-task-workflow', type: 'agents', resolved: true },
+        invocation: { source: 'tool' },
+        tool: { name: 'invoke_sub_agent' },
+        subagent: { duration_ms: 10_500, model: null, status: 'completed' },
+      },
+      {
+        artifact: { name: 'spec-task-execution', type: 'agents', resolved: true },
+        invocation: { source: 'tool' },
+        tool: { name: 'invoke_sub_agent' },
+        subagent: { duration_ms: 60_000, model: null, status: 'completed' },
+      },
+    ]);
+    for (const agent of agents) {
+      expect(agent.session.sessionId).toBe(SESSION);
+      // The run is the parent's action, so the event itself is not marked as subagent work.
+      expect(agent.subagent).toBeUndefined();
+    }
+  });
+
+  it('marks events from inside a sub-execution with the parent link', async () => {
+    const { observations } = await collect(root('subagent'));
+    const failed = ofType(observations, EventType.ToolFailed);
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+      session: { sessionId: SESSION },
+      subagent: { parentSessionId: SESSION, subagentId: SUB_B },
+      data: { tool: { name: 'execute_bash' } },
+    });
+    const event = normalize(failed[0]!, ctx);
+    expect(event.ext.fwcoach).toMatchObject({ is_subagent: true, subagent_id: SUB_B });
+  });
+
+  it('counts credits once: on the parent turn, never from a sub-execution', async () => {
+    const { observations } = await collect(root('subagent'));
+    const credited = observations.filter((o) => o.credits !== undefined);
+    expect(credited).toHaveLength(1);
+    expect(credited[0]?.credits?.amount).toBe(2.04);
+    expect(credited[0]?.subagent).toBeUndefined();
+  });
+
+  it('leaves a running subagent for later, then reads its file once it finishes', async () => {
+    const dir = copySubagent();
+    const first = await collect(dir);
+    // The third run's file has a failed tool, but its turn is still open.
+    expect(ofType(first.observations, EventType.ToolFailed)).toHaveLength(1);
+
+    const messages = join(sessionDir(dir), 'messages.jsonl');
+    const exec = '10000000-0000-4000-8000-000000000002';
+    const sub = '40000000-0000-4000-8000-00000000000c';
+    const more = [
+      {
+        id: 'later-complete',
+        timestamp: '2026-11-20T10:10:30.000Z',
+        payload: {
+          type: 'sub_agent_complete',
+          parentExecutionId: exec,
+          subSessionId: sub,
+          response: 'CANARY response',
+          status: 'success',
+        },
+      },
+      {
+        id: `${exec}-turn-end`,
+        timestamp: '2026-11-20T10:10:31.000Z',
+        payload: { type: 'turn_end', executionId: exec, turnId: exec },
+      },
+    ];
+    appendFileSync(messages, more.map((l) => JSON.stringify(l)).join('\n') + '\n');
+
+    const second = await collect(dir, first.cursor);
+    expect(second.observations.map((o) => o.type)).toEqual([
+      EventType.AgentInvoked,
+      EventType.ToolFailed,
+    ]);
+    expect(second.observations[1]?.subagent).toEqual({ parentSessionId: SESSION, subagentId: sub });
+
+    const third = await collect(dir, second.cursor);
+    expect(third.observations).toEqual([]);
+  });
+
+  it('gives identical, unique, content-free events on a second read', async () => {
+    const first = (await collect(root('subagent'))).observations.map((o) => normalize(o, ctx));
+    const second = (await collect(root('subagent'))).observations.map((o) => normalize(o, ctx));
+    expect(second).toEqual(first);
+    expect(new Set(first.map((e) => e.event_id)).size).toBe(first.length);
+    expect(JSON.stringify(first)).not.toContain('CANARY');
+  });
+
+  it('counts a finished subagent with no file as drift and keeps going', async () => {
+    const dir = copySubagent();
+    rmSync(join(sessionDir(dir), 'sub-executions', `${SUB_A}.jsonl`));
+    const adapter = new KiroAdapter({ root: dir });
+    const { observations } = await adapter.collect({ since: undefined, signal });
+    expect(ofType(observations, EventType.AgentInvoked)).toHaveLength(2);
+    expect(adapter.drift().names).toMatchObject({ 'value:sub_agent_complete.file': 1 });
+  });
+
+  it('sends an unknown subagent status as unknown and never the raw value', async () => {
+    const dir = copySubagent();
+    const messages = join(sessionDir(dir), 'messages.jsonl');
+    writeFileSync(
+      messages,
+      readFileSync(messages, 'utf8').replace('"status":"success"}', '"status":"CANARY-status"}'),
+    );
+    const adapter = new KiroAdapter({ root: dir });
+    const { observations } = await adapter.collect({ since: undefined, signal });
+    const [agent] = ofType(observations, EventType.AgentInvoked);
+    expect(agent?.data['subagent']).toMatchObject({ status: 'unknown' });
+    expect(JSON.stringify(observations)).not.toContain('CANARY');
+    expect(adapter.drift().names).toMatchObject({ 'value:sub_agent_complete.status': 1 });
+  });
+});
