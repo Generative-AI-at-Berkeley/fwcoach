@@ -19,6 +19,24 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...minimal, FWCOACH_CONTENT_LEVEL: 'L2' })).toThrow(/FWCOACH_/);
   });
 
+  it('reads the Jamf registration credential path', () => {
+    const config = loadConfig({ ...minimal, FWCOACH_REGISTRATION_CREDENTIAL_PATH: '/x/jamf' });
+    expect(config.registrationCredentialPath).toBe('/x/jamf');
+  });
+
+  it('defaults the device paths to the mock and reads the pipeline paths when set', () => {
+    expect(loadConfig(minimal)).toMatchObject({
+      registerPath: '/v1/devices/register',
+      rotatePath: '/v1/devices/credential',
+    });
+    const config = loadConfig({
+      ...minimal,
+      FWCOACH_REGISTER_PATH: '/devices/enroll',
+      FWCOACH_ROTATE_PATH: '/devices/renew',
+    });
+    expect(config).toMatchObject({ registerPath: '/devices/enroll', rotatePath: '/devices/renew' });
+  });
+
   it('fails with the variable name when something is missing', () => {
     expect(() => loadConfig({})).toThrow(/FWCOACH_/);
   });
