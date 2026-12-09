@@ -124,6 +124,71 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
     await expect(rollupDay(worker, today)).rejects.toThrow('completed UTC day');
   });
 
+  it('expires old inventory details while carrying the surviving install forward', async () => {
+    const recent = new Date(Date.now() - 4 * 86_400_000).toISOString().slice(0, 10);
+    const synthetic = 'synthetic-inventory-retention';
+    const install = (id: string, scope: string) => ({ id, name: id, scope });
+    const snapshot = `insert into app.skill_inventory_snapshot (
+      day, engineer_id, device_id, harness, observed_at, msg_id, skills, complete_scopes
+    ) values ($1, $2, $2, $3, $4, $5, $6, $7)`;
+    try {
+      await worker.query(snapshot, [
+        '2020-01-01',
+        synthetic,
+        Harness.ClaudeCode,
+        '2020-01-01T00:00:00Z',
+        randomUUID(),
+        JSON.stringify([install('removed', 'user'), install('kept', 'workspace')]),
+        JSON.stringify(['user', 'workspace']),
+      ]);
+      await worker.query(snapshot, [
+        '2020-01-02',
+        synthetic,
+        Harness.ClaudeCode,
+        '2020-01-02T00:00:00Z',
+        randomUUID(),
+        '[]',
+        JSON.stringify(['user']),
+      ]);
+      await rollupDay(worker, recent);
+      const detail = await worker.query(
+        'select 1 from app.skill_inventory_snapshot where engineer_id = $1',
+        [synthetic],
+      );
+      expect(detail.rows).toEqual([]);
+      const current = await worker.query(
+        'select skill_id from app.skill_install_daily where engineer_id = $1 and day = $2',
+        [synthetic, recent],
+      );
+      expect(current.rows).toEqual([{ skill_id: 'kept' }]);
+      const baseline = await worker.query(
+        'select skills from app.skill_inventory_baseline where engineer_id = $1',
+        [synthetic],
+      );
+      expect(baseline.rows).toEqual([{ skills: [{ id: 'kept', scope: 'workspace' }] }]);
+      const first = await worker.query(
+        'select day::text as day from app.skill_first_observed where engineer_id = $1 and skill_id = $2',
+        [synthetic, 'kept'],
+      );
+      expect(first.rows).toEqual([{ day: '2020-01-01' }]);
+      await expect(api.query('select * from app.skill_inventory_baseline')).rejects.toMatchObject({
+        code: '42501',
+      });
+    } finally {
+      await worker.query('delete from app.skill_inventory_snapshot where engineer_id = $1', [
+        synthetic,
+      ]);
+      await worker.query('delete from app.skill_inventory_baseline where engineer_id = $1', [
+        synthetic,
+      ]);
+      await worker.query('delete from app.skill_first_observed where engineer_id = $1', [
+        synthetic,
+      ]);
+      await worker.query('delete from app.skill_install_daily where engineer_id = $1', [synthetic]);
+      await worker.query('delete from app.rollup_day where day = $1', [recent]);
+    }
+  });
+
   it('rebuilds a three-day-late event and keeps child usage in the parent session', async () => {
     const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
     const id = 'synthetic-be3-late';

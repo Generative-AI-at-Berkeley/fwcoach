@@ -97,6 +97,8 @@ Record hardware, seed size, elapsed time and the seeded query plan in the PR.
 For the BE-3 pipeline checks, use a disposable Compose database and export its
 owner `DATABASE_URL`. Set `INGEST_URL` if the mock does not use port 4318.
 These tests submit synthetic events and run the daily worker on their fixture day.
+Use a disposable database for the rollup integration suite too. Its fixtures
+exercise the worker's database-wide detail retention.
 
 | Command         | Runs                                           | Needs                                          |
 | --------------- | ---------------------------------------------- | ---------------------------------------------- |
