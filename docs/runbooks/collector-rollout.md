@@ -33,7 +33,8 @@ replacing the one there.
 It runs Node with `--jitless --optimize-for-size --no-memory-reducer
 --expose-gc`, which keep the collector under 80 MB RSS between passes and
 stop it waking up between passes. A pass that reads thousands of new events
-still peaks above 80 MB for under a second. The resource soak
+still peaks above 80 MB for under a second, and the soak fails if that peak
+reaches 160 MB. The resource soak
 (`pnpm --filter @fwcoach/collector soak`) runs with the same flags, and `packages/collector/test/soak/main.ts` says what each one saves.
 They are passed as arguments because `NODE_OPTIONS` refuses some of them, so
 do not move them into the plist. `--jitless` also removes WebAssembly, which
