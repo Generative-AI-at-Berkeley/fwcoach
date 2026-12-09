@@ -16,7 +16,13 @@ import type {
   Observation,
 } from '../types.js';
 import type { FormatDrift } from '../drift.js';
-import { kiroDrift, parseTurns, type SessionFacts } from './parser.js';
+import {
+  kiroDrift,
+  parseSubExecution,
+  parseTurns,
+  SUB_EXECUTION_ID,
+  type SessionFacts,
+} from './parser.js';
 
 /**
  * The IDE layout in docs/formats/kiro.md, checked on Kiro 1.6.8:
@@ -183,12 +189,46 @@ export class KiroAdapter implements HarnessAdapter {
       lines.push(...chunk.lines);
       ends.push(...chunkEnds);
     }
-    const { observations, consumed } = parseTurns(lines, facts, this.driftCounter);
+    const { observations, consumed, completedSubExecutions } = parseTurns(
+      lines,
+      facts,
+      this.driftCounter,
+    );
+    // Read every finished sub-execution before emitting anything, so a read
+    // error retries the whole batch instead of sending half of it.
+    for (const subId of completedSubExecutions) {
+      observations.push(...(await this.readSubExecution(session.path, subId, facts)));
+    }
     for (const observation of observations) out.push(observation);
     // Advance only past whole turns.
     const end = consumed > 0 ? ends[consumed - 1] : undefined;
     if (end !== undefined) state.o = end;
     return state;
+  }
+
+  /**
+   * One finished `sub-executions/<id>.jsonl`, read whole. It is read when the
+   * parent turn that completed it is consumed, so it is read once. A re-read
+   * after messages.jsonl is replaced gives the same event IDs.
+   */
+  private async readSubExecution(
+    sessionPath: string,
+    subId: string,
+    facts: SessionFacts,
+  ): Promise<Observation[]> {
+    if (!SUB_EXECUTION_ID.test(subId)) return [];
+    const file = join(sessionPath, 'sub-executions', `${subId}.jsonl`);
+    if (!(await isFile(file))) {
+      // The parent says the run finished but left no file. Counted, not fatal.
+      this.driftCounter.unknownValue('sub_agent_complete', 'file');
+      return [];
+    }
+    const lines: string[] = [];
+    for await (const chunk of readCompleteLines(file, 0)) {
+      if (chunk.oversized > 0) this.driftCounter.unparsable(chunk.oversized);
+      lines.push(...chunk.lines);
+    }
+    return parseSubExecution(lines, facts, subId, this.driftCounter);
   }
 
   /** Every `<bucket>/sess_*` folder that has a session.json, sorted so output order is stable. */
@@ -286,6 +326,13 @@ function errorCode(error: unknown): string {
 async function isDir(path: string): Promise<boolean> {
   return stat(path).then(
     (s) => s.isDirectory(),
+    () => false,
+  );
+}
+
+async function isFile(path: string): Promise<boolean> {
+  return stat(path).then(
+    (s) => s.isFile(),
     () => false,
   );
 }

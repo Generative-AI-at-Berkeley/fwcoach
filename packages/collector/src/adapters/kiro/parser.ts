@@ -26,7 +26,27 @@ const KNOWN_TYPES = new Set([
   'session_event',
   'turn_end',
   'session_start',
+  'sub_agent_start',
+  'sub_agent_complete',
 ]);
+
+/** Kiro's subagent outcomes that map to a status on `agent_invoked`. Anything else is drift. */
+const SUBAGENT_STATUS: Readonly<Partial<Record<string, string>>> = {
+  success: GenerationStatus.Completed,
+};
+
+/** Values for `agent_invoked`, matching the ones Claude Code sends. */
+const ArtifactKind = { Agent: 'agents' } as const;
+const InvocationSource = { Tool: 'tool' } as const;
+
+/**
+ * Sub-execution IDs become a file name and part of an event ID, so anything
+ * that is not a plain UUID-like token is skipped.
+ */
+export const SUB_EXECUTION_ID = /^[\w-]{1,128}$/;
+/** Subagent names Kiro wrote, like `spec-task-execution`. Anything else is sent as unknown. */
+const SUBAGENT_NAME = /^[\w.-]{1,128}$/;
+const UNKNOWN = 'unknown';
 
 /** Kiro's turn outcomes that map to a GenerationStatus. Anything else is drift. */
 const TURN_STATUS: Readonly<Partial<Record<string, GenerationStatus>>> = {
@@ -59,6 +79,11 @@ export interface ParseResult {
   observations: Observation[];
   /** How many of the given lines were consumed: everything up to the last `turn_end`. */
   consumed: number;
+  /**
+   * Sub-executions that finished inside the consumed turns. Their files under
+   * `sub-executions/` are complete by then, so each is read once, whole.
+   */
+  completedSubExecutions: string[];
 }
 
 /**
@@ -85,9 +110,13 @@ export function parseTurns(
   });
 
   const observations: Observation[] = [];
+  const completedSubExecutions: string[] = [];
   // Tool names by call id, so a failed result can name its tool. Calls and
   // results are in the same turn, and only whole turns are read.
   const toolNames = new Map<string, string>();
+  // sub_agent_start lines by sub-execution, so the completion can name the
+  // agent and measure the run. Start and complete are in the same turn.
+  const starts = new Map<string, Line>();
   for (const p of parsed.slice(0, lastEnd + 1)) {
     if ('bad' in p) {
       if (p.bad === 'unparsable') drift.unparsable();
@@ -107,9 +136,115 @@ export function parseTurns(
     } else if (type === 'usage_summary') {
       const usage = turnUsage(line, facts, drift);
       if (usage !== null) observations.push(usage);
+    } else if (type === 'sub_agent_start') {
+      const id = subExecutionId(line);
+      if (id !== null) starts.set(id, line);
+    } else if (type === 'sub_agent_complete') {
+      const id = subExecutionId(line);
+      if (id === null) {
+        drift.unknownValue('sub_agent_complete', 'subSessionId');
+        continue;
+      }
+      observations.push(agentInvoked(line, starts.get(id), facts, drift));
+      completedSubExecutions.push(id);
     }
   }
-  return { observations, consumed: lastEnd + 1 };
+  return { observations, consumed: lastEnd + 1, completedSubExecutions };
+}
+
+/**
+ * Reads one finished sub-execution file. Its events go out under the parent
+ * session with the subagent link, so they roll up into it (ADR 0003).
+ *
+ * Only failed tools are emitted. Kiro writes no usage_summary here: the
+ * parent turn's credits already include the subagent's, so emitting any
+ * credits from this file would count them twice.
+ */
+export function parseSubExecution(
+  rawLines: readonly string[],
+  facts: SessionFacts,
+  subId: string,
+  drift: FormatDrift,
+): Observation[] {
+  const observations: Observation[] = [];
+  const toolNames = new Map<string, string>();
+  const link = { parentSessionId: facts.sessionId, subagentId: subId };
+  for (const raw of rawLines) {
+    const p = silentParse(raw);
+    if ('bad' in p) {
+      if (p.bad === 'unparsable') drift.unparsable();
+      else drift.recordType(undefined);
+      continue;
+    }
+    const { line } = p;
+    const type = line.payload['type'];
+    if (!drift.recordType(type)) continue;
+    if (type === 'tool_call') {
+      const id = str(line.payload['toolCallId']);
+      const name = str(line.payload['toolName']);
+      if (id !== null && name !== null) toolNames.set(id, name);
+    } else if (type === 'tool_result') {
+      const failed = toolFailure(line, facts, toolNames);
+      if (failed !== null) {
+        observations.push({
+          ...failed,
+          sourceKey: [facts.sessionId, subId, line.id],
+          subagent: link,
+        });
+      }
+    } else if (type === 'usage_summary') {
+      // Not seen on Kiro 1.6.8. If it appears, the roll-up rule above may no
+      // longer hold, so it is counted and the credits are not sent.
+      drift.unknownValue('sub-execution', 'usage_summary');
+    }
+  }
+  return observations;
+}
+
+function subExecutionId(line: Line): string | null {
+  const id = str(line.payload['subSessionId']);
+  return id !== null && SUB_EXECUTION_ID.test(id) ? id : null;
+}
+
+/**
+ * One `agent_invoked` per finished subagent, under the parent session. Kiro
+ * records no subagent model or token total, so those stay null or left out.
+ * The parent turn's credits already include the run (docs/formats/kiro.md).
+ */
+function agentInvoked(
+  complete: Line,
+  start: Line | undefined,
+  facts: SessionFacts,
+  drift: FormatDrift,
+): Observation {
+  const rawName = start === undefined ? null : str(start.payload['subAgentName']);
+  const name = rawName !== null && SUBAGENT_NAME.test(rawName) ? rawName : null;
+  const tool = start === undefined ? null : str(start.payload['toolName']);
+  const rawStatus = str(complete.payload['status']);
+  const status = rawStatus === null ? undefined : SUBAGENT_STATUS[rawStatus];
+  if (status === undefined) drift.unknownValue('sub_agent_complete', 'status');
+  const duration =
+    start === undefined ? NaN : Date.parse(complete.timestamp) - Date.parse(start.timestamp);
+  return {
+    ...base(complete, facts),
+    session: { sessionId: facts.sessionId, promptId: str(complete.payload['parentExecutionId']) },
+    type: EventType.AgentInvoked,
+    msg: 'agent invoked',
+    data: {
+      artifact: { name: name ?? UNKNOWN, type: ArtifactKind.Agent, resolved: name !== null },
+      invocation: { source: InvocationSource.Tool },
+      ...(tool !== null && SUBAGENT_NAME.test(tool) && { tool: { name: tool } }),
+      // Without a start line there is nothing to measure from, so no subagent block.
+      ...(Number.isFinite(duration) &&
+        duration >= 0 && {
+          subagent: {
+            duration_ms: duration,
+            model: null,
+            status: status ?? GenerationStatus.Unknown,
+          },
+        }),
+    },
+  };
 }
 
 function silentParse(raw: string): Parsed {
