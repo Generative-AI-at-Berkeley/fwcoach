@@ -59,10 +59,14 @@ describe('launch-agent.sh', () => {
     expect(readFileSync(join(logDir, 'collector.log'), 'utf8')).toBe('earlier\nstarted\n');
   });
 
-  it('runs the bundled app with node from the same folder', () => {
+  it('runs node with the memory flags as arguments, before the app', () => {
     const { pkg } = launch(null);
 
     expect(readFileSync(join(pkg, 'args'), 'utf8').split('\n')).toEqual([
+      '--jitless',
+      '--optimize-for-size',
+      '--no-memory-reducer',
+      '--expose-gc',
       join(pkg, 'app', 'dist', 'main.js'),
       'run',
       '',
