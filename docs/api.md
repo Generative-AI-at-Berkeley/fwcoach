@@ -81,6 +81,57 @@ with the database migration role. Until the policies and read grants are
 available, these routes return 503. Named direct reports remain disabled
 pending the access decision. BE-4 supplies pricing.
 
+Synthetic organization response:
+
+```json
+{
+  "orgUnit": { "id": "synthetic-unit", "name": "Synthetic unit" },
+  "range": { "from": "2026-12-01", "to": "2026-12-08" },
+  "dataThrough": "2026-12-07",
+  "engineers": 1,
+  "activeEngineers": 1,
+  "harnesses": [
+    {
+      "harness": "cursor",
+      "activeEngineers": 1,
+      "sessions": 1,
+      "tokens": 40,
+      "tokenCoverage": 0.5,
+      "credits": null,
+      "cost": { "costUsd": null, "costCoverage": 0 }
+    }
+  ],
+  "cost": { "costUsd": null, "costCoverage": 0 },
+  "sessionsPerEngineer": {
+    "p50": 1,
+    "p90": 1,
+    "buckets": [{ "from": 1, "to": 1, "engineers": 1 }]
+  },
+  "subagentShare": null
+}
+```
+
+Synthetic leader response:
+
+```json
+{
+  "manager": { "id": "synthetic-lead", "name": "Synthetic lead" },
+  "chain": [],
+  "depth": 2,
+  "range": { "from": "2026-12-01", "to": "2026-12-08" },
+  "dataThrough": "2026-12-07",
+  "total": {
+    "engineers": 1,
+    "activeEngineers": 1,
+    "sessions": 1,
+    "cost": { "costUsd": null, "costCoverage": 0 },
+    "subagentShare": null
+  },
+  "teams": [],
+  "directReports": []
+}
+```
+
 ### Skill adoption
 
 `GET /v1/skills/adoption?from=2026-12-01&to=2026-12-08` reports installs
@@ -93,5 +144,36 @@ Enable reads after the BE-2 policies are available by applying
 [`db/enable-skill-adoption-reads.sql`](../db/enable-skill-adoption-reads.sql).
 The per-skill inventory and completeness fields must be passed through
 by the collector and ingest contract before use with live data.
+
+Synthetic skill response after one engineer uninstalled:
+
+```json
+{
+  "range": { "from": "2026-12-01", "to": "2026-12-08" },
+  "dataThrough": "2026-12-07",
+  "totals": {
+    "engineersInScope": 3,
+    "engineersWithSkills": 2,
+    "engineersUsingSkills": 2,
+    "engineersUsingLast7Days": 2,
+    "trend": [{ "day": "2026-12-02", "engineersUsingSkills": 2 }]
+  },
+  "skills": [
+    {
+      "skillId": "synthetic-review",
+      "name": "Synthetic review",
+      "harness": "claude-code",
+      "installedEngineers": 2,
+      "activeEngineers": 1,
+      "invocations": 2,
+      "medianDaysToFirstUse": 1,
+      "trend": [{ "day": "2026-12-02", "activeEngineers": 2 }],
+      "departments": [
+        { "orgUnitId": "synthetic-unit", "name": "Synthetic unit", "activeEngineers": 2 }
+      ]
+    }
+  ]
+}
+```
 
 TODO(BE-2, BE-4): add request and response examples for each route as it lands.

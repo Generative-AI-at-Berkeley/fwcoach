@@ -129,9 +129,12 @@ The skills rebuild saves scoped install observations and daily invocation
 counts. An install observation stores only the skill ID, name and scope.
 The producer must explicitly identify complete scopes before a snapshot
 can clear earlier presence. The worker materializes installs per report day
-so a change in management does not hide a still-installed skill. Before
-live deployment, agree how to compact old snapshot observations into
-install state without losing the retained adoption summaries.
+so a change in management does not hide a still-installed skill. When the
+detail retention boundary advances, the worker keeps only the last known
+presence per device and purges older individual observations. Completed
+daily install and invocation summaries remain available. A per-skill
+first-observed day preserves activation latency without device or event
+detail and uses the same date-scoped access policy.
 
 | Table                  | Grain                            | Notes                                                                                                                                                                                                    |
 | ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
