@@ -125,6 +125,14 @@ the same session intact. The ingest insert queues affected days in the same
 transaction. The default worker drains completed queued days before rebuilding
 yesterday and purges session detail outside the retention window.
 
+The skills rebuild saves scoped install observations and daily invocation
+counts. An install observation stores only the skill ID, name and scope.
+The producer must explicitly identify complete scopes before a snapshot
+can clear earlier presence. The worker materializes installs per report day
+so a change in management does not hide a still-installed skill. Before
+live deployment, agree how to compact old snapshot observations into
+install state without losing the retained adoption summaries.
+
 | Table                  | Grain                            | Notes                                                                                                                                                                                                    |
 | ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_fact`         | one session                      | engineer, harness, repo name, start, end, request count, token totals, credit totals, `cost_usd` (nullable), `cost_source`, end reason, `parent_session_id`, `is_subagent`, `is_orphan`. Kept 13 months. |
