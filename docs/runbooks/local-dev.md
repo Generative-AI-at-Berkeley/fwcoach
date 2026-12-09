@@ -84,6 +84,20 @@ For the rollup CLI, set `ROLLUP_DATABASE_URL` to a separate database login
 that has been granted `fwcoach_rollup`. Keep the HTTP API on
 `APP_DATABASE_URL`.
 
+### Benchmark a midnight rebuild
+
+Create and migrate a disposable database named `fwcoach_rollup_bench`.
+As its owner, run `psql "$DATABASE_URL" -v day=YYYY-MM-DD -f scripts/load/rollup-bench.sql`
+with a completed UTC day within retention. This seeds one million token
+events across 100 synthetic engineers. Set the separate worker URL for that
+same database, then time
+`pnpm --filter @fwcoach/api job rollup --day YYYY-MM-DD`.
+Record hardware, seed size, elapsed time and the seeded query plan in the PR.
+
+For the BE-3 pipeline checks, use a disposable Compose database and export its
+owner `DATABASE_URL`. Set `INGEST_URL` if the mock does not use port 4318.
+These tests submit synthetic events and run the daily worker on their fixture day.
+
 | Command         | Runs                                           | Needs                                          |
 | --------------- | ---------------------------------------------- | ---------------------------------------------- |
 | `pnpm test`     | Unit tests                                     | nothing                                        |
