@@ -7,6 +7,12 @@ export * from './observability.js';
 export * from './otlp.js';
 export * from './proposed.js';
 export { AgentInvokedData } from './events/agent-invoked.js';
+export {
+  DATA_FIELDS,
+  ENVELOPE_FIELDS,
+  FIELD_ALLOWLIST,
+  type FieldAllowlist,
+} from './events/allowlist.js';
 export { InvokedArtifact, Invocation, TrackedArtifact } from './events/artifact.js';
 export { ArtifactFirstSeenData } from './events/artifact-first-seen.js';
 export { CommandInvokedData } from './events/command-invoked.js';
