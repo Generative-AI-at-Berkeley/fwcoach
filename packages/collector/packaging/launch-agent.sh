@@ -29,4 +29,9 @@ mkdir -p "$FWCOACH_STATE_DIR"
 chmod 700 "$FWCOACH_STATE_DIR"
 
 # exec, so launchd's SIGTERM reaches node and the daemon stops cleanly.
-exec "$here/node" "$here/app/dist/main.js" run >>"$log" 2>&1
+# The flags keep the collector inside its memory and wakeup budget; the soak
+# (test/soak/main.ts) runs with the same ones and says what each is worth.
+# They are arguments because NODE_OPTIONS refuses some of them. --jitless
+# also removes WebAssembly, which fetch needs, so the collector uses node:http.
+exec "$here/node" --jitless --optimize-for-size --no-memory-reducer --expose-gc \
+  "$here/app/dist/main.js" run >>"$log" 2>&1
