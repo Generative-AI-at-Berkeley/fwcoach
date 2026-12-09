@@ -23,12 +23,13 @@ if [ "$(q "select count(*) from pg_namespace where nspname = 'app'")" != 0 ]; th
   exit 1
 fi
 
-# Roles are cluster-wide, so a dump does not carry them. The grants in the
-# dump name fwcoach_app and fail without it.
-if [ "$(q "select count(*) from pg_roles where rolname = 'fwcoach_app'")" = 0 ]; then
-  echo "Role fwcoach_app does not exist on the target server. Create it first (docs/runbooks/backup-restore.md)." >&2
-  exit 1
-fi
+# Roles are cluster-wide, so the dump refers to them without creating them.
+for role in fwcoach_app fwcoach_rollup; do
+  if [ "$(q "select count(*) from pg_roles where rolname = '$role'")" = 0 ]; then
+    echo "Role $role does not exist on the target server. Create it first (docs/runbooks/backup-restore.md)." >&2
+    exit 1
+  fi
+done
 
 # One transaction: a restore either completes or leaves the database empty.
 # --no-owner makes the restoring user the owner, as the migration user is in
