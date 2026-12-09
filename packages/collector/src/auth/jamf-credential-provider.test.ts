@@ -17,6 +17,7 @@ import { createLogger } from '../logger.js';
 import {
   DEVICE_FILE,
   JamfCredentialProvider,
+  readDeviceId,
   RegistrationCooldownError,
 } from './jamf-credential-provider.js';
 
@@ -325,5 +326,29 @@ describe('JamfCredentialProvider', () => {
 
     await make().current();
     expect(statSync(join(stateDir, DEVICE_FILE)).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('readDeviceId', () => {
+  it('reads the registered device ID without registering or touching the file', async () => {
+    const clock = { now: start };
+    const { url, calls } = await pipeline({ [REGISTER_PATH]: [registered(jwt('t', start, DAY))] });
+    const { stateDir, make } = setup(url, clock);
+    expect(readDeviceId(stateDir)).toBeNull();
+
+    await make().current();
+    const before = readFileSync(join(stateDir, DEVICE_FILE), 'utf8');
+
+    expect(readDeviceId(stateDir)).toBe('dev_SYNTHETIC0001');
+    expect(readFileSync(join(stateDir, DEVICE_FILE), 'utf8')).toBe(before);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('leaves an unreadable device file where it is', () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-auth-'));
+    writeFileSync(join(stateDir, DEVICE_FILE), '{"device_id": tru');
+
+    expect(readDeviceId(stateDir)).toBeNull();
+    expect(readdirSync(stateDir)).toEqual([DEVICE_FILE]);
   });
 });
