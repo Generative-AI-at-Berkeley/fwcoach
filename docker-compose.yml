@@ -46,6 +46,9 @@ services:
       # Reachable on the compose network for Prometheus. Not published to the host.
       INGEST_METRICS_HOST: 0.0.0.0
       APP_DATABASE_URL: postgres://fwcoach_api:fwcoach_api@postgres:5432/fwcoach?sslmode=disable
+      # The collector's local token, accepted without the device flow until
+      # the collector registers itself (AG-1). Everything else must register.
+      INGEST_DEV_TOKENS: ${FWCOACH_DEV_TOKEN:-dev-local}
     ports:
       - '127.0.0.1:${INGEST_PORT:-4318}:4318'
     depends_on:

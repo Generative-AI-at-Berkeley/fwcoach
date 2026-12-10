@@ -87,6 +87,24 @@ describe.runIf(url)('PostgresEventStore', () => {
     });
   });
 
+  it('takes engineer_id from the upload, which comes from the device, never the payload', async () => {
+    const withEngineer = message();
+    const without = message();
+    await store.store('dev_store_test', [withEngineer], {
+      rejections: [],
+      engineerId: 'E-STORE-1',
+    });
+    await store.store('dev_store_test', [without]);
+    const { rows } = await pool.query<{ msg_id: string; engineer_id: string | null }>(
+      'select msg_id, engineer_id from app.event where msg_id = any($1) order by engineer_id',
+      [[withEngineer.msg_id, without.msg_id]],
+    );
+    expect(rows).toEqual([
+      { msg_id: withEngineer.msg_id, engineer_id: 'E-STORE-1' },
+      { msg_id: without.msg_id, engineer_id: null },
+    ]);
+  });
+
   it('stores an event in a month with no partition yet, using the UTC month', async () => {
     // 23:30 on Mar 31 at -05:00 is April in UTC.
     const year = 2200 + Math.floor(Math.random() * 700);

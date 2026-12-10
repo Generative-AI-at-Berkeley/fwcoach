@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 import {
+  DEVICE_REGISTER_PATH,
+  DeviceRegistration,
   decodeBatch,
   encodeBatch,
   OTLP_LOGS_PATH,
@@ -35,8 +37,18 @@ const batch = encodeBatch([event], { agentVersion: '0.1.0' });
 const decoded = decodeBatch(batch)[0];
 const msgId = decoded?.ok ? decoded.message.msg_id : '';
 
-// A token of its own, so this suite's device never collides with another test's.
-const headers = { authorization: 'Bearer e2e_ingest', 'content-type': 'application/json' };
+// A device of its own, registered through the device flow as a collector
+// would, so this suite never collides with another test's device.
+const registered = await fetch(`${ingestUrl}${DEVICE_REGISTER_PATH}`, {
+  method: 'POST',
+  headers: {
+    authorization: `Bearer e2e-ingest-registration-${randomUUID()}`,
+    'content-type': 'application/json',
+  },
+  body: '{}',
+});
+const { credential } = DeviceRegistration.parse(await registered.json());
+const headers = { authorization: `Bearer ${credential}`, 'content-type': 'application/json' };
 const post = (body: unknown) =>
   fetch(`${ingestUrl}${OTLP_LOGS_PATH}`, { method: 'POST', headers, body: JSON.stringify(body) });
 
