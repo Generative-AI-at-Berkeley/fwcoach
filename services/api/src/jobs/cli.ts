@@ -9,8 +9,12 @@ import { JobName, runJob } from './run-job.js';
  *   dev:    pnpm --filter @fwcoach/api job rollup 2026-12-01
  *   image:  node dist/jobs/cli.js rollup 2026-12-01
  * With no date, rollup runs for yesterday (UTC): the last complete day.
+ * Retention takes --dry-run to list what it would drop without dropping it:
+ *   pnpm --filter @fwcoach/api job retention --dry-run
  * Set JOB_METRICS_DIR to record each run for node_exporter (docs/observability.md).
  */
+// The retention plan goes to stdout for whoever ran the job (a terminal or
+// the scheduler's log). It names partitions and counts, never row content.
 const [name, arg] = process.argv.slice(2);
 const config = loadConfig();
 // A rollup scans a whole day, which can outlast the per-request statement
@@ -24,7 +28,21 @@ try {
     const dataThrough = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000);
     await runJob(JobName.Rollup, () => rollupDay(pool, day), { metricsDir, dataThrough });
   } else if (name === JobName.Retention) {
-    await runJob(JobName.Retention, () => applyRetention(pool, new Date()), { metricsDir });
+    const dryRun = arg === '--dry-run';
+    if (arg !== undefined && !dryRun)
+      throw new Error(`Unknown retention flag "${arg}". Expected --dry-run.`);
+    await runJob(
+      JobName.Retention,
+      () =>
+        applyRetention(pool, new Date(), {
+          dryRun,
+          log: (line) => {
+            process.stdout.write(`${line}
+`);
+          },
+        }),
+      { metricsDir },
+    );
   } else throw new Error(`Unknown job "${name ?? ''}". Expected rollup or retention.`);
 } finally {
   await pool.end();
