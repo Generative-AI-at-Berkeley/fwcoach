@@ -14,7 +14,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { ServerTimeouts } from './config.js';
 import { createMetrics, observeRequests, RecordOutcome, type IngestMetrics } from './metrics.js';
 import { problem, useProblemHandlers } from './problem.js';
-import { StoreUnavailableError, type EventStore } from './store/types.js';
+import { StoreUnavailableError, type EventStore, type Rejection } from './store/types.js';
+import { agentVersion, decodeRejection, rawRecords, windowRejection } from './rejections.js';
 import { outsideWindow } from './window.js';
 
 export interface AppOptions {
@@ -94,23 +95,35 @@ export function buildApp({
     if (!parsed.success) return problem(reply, 400, 'Body is not an OTLP JSON logs request.');
 
     // Out-of-window dates are rejected per record, before the store, because
-    // each distinct month can create a partition (see window.ts).
+    // each distinct month can create a partition (see window.ts). Every
+    // rejected record becomes an ingest_rejection row with a reason code and
+    // a hash of what was sent, never the content.
     const at = now();
-    const decoded = decodeBatch(parsed.data).map((r) =>
-      r.ok && outsideWindow(r.message.payload.occurred_at, at)
-        ? {
-            ok: false as const,
-            index: r.index,
-            error: 'occurred_at is outside the accepted window (13 months back to 1 day ahead)',
-          }
-        : r,
-    );
+    const raw = rawRecords(parsed.data);
+    const rejections: Rejection[] = [];
+    const decoded = decodeBatch(parsed.data).map((r) => {
+      if (!r.ok) {
+        rejections.push(decodeRejection(r, raw[r.index] ?? ''));
+        return r;
+      }
+      if (!outsideWindow(r.message.payload.occurred_at, at)) return r;
+      rejections.push(windowRejection(r.index, r.message.msg_id, raw[r.index] ?? ''));
+      return {
+        ok: false as const,
+        index: r.index,
+        error: 'occurred_at is outside the accepted window (13 months back to 1 day ahead)',
+      };
+    });
     const accepted = decoded.flatMap((r) => (r.ok ? [r.message] : []));
     const rejected = decoded.filter((r) => !r.ok);
 
     let result;
     try {
-      result = await store.store(deviceId, accepted);
+      result = await store.store(deviceId, accepted, {
+        rejections,
+        agentVersion: agentVersion(parsed.data),
+        requestId: request.id,
+      });
     } catch (err) {
       if (!(err instanceof StoreUnavailableError)) throw err;
       // 503, not 500: the batch is fine and nothing was committed, so the
