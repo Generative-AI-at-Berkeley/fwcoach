@@ -18,7 +18,7 @@ function setup(clock = { at: T0 }) {
     logger: false,
     now: () => clock.at,
   });
-  const register = (token: string) =>
+  const registerDevice = (token: string) =>
     app.inject({
       method: 'POST',
       url: '/v1/devices/register',
@@ -32,7 +32,7 @@ function setup(clock = { at: T0 }) {
       headers: { authorization: `Bearer ${token}` },
       payload: {},
     });
-  return { app, clock, register, rotate };
+  return { app, clock, registerDevice, rotate };
 }
 
 function claims(token: string): { sub: string; iat: number; exp: number; jti: string } {
@@ -65,8 +65,8 @@ describe('device credential', () => {
 
 describe('POST /v1/devices/register', () => {
   it('returns a device ID and a credential in the agreed shape', async () => {
-    const { register } = setup();
-    const res = await register('jamf-provisioned-1');
+    const { registerDevice } = setup();
+    const res = await registerDevice('jamf-provisioned-1');
     expect(res.statusCode).toBe(200);
     const body = DeviceRegistration.parse(res.json());
     expect(body.device_id).toMatch(/^dev_[0-9a-f]{20}$/);
@@ -74,19 +74,19 @@ describe('POST /v1/devices/register', () => {
   });
 
   it('returns the same device for the same registration credential', async () => {
-    const { register } = setup();
-    const first = DeviceRegistration.parse((await register('jamf-provisioned-1')).json());
-    const again = DeviceRegistration.parse((await register('jamf-provisioned-1')).json());
-    const other = DeviceRegistration.parse((await register('jamf-provisioned-2')).json());
+    const { registerDevice } = setup();
+    const first = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
+    const again = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
+    const other = DeviceRegistration.parse((await registerDevice('jamf-provisioned-2')).json());
     expect(again.device_id).toBe(first.device_id);
     expect(again.credential).not.toBe(first.credential);
     expect(other.device_id).not.toBe(first.device_id);
   });
 
   it('revokes the earlier credential when the device registers again', async () => {
-    const { register, rotate } = setup();
-    const first = DeviceRegistration.parse((await register('jamf-provisioned-1')).json());
-    await register('jamf-provisioned-1');
+    const { registerDevice, rotate } = setup();
+    const first = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
+    await registerDevice('jamf-provisioned-1');
     expect((await rotate(first.credential)).statusCode).toBe(401);
   });
 
@@ -97,9 +97,9 @@ describe('POST /v1/devices/register', () => {
   });
 
   it('answers 429 with Retry-After when one credential registers in a loop', async () => {
-    const { register } = setup();
+    const { registerDevice } = setup();
     let res;
-    for (let i = 0; i < 21; i++) res = await register('jamf-looping');
+    for (let i = 0; i < 21; i++) res = await registerDevice('jamf-looping');
     expect(res?.statusCode).toBe(429);
     expect(Number(res?.headers['retry-after'])).toBeGreaterThanOrEqual(1);
   });
@@ -123,8 +123,8 @@ describe('POST /v1/devices/register', () => {
 
 describe('POST /v1/devices/credential', () => {
   it('issues the next credential for the same device', async () => {
-    const { register, rotate, clock } = setup();
-    const reg = DeviceRegistration.parse((await register('jamf-provisioned-1')).json());
+    const { registerDevice, rotate, clock } = setup();
+    const reg = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
     clock.at = later(seconds(80_000));
     const res = await rotate(reg.credential);
     expect(res.statusCode).toBe(200);
@@ -134,8 +134,8 @@ describe('POST /v1/devices/credential', () => {
   });
 
   it('keeps the old credential valid only for the overlap', async () => {
-    const { register, rotate, clock } = setup();
-    const reg = DeviceRegistration.parse((await register('jamf-provisioned-1')).json());
+    const { registerDevice, rotate, clock } = setup();
+    const reg = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
     await rotate(reg.credential);
 
     clock.at = later(seconds(policy.overlapSeconds - 1));
@@ -145,9 +145,9 @@ describe('POST /v1/devices/credential', () => {
   });
 
   it('answers 401 for an unknown or expired credential', async () => {
-    const { register, rotate, clock } = setup();
+    const { registerDevice, rotate, clock } = setup();
     expect((await rotate('never-issued')).statusCode).toBe(401);
-    const reg = DeviceRegistration.parse((await register('jamf-provisioned-1')).json());
+    const reg = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
     clock.at = later(seconds(policy.ttlSeconds));
     const res = await rotate(reg.credential);
     expect(res.statusCode).toBe(401);
