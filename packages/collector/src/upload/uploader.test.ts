@@ -155,7 +155,7 @@ describe('HttpUploader', () => {
       reply(422),
       { kind: 'rejected_request', reason: 'HTTP 422' },
     ],
-    ['too_large', reply(413), { kind: 'too_large' }],
+    ['too_large', reply(413), { kind: 'too_large', confirmed: true }],
     [
       'rate_limited',
       reply(429, {}, { 'retry-after': '120' }),
@@ -192,7 +192,7 @@ describe('HttpUploader', () => {
 
   it('treats a reset while sending a large body as too_large, so the daemon splits it', async () => {
     const url = await resetAbove(64 * 1024);
-    expect(await uploader(url).upload(largeBatch)).toEqual({ kind: 'too_large' });
+    expect(await uploader(url).upload(largeBatch)).toEqual({ kind: 'too_large', confirmed: false });
   });
 
   it('reports a reset on a small body as retryable', async () => {

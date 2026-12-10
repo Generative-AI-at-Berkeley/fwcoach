@@ -36,11 +36,12 @@ export type UploadOutcome =
    */
   | { kind: 'rejected_request'; reason: string }
   /**
-   * 413, or the connection reset while sending a body over
+   * 413 (`confirmed`), or the connection reset while sending a body over
    * RESET_MEANS_TOO_LARGE_BYTES. Split the batch in half and upload each
-   * half. A single event that is still too big becomes event_rejected.
+   * half. A single event that is still too big becomes event_rejected, after
+   * a few tries when the size was only inferred from a reset.
    */
-  | { kind: 'too_large' }
+  | { kind: 'too_large'; confirmed: boolean }
   /** 429. Keep the batch and wait at least `retryAfterMs`. */
   | { kind: 'rate_limited'; retryAfterMs: number }
   /**
@@ -134,7 +135,7 @@ export class HttpUploader implements Uploader {
       );
     } catch (error) {
       if (cutWhileSending(error) && Buffer.byteLength(body) > RESET_MEANS_TOO_LARGE_BYTES) {
-        return { kind: 'too_large' };
+        return { kind: 'too_large', confirmed: false };
       }
       return { kind: 'retryable', reason: failureCode(error) };
     }
@@ -184,7 +185,7 @@ function toOutcome(response: PostResponse): UploadOutcome {
     case 401:
       return { kind: 'unauthorized' };
     case 413:
-      return { kind: 'too_large' };
+      return { kind: 'too_large', confirmed: true };
     case 429:
       return {
         kind: 'rate_limited',

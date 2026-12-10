@@ -38,7 +38,7 @@ import {
   runDaemon,
   type DaemonDeps,
 } from './daemon.js';
-import { HttpUploader, type Uploader } from './upload/uploader.js';
+import { HttpUploader, type Uploader, type UploadOutcome } from './upload/uploader.js';
 
 const T0 = Date.parse('2026-12-06T12:00:00.000Z');
 
@@ -65,6 +65,18 @@ const broken: HarnessAdapter = {
   detect: () => Promise.reject(new Error('boom')),
   collect: () => Promise.reject(new Error('unreachable')),
 };
+
+/** An uploader that answers with `outcomes` in order, then accepts everything. */
+function scripted(outcomes: UploadOutcome[]): Uploader & { batches: TelemetryEvent[][] } {
+  const batches: TelemetryEvent[][] = [];
+  return {
+    batches,
+    upload: (batch) => {
+      batches.push([...batch]);
+      return Promise.resolve(outcomes.shift() ?? { kind: 'accepted' });
+    },
+  };
+}
 
 function deps(adapters: HarnessAdapter[]): DaemonDeps {
   const uploader: Uploader = { upload: () => Promise.reject(new Error('not used')) };
@@ -325,6 +337,48 @@ describe('flushOnce', () => {
         reason: 'too_large',
       },
     });
+    expect(await buffered(d)).toBe(0);
+  });
+
+  it('retries a single event whose upload was cut off, instead of rejecting it at once', async () => {
+    const big = event(1, 'x'.repeat(5000));
+    const sent = scripted([{ kind: 'too_large', confirmed: false }]);
+    const clock = { ms: T0 };
+    const d: DaemonDeps = { ...deps([]), uploader: sent, now: () => new Date(clock.ms) };
+    const state = newDaemonState();
+    await d.buffer.append([big]);
+
+    await flushOnce(d, live(), state);
+    clock.ms += 3_600_000;
+    await flushOnce(d, live(), state);
+
+    expect(sent.batches.map((b) => b.map((e) => e.event_id))).toEqual([
+      [big.event_id],
+      [big.event_id],
+    ]);
+    expect(await buffered(d)).toBe(0);
+  });
+
+  it('rejects a single event whose upload is cut off three times in a row', async () => {
+    const big = event(1, 'x'.repeat(5000));
+    const cut = { kind: 'too_large', confirmed: false } as const;
+    const sent = scripted([cut, cut, cut]);
+    const clock = { ms: T0 };
+    const d: DaemonDeps = { ...deps([]), uploader: sent, now: () => new Date(clock.ms) };
+    const state = newDaemonState();
+    await d.buffer.append([big]);
+
+    for (let flush = 0; flush < 3; flush++) {
+      await flushOnce(d, live(), state);
+      clock.ms += 3_600_000;
+    }
+
+    expect(sent.batches.map((b) => b.map((e) => e.event_type))).toEqual([
+      [EventType.SessionStart],
+      [EventType.SessionStart],
+      [EventType.SessionStart],
+      [EventType.EventRejected],
+    ]);
     expect(await buffered(d)).toBe(0);
   });
 
@@ -882,16 +936,31 @@ describe('emitHeartbeat', () => {
     expect(heartbeat?.data).toMatchObject({ credential: { state: 'none', expires_at: null } });
   });
 
-  it('rebuilds the same heartbeat ID within one interval, so a restart cannot double it', async () => {
+  it('gives a heartbeat after a restart in the same interval its own ID, so its counters are not dropped', async () => {
     const clock = { ms: T0 + 10_000 };
     const d = heartbeatDeps(clock);
 
     await emitHeartbeat(d, live(), newDaemonState());
     clock.ms = T0 + 290_000;
-    await emitHeartbeat(d, live(), newDaemonState());
+    await emitHeartbeat(d, live(), { ...newDaemonState(), dropped: 3 });
+
+    const [first, second] = await d.buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 });
+    expect(second?.event_id).not.toBe(first?.event_id);
+    expect(second?.data).toMatchObject({ dropped: 3 });
+  });
+
+  it('reports the last successful upload from before a restart', async () => {
+    const clock = { ms: T0 };
+    const d = heartbeatDeps(clock);
+
+    await emitHeartbeat(d, live(), {
+      ...newDaemonState(),
+      lastSuccessAt: '2026-12-06T11:55:00.000Z',
+    });
     clock.ms = T0 + 300_000;
     await emitHeartbeat(d, live(), newDaemonState());
 
-    expect((await d.buffer.stats()).events).toBe(2);
+    const [, second] = await d.buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 });
+    expect(second?.data).toMatchObject({ upload: { last_success_at: '2026-12-06T11:55:00.000Z' } });
   });
 });
