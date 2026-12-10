@@ -16,6 +16,7 @@ import {
   type TelemetryEvent,
 } from '@fwcoach/contracts';
 
+import { COLLECTOR_FLAGS } from '../collector-flags.js';
 import { appendLines, expectedEventId } from './source.js';
 
 /** Where in a life the collector is killed. */
@@ -309,8 +310,9 @@ async function startServer(
             continue;
           }
           server.redeliveries++;
-          // A heartbeat rebuilt after a restart in the same interval reuses
-          // its ID with fresh counters, so only source events must match.
+          // A heartbeat rebuilt after a kill between its append and saving
+          // its sequence reuses the ID with fresh counters, so only source
+          // events must match.
           if (payload.event_type !== EventType.DaemonHeartbeat && !sameEvent(first, payload)) {
             server.conflicting++;
           }
@@ -338,7 +340,16 @@ function sameEvent(a: TelemetryEvent, b: TelemetryEvent): boolean {
 function spawnCollector(url: string, stateDir: string, sourcePath: string): ChildProcess {
   return spawn(
     process.execPath,
-    ['--import', 'tsx', '--conditions=@fwcoach/source', CHILD, url, stateDir, sourcePath],
+    [
+      ...COLLECTOR_FLAGS,
+      '--import',
+      'tsx',
+      '--conditions=@fwcoach/source',
+      CHILD,
+      url,
+      stateDir,
+      sourcePath,
+    ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
 }
