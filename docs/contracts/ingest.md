@@ -55,7 +55,28 @@ sequenceDiagram
 ```
 
 The mock's `/v1/devices/register` and `/v1/devices/credential` paths are our
-invention. The real pipeline's paths are configuration.
+invention. The real pipeline's paths are configuration. The shapes are in
+`@fwcoach/contracts` (`DeviceRegistration`, `DeviceCredentialRotation`),
+agreed with AG-1 on #59.
+
+| Call     | Request                                                                    | 200                         | Otherwise                                                      |
+| -------- | -------------------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------- |
+| Register | `POST /v1/devices/register`, `Bearer <registration credential>`, body `{}` | `{ device_id, credential }` | 401 no token. 429 or 503 with `Retry-After`                    |
+| Rotate   | `POST /v1/devices/credential`, `Bearer <current credential>`, body `{}`    | `{ credential }`            | 401 unknown, expired or revoked. 429 or 503 with `Retry-After` |
+
+- The credential is a JWT. Read its lifetime from `exp`. The mock's is a day
+  (`INGEST_CREDENTIAL_TTL_SECONDS`), but the real one is open question 1.
+- Registering again with the same registration credential returns the same
+  `device_id`, revokes that device's earlier credentials and issues a new one.
+  The mock accepts any registration credential; the real pipeline checks it
+  against Jamf.
+- After a rotation, the credential presented keeps working for 15 minutes
+  (`INGEST_CREDENTIAL_OVERLAP_SECONDS`) or until it would have expired,
+  whichever is sooner, so an upload already in flight still lands.
+- The collector rotates once 10% of the lifetime is left. After a 401 on
+  rotate it registers again, and after a refused registration it waits a day.
+- The mock stores the SHA-256 of each credential, never the token, and
+  authenticates by looking that hash up. It never trusts the signature.
 
 ## Behaviour both sides implement
 

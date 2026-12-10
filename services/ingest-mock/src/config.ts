@@ -25,6 +25,18 @@ export const IngestLimits = z.object({
 });
 export type IngestLimits = z.infer<typeof IngestLimits>;
 
+/**
+ * Device credential lifetimes. The real pipeline's are unknown: described as
+ * rotating daily, but the daemon_heartbeat example implies longer. The
+ * collector reads `exp` from each credential, so either works.
+ */
+export const CredentialPolicy = z.object({
+  ttlSeconds: z.coerce.number().int().positive().default(86_400),
+  /** How long a rotated-away credential still works, for an upload already in flight. */
+  overlapSeconds: z.coerce.number().int().nonnegative().default(900),
+});
+export type CredentialPolicy = z.infer<typeof CredentialPolicy>;
+
 /** The only place ingest-mock reads the environment. */
 export const IngestConfig = z.object({
   port: z.coerce.number().int().default(4318),
@@ -35,6 +47,7 @@ export const IngestConfig = z.object({
   metricsPort: z.coerce.number().int().default(9465),
   timeouts: ServerTimeouts,
   limits: IngestLimits,
+  credentials: CredentialPolicy,
   /** How long shutdown may take before the process exits anyway. */
   shutdownTimeoutMs: z.coerce.number().int().positive().default(10_000),
 });
@@ -55,6 +68,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): IngestConfig {
       ratePerMinute: env['INGEST_RATE_PER_MINUTE'],
       rateBurst: env['INGEST_RATE_BURST'],
       maxRecordBytes: env['INGEST_MAX_RECORD_BYTES'],
+    },
+    credentials: {
+      ttlSeconds: env['INGEST_CREDENTIAL_TTL_SECONDS'],
+      overlapSeconds: env['INGEST_CREDENTIAL_OVERLAP_SECONDS'],
     },
     shutdownTimeoutMs: env['INGEST_SHUTDOWN_TIMEOUT_MS'],
   });
