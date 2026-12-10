@@ -67,6 +67,12 @@ export interface DaemonState {
    * records them itself, and the collector logs them.
    */
   dropped: number;
+  /**
+   * The single event whose upload was last cut off, and how many times in a
+   * row. A reset is only a guess at too large, so it is retried before the
+   * event is rejected.
+   */
+  cutOff: { eventId: string; times: number } | null;
   /** The buffer's eviction count at the previous heartbeat. */
   evictedReported: number;
   /** Per key, the current window of logLimited. */
@@ -81,6 +87,7 @@ export function newDaemonState(): DaemonState {
     retryAt: 0,
     batchesPerFlush: null,
     dropped: 0,
+    cutOff: null,
     evictedReported: 0,
     warnings: new Map(),
   };
@@ -249,10 +256,14 @@ function logLimited(
 /**
  * Appends a daemon_heartbeat to the buffer, so it is uploaded like any other
  * event and survives a crash. Counters cover the time since the previous
- * heartbeat. The ID is the device and the flush interval the heartbeat falls
- * in, so a copy rebuilt after a restart in the same interval is dropped as a
- * duplicate instead of counting twice.
+ * heartbeat, in this process. The ID is the device, the flush interval and a
+ * sequence number kept in stateDir, so a heartbeat after a restart in the same
+ * interval is not dropped as a duplicate of the one before it. The interval
+ * keeps IDs unique when stateDir is wiped and the device ID comes back.
  */
+/** The heartbeat's sequence and last upload success, kept with the adapter cursors. */
+const HEARTBEAT_KEY = 'fwcoach:heartbeat';
+
 export async function emitHeartbeat(
   deps: DaemonDeps,
   signal: AbortSignal,
@@ -274,11 +285,16 @@ export async function emitHeartbeat(
   );
   const intervalMs = deps.config.flushIntervalSeconds * 1000;
   const intervalStart = new Date(Math.floor(now.getTime() / intervalMs) * intervalMs);
+  const saved = deps.cursors.get(HEARTBEAT_KEY) ?? {};
+  const sequence = Number(saved['sequence'] ?? 0) + 1;
+  const savedSuccess = saved['last_success_at'];
+  const lastSuccessAt =
+    state.lastSuccessAt ?? (typeof savedSuccess === 'string' ? savedSuccess : null);
   const { dropped } = state;
   await deps.buffer.append([
     collectorEvent({
       type: EventType.DaemonHeartbeat,
-      idParts: [deviceId, intervalStart.toISOString()],
+      idParts: [deviceId, intervalStart.toISOString(), sequence],
       msg: 'collector heartbeat',
       occurredAt: now,
       deviceId,
@@ -291,11 +307,17 @@ export async function emitHeartbeat(
           evicted: stats.evicted - state.evictedReported,
         },
         dropped,
-        upload: { last_success_at: state.lastSuccessAt, state: state.upload },
+        upload: { last_success_at: lastSuccessAt, state: state.upload },
         credential,
       },
     }),
   ]);
+  // Saved after the append, like an adapter cursor. A crash between the two
+  // reuses the sequence, and ingest keeps the copy already buffered.
+  deps.cursors.set(HEARTBEAT_KEY, {
+    sequence,
+    ...(lastSuccessAt === null ? {} : { last_success_at: lastSuccessAt }),
+  });
   state.dropped -= dropped;
   state.evictedReported = stats.evicted;
 }
@@ -303,6 +325,8 @@ export async function emitHeartbeat(
 /** Under the mock's 5 MB body limit once base64 and the OTLP envelope are added. */
 const BATCH_LIMIT = { maxEvents: 500, maxBytes: 1_000_000 };
 const BACKOFF_CAP_MS = 30 * 60_000;
+/** Cut-off uploads of one event in a row before it is rejected as too large. */
+const CUT_OFF_TRIES = 3;
 /**
  * A full 10 MB buffer is about 30 batches, so a backlog after days offline
  * drains over a few flushes instead of in one burst at wake-up. Normal
@@ -377,6 +401,16 @@ async function deliver(
     case 'too_large': {
       const [only] = batch;
       if (batch.length === 1 && only !== undefined) {
+        if (!outcome.confirmed) {
+          const times = state.cutOff?.eventId === only.event_id ? state.cutOff.times + 1 : 1;
+          state.cutOff = { eventId: only.event_id, times };
+          if (times < CUT_OFF_TRIES) {
+            deps.logger.warn('upload of one large event cut off, backing off');
+            backOff(deps, state, UploadState.BackingOff, 0);
+            return false;
+          }
+        }
+        state.cutOff = null;
         await reject(deps, only);
         return true;
       }
