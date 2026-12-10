@@ -94,6 +94,14 @@ begin
   end if;
   rows_held := cand.row_count;
 
+  if cand.parent in ('ingest_rejection', 'ingest_batch') then
+    -- Uploads write ingest_rejection before ingest_batch. Dropping a
+    -- rejection month also touches ingest_batch (its foreign key goes), and
+    -- detaching a batch month checks ingest_rejection. Taking both locks up
+    -- front, in the uploads' order, means the job and an upload can wait on
+    -- each other but never deadlock. Brief: the drop takes milliseconds.
+    lock table app.ingest_rejection, app.ingest_batch in access exclusive mode;
+  end if;
   if cand.parent = 'ingest_batch' then
     if to_regclass(format('app.ingest_rejection_%s', to_char(cand.month, 'YYYY_MM'))) is not null then
       raise exception 'Drop app.ingest_rejection_% before %.', to_char(cand.month, 'YYYY_MM'), partition_name;
