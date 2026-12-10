@@ -42,6 +42,8 @@ function deps(adapters: HarnessAdapter[]): DaemonDeps {
       bufferMaxBytes: 1_000_000,
       contentLevel: 'L1',
       logLevel: 'silent',
+      registerPath: '/v1/devices/register',
+      rotatePath: '/v1/devices/credential',
     },
     adapters,
     buffer: new MemoryBuffer(1_000_000),
