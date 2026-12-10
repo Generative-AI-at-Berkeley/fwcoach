@@ -96,8 +96,10 @@ partitions. `fwcoach_app` may execute it; it cannot create tables itself.
 `app.ensure_ingest_log_partitions(from_month, months)` does the same for
 `ingest_batch` and `ingest_rejection`, creating both months together.
 
-Retention removes whole months older than 13 months. For each month, in
-this order:
+Retention removes whole months older than 13 months, through
+`app.drop_retention_partition`, which runs these steps and refuses a month
+inside the window or a table that is not detail
+([retention runbook](runbooks/retention.md)). For each month, in this order:
 
 1. `drop table app.event_YYYY_MM`
 2. `drop table app.ingest_rejection_YYYY_MM`
