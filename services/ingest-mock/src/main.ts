@@ -23,7 +23,7 @@ const pool = config.databaseUrl
     })
   : undefined;
 const store = pool ? new PostgresEventStore(pool) : new MemoryEventStore();
-const app = buildApp({ store, metrics, timeouts: config.timeouts });
+const app = buildApp({ store, metrics, timeouts: config.timeouts, limits: config.limits });
 const metricsApp = buildMetricsApp(metrics.registry);
 
 handleShutdown({

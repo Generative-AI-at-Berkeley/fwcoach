@@ -170,6 +170,33 @@ describe('ingest', () => {
         expect(columns.rows.map((c) => c.name)).not.toContain('payload');
       });
 
+      it('rejects a record over the size limit as too_large and stores the rest', async () => {
+        const big = encodeBatch(
+          [
+            { ...event, event_id: randomUUID(), occurred_at: new Date().toISOString() },
+            {
+              ...event,
+              event_id: randomUUID(),
+              occurred_at: new Date().toISOString(),
+              msg: 'x'.repeat(70_000),
+            },
+          ],
+          { agentVersion: '0.1.0' },
+        );
+        const row = await batchRow(pool, await post(big));
+        expect(row).toMatchObject({
+          records: '2',
+          accepted: '1',
+          rejected: '1',
+          status: 'partial',
+        });
+        const { rows } = await pool.query<{ reason: string }>(
+          'select reason from app.ingest_rejection where batch_id = $1',
+          [row?.id],
+        );
+        expect(rows).toEqual([{ reason: 'too_large' }]);
+      });
+
       it('leaves no app.event row for a rejected record', async () => {
         const { id } = await postWithInvalid();
         const { rows } = await pool.query<{ events: string }>(
