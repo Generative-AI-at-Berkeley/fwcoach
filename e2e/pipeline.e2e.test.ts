@@ -122,10 +122,15 @@ describe('end to end', () => {
           event_type: 'event_rejected',
           event_id: randomUUID(),
           occurred_at: new Date().toISOString(),
+          // The shape AG-1 proposes in #57 (EventRejectedData): identity and
+          // size of the event it gave up on, never its content.
           data: {
-            reason: 'too_large',
-            rejected_event_type: 'post_tool_use',
-            size_bytes: 1_200_000,
+            rejected: {
+              event_id: randomUUID(),
+              event_type: 'post_tool_use',
+              bytes: 1_200_000,
+              reason: 'too_large',
+            },
           },
         } as unknown as TelemetryEvent;
         const request = encodeBatch([...events, rejected], { agentVersion: 'e2e' });
