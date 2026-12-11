@@ -8,9 +8,11 @@ import { allowlist } from './allowlist.js';
  *
  *   L0  metrics: counts, durations, timestamps, harness, model, tokens,
  *       credits. No names.
- *   L1  L0 plus tool names, skill, command and subagent names that are in
- *       the catalog (any other goes out as `custom`), tool error categories
- *       and file extensions. The repo folder name is never sent (ADR 0015).
+ *   L1  L0 plus built-in and catalog tool names (uncataloged MCP tools go
+ *       out as `mcp:custom`, other custom tools as `custom`), skill, command
+ *       and subagent names that are in the catalog (any other goes out as
+ *       `custom`), tool error categories and file extensions. The repo folder
+ *       name is never sent (ADR 0015).
  *   L2  L1 plus prompt and response text. Off unless the engineer opts in,
  *       time-boxed. Not implemented, and must not be until the privacy review
  *       signs off. config.ts refuses it.
@@ -90,23 +92,48 @@ function listed(paths: readonly string[], hit: string): boolean {
 export type PolicyResult =
   { action: 'send'; event: TelemetryEvent } | { action: 'drop'; reason: string };
 
+export interface KnownCatalog {
+  /** Skill, command and subagent names from the catalog. */
+  readonly names?: ReadonlySet<string>;
+  /** Approved tool names beyond the per-harness built-in list. */
+  readonly tools?: ReadonlySet<string>;
+  /** Approved MCP server names (for example `github` or `aws-docs`). */
+  readonly mcpServers?: ReadonlySet<string>;
+}
+
+function isReadonlySet(value: ReadonlySet<string> | KnownCatalog): value is ReadonlySet<string> {
+  return 'has' in value && typeof value.has === 'function';
+}
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
 /**
  * Last check before an event enters the buffer. Rebuilds the event from its
  * type's allowlist (allowlist.ts), so a field no table lists never leaves.
  *
- * `knownNames` are the catalog's skill, command and subagent names. Until the
- * collector reads the catalog it is empty, and every such name goes out as
- * `custom` (ADR 0015).
+ * `known` holds the catalog's skill, command, subagent, tool and MCP server
+ * names (or a bare set of artifact names). Until the collector reads the
+ * catalog it is empty, so uncataloged artifacts go out as `custom`,
+ * uncataloged MCP tools as `mcp:custom`, and other custom tools as `custom`
+ * (ADR 0015).
  */
 export function applyPolicy(
   event: TelemetryEvent,
   level: ContentLevel,
-  knownNames: ReadonlySet<string> = new Set(),
+  known: ReadonlySet<string> | KnownCatalog = EMPTY_SET,
 ): PolicyResult {
   if (level === ContentLevel.L2) {
     return { action: 'drop', reason: 'L2 collection is not implemented' };
   }
-  const allowed = allowlist(event, { names: level === ContentLevel.L1, knownNames });
+  const scope = isReadonlySet(known)
+    ? { names: level === ContentLevel.L1, knownNames: known }
+    : {
+        names: level === ContentLevel.L1,
+        knownNames: known.names ?? EMPTY_SET,
+        knownTools: known.tools ?? EMPTY_SET,
+        knownMcpServers: known.mcpServers ?? EMPTY_SET,
+      };
+  const allowed = allowlist(event, scope);
   if (!allowed.ok) return { action: 'drop', reason: allowed.reason };
   const found = findContent(allowed.event).filter(
     (hit) => !listed(FIELD_ALLOWLIST[event.event_type][level], hit),
