@@ -1,10 +1,17 @@
 # Ingest load test
 
-`pnpm test:load` sends synthetic collector traffic at peak fleet rate to
-ingest and fails when it misses a budget. Today the target is
-`services/ingest-mock` in the compose stack, which keeps events in memory
-until BE-1. Nobody owns performance in the tickets, so this is the baseline
-to compare against when BE-1 lands Postgres storage.
+Two tools, for two questions:
+
+- `pnpm test:load` sends synthetic collector traffic at peak fleet rate to
+  ingest and fails when it misses a budget. It answers "does the fleet's
+  morning burst get through, stored exactly once?"
+- `pnpm --filter @fwcoach/ingest-mock bench` is BE-1's acceptance check: 20
+  devices sending 500-event batches back to back, measured with autocannon.
+  It answers "how fast is one big batch acknowledged under concurrency?"
+  See [The 500-event bench](#the-500-event-bench).
+
+The target is `services/ingest-mock` in the compose stack, storing in
+Postgres.
 
 ## Run it
 
@@ -22,14 +29,14 @@ POSTGRES_PORT=55432 API_PORT=18080 INGEST_PORT=14318 docker compose up -d --buil
 INGEST_PORT=14318 pnpm test:load
 ```
 
-| Variable                | Default                 | What                                             |
-| ----------------------- | ----------------------- | ------------------------------------------------ |
-| `INGEST_URL`            | `http://localhost:4318` | Ingest base URL, same variable as the e2e suite  |
-| `INGEST_PORT`           | 4318                    | Used to build the URL when `INGEST_URL` is unset |
-| `LOAD_DURATION_SECONDS` | `durationSeconds` (60)  | Shorter runs while iterating                     |
-| `LOAD_COUNT_CHECK`      | `compose-logs`          | `none` skips the stored-once check               |
-| `LOAD_OUT_DIR`          | `load-results`          | Where `summary.json` goes                        |
-| `LOAD_SEED`             | 1                       | Same seed, same mix of sizes and replays         |
+| Variable                | Default                                                      | What                                             |
+| ----------------------- | ------------------------------------------------------------ | ------------------------------------------------ |
+| `INGEST_URL`            | `http://localhost:4318`                                      | Ingest base URL, same variable as the e2e suite  |
+| `INGEST_PORT`           | 4318                                                         | Used to build the URL when `INGEST_URL` is unset |
+| `LOAD_DURATION_SECONDS` | `durationSeconds` (60)                                       | Shorter runs while iterating                     |
+| `LOAD_COUNT_CHECK`      | `postgres` if `APP_DATABASE_URL` is set, else `compose-logs` | `none` skips the stored-once check               |
+| `LOAD_OUT_DIR`          | `load-results`                                               | Where `summary.json` goes                        |
+| `LOAD_SEED`             | 1                                                            | Same seed, same mix of sizes and replays         |
 
 CI runs it in `.github/workflows/load.yml`, weekly and on demand from the
 Actions tab. It is not a required check. The results are the `load-results`
@@ -56,8 +63,9 @@ as a normal day: it models the burst after a night offline, when every
 buffer is full. `flushOnce` skips the upload when the buffer is empty, so a
 quiet device sends nothing. Events
 are the v2 fixtures in `packages/contracts/fixtures` under fresh `eventId()`
-IDs per run. Each device gets its own bearer token, the way the e2e suite
-authenticates. Requests go out on a fixed schedule rather than waiting for
+IDs per run. Every device registers through `/v1/devices/register` first,
+with a registration credential new to the run, and uploads with the
+credential it gets back, as a collector does. Requests go out on a fixed schedule rather than waiting for
 the previous answer, so a slow server shows up as latency, not as a lower
 request rate. At most 64 are open at once.
 
@@ -74,11 +82,12 @@ numbers in `load.config.json` and the table above in the same PR.
 | Bad records            | exact  | A batch with one bad record not answered with `rejectedLogRecords: 1` |
 | Stored once            | exact  | Stored, duplicate and rejected counts differ from what was sent       |
 
-The stored-once check sums the `batch stored` lines ingest-mock logs, read
-with `docker compose logs`. That is the only view of its in-memory store.
-Against a target whose logs you cannot read, set `LOAD_COUNT_CHECK=none`.
-`TODO(BE-1)` in `scripts/load/main.ts` marks where it should count
-`app.ingest_msg` and `app.event` rows instead.
+The stored-once check counts the run's devices' rows in Postgres: stored is
+`count(*)` on `app.event`, so a replay stored twice fails it, and duplicates
+and rejections come from `app.ingest_batch`. Every device is new per run, so
+no earlier run's rows are counted. Without `APP_DATABASE_URL` it sums the
+`batch stored` lines ingest-mock logs, read with `docker compose logs`.
+Against a target you can see neither of, set `LOAD_COUNT_CHECK=none`.
 
 ## Read the results
 
@@ -100,3 +109,30 @@ achieved rate and `maxScheduleLagMs`.
 Measured on a MacBook against the compose stack, seed 1, 60 s: 2,000
 requests at 33.3 req/s, p50 4.8 ms, p95 22.2 ms, p99 49.7 ms, max 163.6 ms,
 no failures, 138,550 stored, 4,989 duplicates, 18 rejected, all matching.
+
+## The 500-event bench
+
+BE-1's acceptance criterion: a 500-event batch is acknowledged in under 200
+ms p95 on a laptop Postgres, with autocannon at 20 concurrent devices. Each
+connection is one registered device. By default it sends its next batch as
+soon as the last one is answered, which is far beyond a real device's rate,
+so start ingest-mock with the rate limit out of the way:
+
+```sh
+INGEST_RATE_PER_MINUTE=1000000 INGEST_RATE_BURST=1000000 pnpm --filter @fwcoach/ingest-mock dev
+pnpm --filter @fwcoach/ingest-mock bench
+```
+
+| Variable                 | Default | What                                                    |
+| ------------------------ | ------- | ------------------------------------------------------- |
+| `BENCH_DEVICES`          | 20      | Concurrent devices, one connection each                 |
+| `BENCH_BATCH_SIZE`       | 500     | Events per batch                                        |
+| `BENCH_DURATION_SECONDS` | 30      |                                                         |
+| `BENCH_RATE`             | unset   | Batches a second across all devices. Unset: closed loop |
+| `BENCH_P95_BUDGET_MS`    | 200     | Exits 1 at or over it, or on any answer but a clean 200 |
+
+autocannon reports p97.5 but not p95, so the bench records every response
+time itself. Closed loop, the latency is mostly queueing: 20 batches wait
+behind each other, so p95 is about 20 divided by throughput. It measures
+the machine as much as the code. Run it on a laptop with a few cores free,
+and report the core count with the numbers.

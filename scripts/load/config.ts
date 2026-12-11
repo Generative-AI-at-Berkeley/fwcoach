@@ -10,7 +10,12 @@ import { z } from 'zod';
 
 /** How the run proves replays were stored once. */
 export const CountCheck = {
-  /** Sum the `batch stored` lines ingest-mock logs. Works while BE-1 keeps events in memory. */
+  /**
+   * Count this run's rows: app.event for stored, app.ingest_batch for
+   * duplicates and rejections. The default when APP_DATABASE_URL is set.
+   */
+  Postgres: 'postgres',
+  /** Sum the `batch stored` lines ingest-mock logs, read with docker compose logs. */
   ComposeLogs: 'compose-logs',
   /** HTTP answers only. For a target whose storage we cannot see. */
   None: 'none',
@@ -59,7 +64,9 @@ export const LoadConfig = LoadFile.extend({
   ingestUrl: z.url(),
   /** Overrides profile.durationSeconds for a quick local run. */
   durationSeconds: z.coerce.number().int().min(1).optional(),
-  countCheck: z.enum([CountCheck.ComposeLogs, CountCheck.None]).default(CountCheck.ComposeLogs),
+  countCheck: z.enum([CountCheck.Postgres, CountCheck.ComposeLogs, CountCheck.None]),
+  /** Service user, for the postgres count check. */
+  databaseUrl: z.string().startsWith('postgres').optional(),
   outDir: z.string().min(1).default('load-results'),
   /** Same seed, same mix of batch sizes, replays and invalid records. */
   seed: z.coerce.number().int().default(1),
@@ -74,7 +81,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadConfig {
     ...(file as object),
     ingestUrl: env['INGEST_URL'] ?? `http://localhost:${env['INGEST_PORT'] ?? '4318'}`,
     durationSeconds: env['LOAD_DURATION_SECONDS'],
-    countCheck: env['LOAD_COUNT_CHECK'],
+    countCheck:
+      env['LOAD_COUNT_CHECK'] ??
+      (env['APP_DATABASE_URL'] ? CountCheck.Postgres : CountCheck.ComposeLogs),
+    databaseUrl: env['APP_DATABASE_URL'],
     outDir: env['LOAD_OUT_DIR'],
     seed: env['LOAD_SEED'],
   });

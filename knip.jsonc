@@ -10,6 +10,10 @@
     "services/*": {
       "project": ["src/**/*.ts"],
     },
+    "services/ingest-mock": {
+      "entry": ["bench/ingest.bench.ts"],
+      "project": ["src/**/*.ts", "bench/**/*.ts"],
+    },
     "apps/dashboard": {
       "project": ["src/**/*.{ts,tsx}", "test/**/*.ts", "scripts/**/*.mjs"],
     },
