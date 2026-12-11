@@ -88,17 +88,18 @@ write. The defaults allow a flush every 5 minutes with room for retries and a
 backlog after time offline. Ask Freshworks for the real numbers before
 production.
 
-| Situation                     | Receiver                                                                                              | Collector                                          |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Same `msg_id` twice           | Store once, answer 200                                                                                | Retries reuse IDs, so this is the normal case      |
-| Some records invalid          | 200 with `partialSuccess`, keep the rest                                                              | Ack all, log rejected IDs, never resend them as-is |
-| Event over the size limit     | Reject the record, reason `too_large` (`bytesValue` over 64 KiB by default)                           | Replace it with `event_rejected` before sending    |
-| Too many requests             | 429 with `Retry-After` in seconds, nothing stored (per device: burst 20, then 6 a minute, by default) | Keep the batch, wait at least that long, jitter    |
-| Event store down              | 503 with `Retry-After`, nothing stored                                                                | Keep the batch, wait at least that long, jitter    |
-| `occurred_at` out of range    | Record rejected, reason `out_of_window` (13 months back to 1 day ahead)                               | Drop it. Check the device clock                    |
-| 5xx or network error          | n/a                                                                                                   | Keep the batch, exponential backoff with jitter    |
-| Unknown or expired credential | 401, nothing stored. A rotated-away credential still works during the overlap                         | Refresh the credential once, then stop and report  |
-| Buffer full on the device     | n/a                                                                                                   | Evict oldest, count evictions in daemon_heartbeat  |
+| Situation                                            | Receiver                                                                                              | Collector                                                                                              |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Same `msg_id` twice                                  | Store once, answer 200                                                                                | Retries reuse IDs, so this is the normal case                                                          |
+| Some records invalid                                 | 200 with `partialSuccess`, keep the rest                                                              | Ack all, log rejected IDs, never resend them as-is                                                     |
+| Event over the size limit                            | Reject the record, reason `too_large` (`bytesValue` over 64 KiB by default)                           | Replace it with `event_rejected` before sending                                                        |
+| Too many requests                                    | 429 with `Retry-After` in seconds, nothing stored (per device: burst 20, then 6 a minute, by default) | Keep the batch, wait at least that long, jitter                                                        |
+| Event store down                                     | 503 with `Retry-After`, nothing stored                                                                | Keep the batch, wait at least that long, jitter                                                        |
+| `occurred_at` out of range                           | Record rejected, reason `out_of_window` (13 months back to 1 day ahead)                               | Drop it. Check the device clock                                                                        |
+| 408, 5xx, network error, or 4xx not listed elsewhere | n/a                                                                                                   | Keep the batch, exponential backoff with jitter                                                        |
+| 400 or 422                                           | n/a                                                                                                   | Ack the batch and log it. The server records what it refused                                           |
+| Unknown or expired credential                        | 401, nothing stored. A rotated-away credential still works during the overlap                         | Rotate the credential, else register again (at most once a day); keep the batch and retry with backoff |
+| Buffer full on the device                            | n/a                                                                                                   | Evict oldest, count evictions in daemon_heartbeat                                                      |
 
 ## Open questions for Freshworks
 
