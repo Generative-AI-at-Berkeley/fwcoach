@@ -98,7 +98,7 @@ production.
 | `occurred_at` out of range                           | Record rejected, reason `out_of_window` (13 months back to 1 day ahead)                               | Drop it. Check the device clock                                                                        |
 | 408, 5xx, network error, or 4xx not listed elsewhere | n/a                                                                                                   | Keep the batch, exponential backoff with jitter                                                        |
 | 400 or 422                                           | n/a                                                                                                   | Ack the batch and log it. The server records what it refused                                           |
-| 401                                                  | n/a                                                                                                   | Rotate the credential, else register again (at most once a day); keep the batch and retry with backoff |
+| Unknown or expired credential                        | 401, nothing stored. A rotated-away credential still works during the overlap                         | Rotate the credential, else register again (at most once a day); keep the batch and retry with backoff |
 | Buffer full on the device                            | n/a                                                                                                   | Evict oldest, count evictions in daemon_heartbeat                                                      |
 
 ## Open questions for Freshworks

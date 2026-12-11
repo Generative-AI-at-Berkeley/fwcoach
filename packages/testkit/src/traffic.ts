@@ -6,7 +6,10 @@ import type { SyntheticPerson } from './org.js';
 export interface DeviceTraffic {
   employeeId: string;
   deviceId: string;
-  /** Bearer token ingest-mock maps to this device and engineer. */
+  /**
+   * The device's registration credential. The demo registers with it through
+   * ingest-mock's device flow and uploads with the credential it gets back.
+   */
   token: string;
   events: TelemetryEvent[];
 }

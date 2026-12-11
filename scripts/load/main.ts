@@ -11,6 +11,8 @@ import { createHistogram, type RecordableHistogram } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
+  DEVICE_REGISTER_PATH,
+  DeviceRegistration,
   encodeBatch,
   eventId,
   OTLP_LOGS_PATH,
@@ -98,8 +100,42 @@ function pickSize(config: LoadConfig, random: () => number): number {
   return config.profile.batchSizes.at(-1)?.max ?? 1;
 }
 
-/** Bearer tokens the way the e2e suite sends them. TODO(BE-1): real device credentials from the device flow. */
-const token = (runId: string, device: number) => `Bearer load_${runId}_${String(device)}`;
+/**
+ * Registers every synthetic device through the mock's device flow, as a
+ * collector does on first run, and returns each one's upload credential.
+ * Each device's registration credential is new per run, so every run gets
+ * fresh devices.
+ */
+async function registerDevices(
+  pool: Pool,
+  runId: string,
+  devices: number,
+  concurrency: number,
+): Promise<string[]> {
+  const credentials: string[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < devices) {
+      const device = next++;
+      const res = await pool.request({
+        method: 'POST',
+        path: DEVICE_REGISTER_PATH,
+        headers: {
+          authorization: `Bearer load-registration-${runId}-${String(device)}`,
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      });
+      const body = await res.body.text();
+      if (res.statusCode !== 200) {
+        throw new Error(`Registering device ${String(device)} answered ${String(res.statusCode)}.`);
+      }
+      credentials[device] = DeviceRegistration.parse(JSON.parse(body)).credential;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, devices) }, worker));
+  return credentials;
+}
 
 function check(planned: Planned, status: number, body: string): Outcome {
   if (status !== 200) return { ok: false, detail: `HTTP ${String(status)}` };
@@ -143,11 +179,23 @@ async function main(): Promise<void> {
     return { status: res.statusCode, body: await res.body.text() };
   };
 
+  let credentials: string[];
+  try {
+    credentials = await registerDevices(pool, runId, profile.devices, profile.maxInFlight);
+  } catch (error) {
+    throw new Error(
+      `Could not register devices at ${url.origin}: ${error instanceof Error ? error.message : String(error)} Start ingest with docker compose up -d --wait, or set INGEST_URL.`,
+      { cause: error },
+    );
+  }
+  const token = (device: number) => `Bearer ${credentials[device] ?? ''}`;
+  say(`  registered ${String(profile.devices)} devices through ${DEVICE_REGISTER_PATH}`);
+
   // Before the preflight, so the log count window opens before any of our requests.
   const startedAt = new Date();
-  // An empty batch is valid OTLP, so this works against the real pipeline too.
+  // An empty batch is valid OTLP.
   const preflight = await send(
-    token(runId, 0),
+    token(0),
     JSON.stringify(encodeBatch([], { agentVersion: AGENT_VERSION })),
   ).catch((error: unknown) => ({ status: 0, body: String(error) }));
   if (preflight.status !== 200) {
@@ -199,7 +247,7 @@ async function main(): Promise<void> {
     const started = process.hrtime.bigint();
     let outcome: Outcome;
     try {
-      const res = await send(token(runId, planned.device), planned.body);
+      const res = await send(token(planned.device), planned.body);
       outcome = check(planned, res.status, res.body);
     } catch (error) {
       outcome = { ok: false, detail: error instanceof Error ? error.message : String(error) };

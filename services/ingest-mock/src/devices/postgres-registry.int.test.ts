@@ -118,4 +118,50 @@ describe.runIf(url)('PostgresDeviceRegistry', () => {
       Date.now() + policy.overlapSeconds * 1000,
     );
   });
+
+  it('authenticates a live credential to its device and engineer', async () => {
+    const { deviceId, credential } = await register();
+    await pool.query("update app.device set engineer_id = 'E-REG-1' where device_id = $1", [
+      deviceId,
+    ]);
+    expect(await registry.authenticate(credential.sha256, now())).toEqual({
+      deviceId,
+      engineerId: 'E-REG-1',
+    });
+    expect(await registry.authenticate(sha256('never-issued'), now())).toBeNull();
+    const afterExpiry = new Date(credential.expiresAt.getTime() + 1000);
+    expect(await registry.authenticate(credential.sha256, afterExpiry)).toBeNull();
+  });
+
+  it('authenticates a rotated-away credential until the overlap ends', async () => {
+    const { deviceId, credential } = await register();
+    const at = now();
+    await registry.rotate(credential.sha256, at);
+    const inside = new Date(at.getTime() + (policy.overlapSeconds - 1) * 1000);
+    const after = new Date(at.getTime() + policy.overlapSeconds * 1000);
+    expect((await registry.authenticate(credential.sha256, inside))?.deviceId).toBe(deviceId);
+    expect(await registry.authenticate(credential.sha256, after)).toBeNull();
+  });
+
+  it('moves last_seen_at forward, at most once a minute', async () => {
+    const { deviceId, credential } = await register();
+    await pool.query(
+      `update app.device set first_seen_at = now() - interval '1 day',
+         last_seen_at = now() - interval '1 hour' where device_id = $1`,
+      [deviceId],
+    );
+    const lastSeen = async () =>
+      (
+        await pool.query<{ last_seen_at: Date }>(
+          'select last_seen_at from app.device where device_id = $1',
+          [deviceId],
+        )
+      ).rows[0]?.last_seen_at;
+
+    const at = now();
+    await registry.authenticate(credential.sha256, at);
+    expect(await lastSeen()).toEqual(at);
+    await registry.authenticate(credential.sha256, new Date(at.getTime() + 30_000));
+    expect(await lastSeen()).toEqual(at);
+  });
 });

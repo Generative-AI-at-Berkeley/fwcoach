@@ -29,8 +29,8 @@ const CLAIM = `
 
 const INSERT_EVENTS = `
   insert into app.event
-    (msg_id, occurred_at, device_id, batch_id, harness, event_type, session_id, payload)
-  select m, o, $1, $2, h, t, s, p
+    (msg_id, occurred_at, device_id, engineer_id, batch_id, harness, event_type, session_id, payload)
+  select m, o, $1, $9, $2, h, t, s, p
   from unnest($3::uuid[], $4::timestamptz[], $5::text[], $6::text[], $7::text[], $8::jsonb[])
     as rows (m, o, h, t, s, p)`;
 
@@ -55,8 +55,8 @@ const INSERT_BATCH = `
  * once per msg_id, claiming each in `app.ingest_msg` first (docs/data-model.md
  * says why the key lives there); one `app.ingest_rejection` row per record the
  * app turned away; and one `app.ingest_batch` row with the counts. Every event
- * carries its batch_id. TODO(BE-1): set engineer_id from the device credential
- * once the device flow lands.
+ * carries its batch_id, and the engineer_id of the device that sent it,
+ * resolved from the device credential, never read from the payload.
  */
 export class PostgresEventStore implements EventStore {
   readonly kind = StoreKind.Postgres;
@@ -123,6 +123,7 @@ export class PostgresEventStore implements EventStore {
             rows.map((m) => m.payload.event_type),
             rows.map((m) => m.payload.session.session_id),
             rows.map((m) => JSON.stringify(m.payload)),
+            upload.engineerId ?? null,
           ]);
         }
         if (rejections.length > 0) await insertRejections(client, batchId, deviceId, rejections);

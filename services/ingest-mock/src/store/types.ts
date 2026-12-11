@@ -31,6 +31,8 @@ export interface UploadInfo {
   rejections: readonly Rejection[];
   agentVersion?: string | undefined;
   requestId?: string | undefined;
+  /** From the device the credential belongs to, never the payload. Null until directory data maps it. */
+  engineerId?: string | null | undefined;
 }
 
 /**

@@ -12,7 +12,12 @@
  */
 import { spawnSync } from 'node:child_process';
 
-import { encodeBatch, OTLP_LOGS_PATH } from '@fwcoach/contracts';
+import {
+  DEVICE_REGISTER_PATH,
+  DeviceRegistration,
+  encodeBatch,
+  OTLP_LOGS_PATH,
+} from '@fwcoach/contracts';
 import {
   generateDay,
   generateOrg,
@@ -157,13 +162,26 @@ async function replayTraffic(
     return;
   }
 
-  const url = `http://localhost:${config.ingestPort}${OTLP_LOGS_PATH}`;
+  const base = `http://localhost:${config.ingestPort}`;
   let sent = 0;
   let rejected = 0;
   for (const device of devices) {
-    const response = await fetch(url, {
+    // Register as the collector does on first run, then upload with the
+    // credential that comes back.
+    const registration = await fetch(`${base}${DEVICE_REGISTER_PATH}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${device.token}`, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    if (!registration.ok) {
+      fail(
+        `ingest-mock answered ${registration.status} to a device registration. Check docker compose -p ${PROJECT} logs ingest-mock.`,
+      );
+    }
+    const { credential } = DeviceRegistration.parse(await registration.json());
+    const response = await fetch(`${base}${OTLP_LOGS_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
       body: JSON.stringify(encodeBatch(device.events, { agentVersion: AGENT_VERSION })),
     });
     if (!response.ok) {

@@ -34,6 +34,7 @@ const app = buildApp({
   metrics,
   timeouts: config.timeouts,
   limits: config.limits,
+  devTokens: config.devTokens,
 });
 const metricsApp = buildMetricsApp(metrics.registry);
 

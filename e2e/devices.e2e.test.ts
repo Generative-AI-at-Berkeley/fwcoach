@@ -5,6 +5,7 @@ import {
   DEVICE_REGISTER_PATH,
   DeviceCredentialRotation,
   DeviceRegistration,
+  OTLP_LOGS_PATH,
 } from '@fwcoach/contracts';
 import pg from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -51,8 +52,10 @@ describe('device flow', () => {
     DeviceCredentialRotation.parse(await rotated.json());
   });
 
-  it('answers 401 to rotate with a credential it never issued', async () => {
-    expect((await call(DEVICE_CREDENTIAL_PATH, `never-issued-${randomUUID()}`)).status).toBe(401);
+  it('answers 401 to rotate or upload with a credential it never issued', async () => {
+    const unknown = `never-issued-${randomUUID()}`;
+    expect((await call(DEVICE_CREDENTIAL_PATH, unknown)).status).toBe(401);
+    expect((await call(OTLP_LOGS_PATH, unknown)).status).toBe(401);
   });
 
   describe.runIf(stored)('in Postgres', () => {
