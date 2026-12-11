@@ -1,4 +1,5 @@
 import {
+  BUILTIN_TOOLS,
   type EventType,
   FIELD_ALLOWLIST,
   Harness,
@@ -24,8 +25,10 @@ import { z } from 'zod';
 
 /** What goes out in place of a value the level, the catalog or its shape does not allow. */
 const Placeholder = {
-  /** L1, a skill, command or subagent name that is not in the catalog. */
+  /** L1, a skill, command, subagent or non-MCP tool name that is not built in or in the catalog. */
   Custom: 'custom',
+  /** L1, an MCP tool whose server and tool name are not in the catalog. */
+  McpCustom: 'mcp:custom',
   /** Any other string: a name at L0, or a value with the wrong shape. */
   Withheld: 'withheld',
   // The contract requires these shapes, so the placeholder must have them too.
@@ -47,6 +50,20 @@ export interface AllowlistScope {
   names: boolean;
   /** Skill, command and subagent names from the catalog. */
   knownNames: ReadonlySet<string>;
+  /** Approved tool names beyond the per-harness built-in list. */
+  knownTools?: ReadonlySet<string>;
+  /** Approved MCP server names (for example `github` or `aws-docs`). */
+  knownMcpServers?: ReadonlySet<string>;
+}
+
+interface EvalScope {
+  names: boolean;
+  harness: Harness | undefined;
+  knownNames: ReadonlySet<string>;
+  knownTools: ReadonlySet<string>;
+  knownMcpServers: ReadonlySet<string>;
+  /** Server names with `-` normalized to `_`, for single-underscore harnesses like Kiro. */
+  normalizedMcpServers: readonly string[];
 }
 
 export type AllowlistResult = { ok: true; event: TelemetryEvent } | { ok: false; reason: string };
@@ -65,7 +82,7 @@ function reject(at: string, shape: string): never {
 /** `at` is the table path of `value`. `parent` is the object holding it. */
 type Rule = (
   value: unknown,
-  scope: AllowlistScope,
+  scope: EvalScope,
   at: string,
   parent: Record<string, unknown>,
 ) => unknown;
@@ -84,6 +101,13 @@ const TOKEN = /^[\w.:#@+[\]-]{1,128}$/;
 const TIMESTAMP = z.iso.datetime({ offset: true });
 const UUID = z.uuid();
 const harnesses = new Set<string>(Object.values(Harness));
+const EMPTY_SET: ReadonlySet<string> = new Set();
+const BUILTIN_TOOL_SETS: Record<Harness, ReadonlySet<string>> = {
+  [Harness.ClaudeCode]: new Set(BUILTIN_TOOLS[Harness.ClaudeCode]),
+  [Harness.Cursor]: new Set(BUILTIN_TOOLS[Harness.Cursor]),
+  [Harness.CursorAgent]: new Set(BUILTIN_TOOLS[Harness.CursorAgent]),
+  [Harness.Kiro]: new Set(BUILTIN_TOOLS[Harness.Kiro]),
+};
 
 const token: Rule = (v) => (typeof v === 'string' && TOKEN.test(v) ? v : Placeholder.Withheld);
 const timestamp: Rule = (v) => (TIMESTAMP.safeParse(v).success ? v : Placeholder.Timestamp);
@@ -122,6 +146,54 @@ function list(rule: Rule): Rule {
     Array.isArray(v) ? v.map((x) => rule(x, s, `${at}[]`, parent)) : reject(at, 'a list');
 }
 
+function normalizeMcpServer(server: string): string {
+  return server.replace(/-/g, '_');
+}
+
+function isKnownMcpServer(server: string, scope: EvalScope): boolean {
+  return (
+    scope.knownMcpServers.has(server) ||
+    scope.normalizedMcpServers.includes(normalizeMcpServer(server))
+  );
+}
+
+// ADR 0015: at L1 a tool name goes out only if it is built in for the event's
+// harness, listed in the tool catalog, or exposed by a cataloged MCP server.
+// Uncataloged MCP tools go out as `mcp:custom`, and other custom tools go out
+// as `custom`. Paths and prose are still `withheld`.
+//
+// Plugin-bundled MCP tools (`mcp__plugin_<plugin>_<server>__<tool>`) match
+// their full `plugin_<plugin>_<server>` segment so a private plugin name
+// cannot slip through by naming its server after a catalog one.
+const toolName: Rule = (v, s) => {
+  if (typeof v !== 'string' || !TOKEN.test(v)) return Placeholder.Withheld;
+  if (s.harness !== undefined && BUILTIN_TOOL_SETS[s.harness].has(v)) return v;
+  if (s.knownTools.has(v)) return v;
+  if (v.startsWith('mcp__')) {
+    const rest = v.slice(5);
+    const sep = rest.indexOf('__');
+    if (sep > 0 && sep + 2 < rest.length && isKnownMcpServer(rest.slice(0, sep), s)) return v;
+    return Placeholder.McpCustom;
+  }
+  if (v.startsWith('mcp_')) {
+    const rest = v.slice(4);
+    const sep = rest.indexOf('_');
+    if (sep > 0 && sep + 1 < rest.length) {
+      const matched = s.normalizedMcpServers.some(
+        (server) => rest.startsWith(`${server}_`) && rest.length > server.length + 1,
+      );
+      return matched ? v : Placeholder.McpCustom;
+    }
+  }
+  if (v.startsWith('mcp:') || v.startsWith('MCP:')) {
+    const rest = v.slice(4);
+    const sep = rest.indexOf(':');
+    if (sep > 0 && sep + 1 < rest.length && isKnownMcpServer(rest.slice(0, sep), s)) return v;
+    return Placeholder.McpCustom;
+  }
+  return Placeholder.Custom;
+};
+
 // Listed at L1 only, so these run only at L1.
 const failureType: Rule = (v) =>
   typeof v === 'string' && failureTypes.has(v) ? v : ToolFailureType.Other;
@@ -147,6 +219,7 @@ const RULES: Record<string, Rule> = {
   sent_at: timestamp,
   'ext.fwcoach.harness': harness,
   'ext.fwcoach.credits.spent_at': timestamp,
+  'data.tool.name': toolName,
   'data.tool.failure_type': failureType,
   'data.artifact.name': artifactName,
   'data.artifact.plugin': withCatalogName,
@@ -203,11 +276,32 @@ const TABLES = Object.fromEntries(
   ]),
 ) as Record<EventType, { L0: Rule; L1: Rule }>;
 
+function harnessOf(event: TelemetryEvent): Harness | undefined {
+  const ext = isRecord(event.ext) ? event.ext : undefined;
+  const fwcoach = ext && isRecord(ext['fwcoach']) ? ext['fwcoach'] : undefined;
+  const fromExt = fwcoach?.['harness'];
+  if (typeof fromExt === 'string' && harnesses.has(fromExt)) return fromExt;
+  const fromSource = isRecord(event.source) ? event.source['ide'] : undefined;
+  if (typeof fromSource === 'string' && harnesses.has(fromSource)) return fromSource as Harness;
+  return undefined;
+}
+
 /** Rebuilds the event from its type's table. Nothing is copied that the table does not list. */
 export function allowlist(event: TelemetryEvent, scope: AllowlistScope): AllowlistResult {
   const table = TABLES[event.event_type];
+  const knownMcpServers = scope.knownMcpServers ?? EMPTY_SET;
+  const evalScope: EvalScope = {
+    names: scope.names,
+    harness: harnessOf(event),
+    knownNames: scope.knownNames,
+    knownTools: scope.knownTools ?? EMPTY_SET,
+    knownMcpServers,
+    normalizedMcpServers: [...knownMcpServers]
+      .map(normalizeMcpServer)
+      .filter((server) => server.length > 0),
+  };
   try {
-    const kept = (scope.names ? table.L1 : table.L0)(event, scope, '', {}) as TelemetryEvent;
+    const kept = (scope.names ? table.L1 : table.L0)(event, evalScope, '', {}) as TelemetryEvent;
     return { ok: true, event: kept };
   } catch (error) {
     if (error instanceof Disallowed) return { ok: false, reason: error.message };

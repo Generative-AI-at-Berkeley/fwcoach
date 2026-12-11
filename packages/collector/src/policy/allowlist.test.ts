@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Observation } from '../adapters/types.js';
 import { normalize } from '../normalize/normalizer.js';
-import { applyPolicy, type ContentLevel } from './content-level.js';
+import { applyPolicy, type ContentLevel, type KnownCatalog } from './content-level.js';
 
 const require = createRequire(import.meta.url);
 
@@ -15,8 +15,12 @@ function fixture(name: string): TelemetryEvent {
   return TelemetryEvent.parse(JSON.parse(readFileSync(path, 'utf8')));
 }
 
-function sent(event: TelemetryEvent, level: ContentLevel, knownNames?: ReadonlySet<string>) {
-  const result = applyPolicy(event, level, knownNames);
+function sent(
+  event: TelemetryEvent,
+  level: ContentLevel,
+  known?: ReadonlySet<string> | KnownCatalog,
+) {
+  const result = applyPolicy(event, level, known);
   if (result.action !== 'send') throw new Error(`expected send, got drop: ${result.reason}`);
   return result.event;
 }
@@ -230,7 +234,11 @@ describe('applyPolicy allowlist (ADR 0015)', () => {
 
   it('leaves a missing failure type out rather than calling it other', () => {
     const event = fixture('tool_failed');
-    const bare = { ...event, data: { tool: { name: 'Bash' } } } as TelemetryEvent;
+    const bare = {
+      ...event,
+      source: { ...event.source, ide: Harness.ClaudeCode },
+      data: { tool: { name: 'Bash' } },
+    } as TelemetryEvent;
     expect(sent(bare, 'L1').data).toEqual({ tool: { name: 'Bash' } });
   });
 
@@ -264,6 +272,145 @@ describe('applyPolicy allowlist (ADR 0015)', () => {
   it('removes pdlc keys and data for the pdlc types until they have tables', () => {
     const out = sent(pdlcStage(), 'L1');
     expect([out.pdlc, out.data]).toEqual([{ active: true }, {}]);
+  });
+});
+
+function toolEvent(harness: Harness, toolName: string): TelemetryEvent {
+  const base = fixture('tool_failed');
+  const ide = harness === Harness.CursorAgent ? Harness.Cursor : harness;
+  const ext = harness === Harness.CursorAgent ? { fwcoach: { harness } } : {};
+  return {
+    ...base,
+    source: { ...base.source, ide },
+    data: { tool: { name: toolName } },
+    ext,
+  } as TelemetryEvent;
+}
+
+describe('applyPolicy tool names and MCP (ADR 0015)', () => {
+  it.each([
+    [Harness.ClaudeCode, 'Bash', 'Bash'],
+    [Harness.Cursor, 'Shell', 'Shell'],
+    [Harness.Cursor, 'mcp_call', 'mcp_call'],
+    [Harness.CursorAgent, 'Bash', 'Bash'],
+    [Harness.Kiro, 'execute_bash', 'execute_bash'],
+    [Harness.Kiro, 'readFile', 'readFile'],
+  ] as const)('allows built-in tool %s -> %s at L1', (harness, name, expected) => {
+    expect(sent(toolEvent(harness, name), 'L1').data).toEqual({ tool: { name: expected } });
+  });
+
+  it.each([
+    [Harness.ClaudeCode, 'execute_bash'],
+    [Harness.ClaudeCode, 'mcp_call'],
+    [Harness.Cursor, 'Bash'],
+    [Harness.Kiro, 'Shell'],
+  ] as const)(
+    'replaces a tool built into another harness (%s: %s) with custom',
+    (harness, name) => {
+      expect(sent(toolEvent(harness, name), 'L1').data).toEqual({ tool: { name: 'custom' } });
+    },
+  );
+
+  it.each(['secret_plan.md', 'project_falcon_tool'])(
+    'replaces custom tool %s with custom at L1 and withheld at L0',
+    (name) => {
+      const event = toolEvent(Harness.ClaudeCode, name);
+      expect(sent(event, 'L1').data).toEqual({ tool: { name: 'custom' } });
+      expect(sent(event, 'L0').data).toEqual({ tool: { name: 'withheld' } });
+    },
+  );
+
+  it('allows a catalog tool at L1 and withholds it at L0', () => {
+    const event = toolEvent(Harness.ClaudeCode, 'internal_linter');
+    const known: KnownCatalog = { tools: new Set(['internal_linter']) };
+    expect(sent(event, 'L1', known).data).toEqual({ tool: { name: 'internal_linter' } });
+    expect(sent(event, 'L0', known).data).toEqual({ tool: { name: 'withheld' } });
+  });
+
+  it.each([
+    [Harness.ClaudeCode, 'mcp__secret_merger__query'],
+    [Harness.ClaudeCode, 'mcp__secret_project'],
+    [Harness.ClaudeCode, 'mcp__secret_project__'],
+    [Harness.ClaudeCode, 'mcp____tool'],
+    [Harness.Kiro, 'mcp_secret_project_query'],
+    [Harness.Cursor, 'mcp_secret_project_query'],
+    [Harness.Cursor, 'mcp:secret_project:query'],
+    [Harness.Cursor, 'MCP:secret_tool'],
+  ] as const)('sends uncataloged MCP tool (%s: %s) as mcp:custom at L1', (harness, name) => {
+    const event = toolEvent(harness, name);
+    expect(sent(event, 'L1').data).toEqual({ tool: { name: 'mcp:custom' } });
+    expect(sent(event, 'L0').data).toEqual({ tool: { name: 'withheld' } });
+  });
+
+  it.each([
+    [Harness.ClaudeCode, 'mcp__github__create_issue', ['github']],
+    [Harness.ClaudeCode, 'mcp__aws-docs__search', ['aws-docs']],
+    [Harness.ClaudeCode, 'mcp__aws_docs__search', ['aws-docs']],
+    [Harness.ClaudeCode, 'mcp__aws-docs__search', ['aws_docs']],
+    [Harness.ClaudeCode, 'mcp__plugin_freshworks_jira__get_issue', ['plugin_freshworks_jira']],
+    [Harness.Kiro, 'mcp_github_create_issue', ['github']],
+    [Harness.Kiro, 'mcp_aws_docs_search_documentation', ['aws-docs']],
+    [Harness.Cursor, 'mcp_github_create_issue', ['github']],
+    [Harness.Cursor, 'mcp:github:create_issue', ['github']],
+  ] as const)(
+    'allows MCP tool (%s: %s) when its server is in the catalog',
+    (harness, name, servers) => {
+      const event = toolEvent(harness, name);
+      const known: KnownCatalog = { mcpServers: new Set(servers) };
+      expect(sent(event, 'L1', known).data).toEqual({ tool: { name } });
+      expect(sent(event, 'L0', known).data).toEqual({ tool: { name: 'withheld' } });
+    },
+  );
+
+  it.each([
+    ['mcp__github_private__query', ['github']],
+    ['mcp__plugin_secret_github__query', ['github']],
+    ['mcp_github_', ['github']],
+  ] as const)(
+    'does not match a partial or plugin-wrapped MCP server name (%s)',
+    (name, servers) => {
+      const known: KnownCatalog = { mcpServers: new Set(servers) };
+      const out = sent(toolEvent(Harness.ClaudeCode, name), 'L1', known);
+      expect((out.data as { tool: { name: string } }).tool.name).not.toBe(name);
+      expect(JSON.stringify(out)).not.toContain('private');
+      expect(JSON.stringify(out)).not.toContain('secret');
+    },
+  );
+
+  it('allows one exact MCP tool via known.tools without opening the whole server', () => {
+    const known: KnownCatalog = { tools: new Set(['mcp__private_srv__safe_tool']) };
+    expect(
+      sent(toolEvent(Harness.ClaudeCode, 'mcp__private_srv__safe_tool'), 'L1', known).data,
+    ).toEqual({ tool: { name: 'mcp__private_srv__safe_tool' } });
+    expect(
+      sent(toolEvent(Harness.ClaudeCode, 'mcp__private_srv__other_tool'), 'L1', known).data,
+    ).toEqual({ tool: { name: 'mcp:custom' } });
+  });
+
+  it('withholds paths or prose inside a cataloged MCP server tool name', () => {
+    const known: KnownCatalog = { mcpServers: new Set(['github']) };
+    expect(
+      sent(toolEvent(Harness.ClaudeCode, 'mcp__github__/etc/passwd'), 'L1', known).data,
+    ).toEqual({ tool: { name: 'withheld' } });
+    expect(
+      sent(toolEvent(Harness.ClaudeCode, 'mcp__github__read secret memo'), 'L1', known).data,
+    ).toEqual({ tool: { name: 'withheld' } });
+  });
+
+  it('applies tool name rules to postToolUse and agent_invoked events', () => {
+    const post = fixture('postToolUse');
+    const customPost = {
+      ...post,
+      data: { ...post.data, tool: { duration_ms: 12, name: 'mcp__secret_db__query' } },
+    } as TelemetryEvent;
+    expect(sent(customPost, 'L1').data).toMatchObject({ tool: { name: 'mcp:custom' } });
+
+    const agent = fixture('agent_invoked');
+    const customAgent = {
+      ...agent,
+      data: { ...agent.data, tool: { name: 'secret_plan.md' } },
+    } as TelemetryEvent;
+    expect(sent(customAgent, 'L1').data).toMatchObject({ tool: { name: 'custom' } });
   });
 });
 
@@ -386,6 +533,7 @@ function fuzzCase(seed: number) {
 const PLACEHOLDERS = [
   'withheld',
   'custom',
+  'mcp:custom',
   'other',
   '1970-01-01T00:00:00.000Z',
   '00000000-0000-0000-0000-000000000000',
