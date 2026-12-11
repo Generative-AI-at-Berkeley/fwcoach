@@ -233,7 +233,8 @@ function isMissingPartition(err: unknown): boolean {
   );
 }
 
-function isUnavailable(err: unknown): boolean {
+/** Errors that mean "try again later", not "this request is wrong". Shared with the device registry. */
+export function isUnavailable(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   const code = (err as { code?: unknown }).code;
   if (typeof code === 'string' && (code.startsWith('08') || UNAVAILABLE_CODES.has(code))) {
