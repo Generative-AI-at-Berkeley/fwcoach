@@ -8,6 +8,7 @@ export * from './otlp.js';
 export * from './proposed.js';
 export { AgentInvokedData } from './events/agent-invoked.js';
 export {
+  BUILTIN_TOOLS,
   DATA_FIELDS,
   ENVELOPE_FIELDS,
   FIELD_ALLOWLIST,

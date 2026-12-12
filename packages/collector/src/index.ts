@@ -24,7 +24,7 @@ export { collectOnce, flushOnce, runDaemon, type CollectStats, type DaemonDeps }
 export { dryRun } from './dry-run.js';
 export { formatMessages, recordSent, SentLog } from './sent-log.js';
 export { normalize, type NormalizeContext } from './normalize/normalizer.js';
-export { applyPolicy, ContentLevel } from './policy/content-level.js';
+export { applyPolicy, ContentLevel, type KnownCatalog } from './policy/content-level.js';
 export type { CatalogEntry, CatalogProvider } from './skills/catalog.js';
 export type { InstalledSkill, SkillScanner } from './skills/inventory.js';
 export type { Uploader, UploadOutcome } from './upload/uploader.js';

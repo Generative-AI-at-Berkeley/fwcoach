@@ -12,16 +12,20 @@ decision on which named fields each level allows. Prompt text, response
 text, file paths and file contents are never sent at L0 or L1, and that is
 not reopened here.
 
-Names are where the risk is. A tool name like `Bash` says nothing about the
-work. A repo folder name or a custom skill name can name a confidential
-project.
+Names are where the risk is. A built-in tool name like `Bash` says nothing
+about the work. A repo folder name, a custom skill name, a custom tool name
+or a private MCP server name can name a confidential project or file.
 
 ## Decision
 
 - The default level is **L1**. `FWCOACH_CONTENT_LEVEL` can lower it to L0.
 - L0 sends counts, durations, timestamps, harness, model, tokens and credits.
 - L1 adds:
-  - **Tool names** (for example `Bash`, `Edit`).
+  - **Tool names**, only when the name is a built-in tool for that harness
+    (`BUILTIN_TOOLS` in `packages/contracts`), listed in the tool catalog, or
+    exposed by a cataloged MCP server (`mcp__<server>__<tool>`,
+    `mcp_<server>_<tool>` or `mcp:<server>:<tool>`). An uncataloged MCP tool
+    is sent as `mcp:custom`. Any other custom tool is sent as `custom`.
   - **Skill, command and subagent names**, only when the name is in the known
     catalog. Any other name is sent as `custom`.
   - **Error types on failed tools**, only as a fixed category. Free text is
@@ -34,11 +38,13 @@ project.
 
 - The dashboard cannot group usage by repository. Adding that later needs a
   new ADR.
-- The collector needs the skill catalog (or a local list of known names) to
-  tell catalog names from custom ones. Until one is available, every
-  skill, command and subagent name is sent as `custom`.
+- The collector needs the catalog (or a local list of known names) to tell
+  catalog skills, tools and MCP servers from custom ones. Until one is
+  available, every skill, command and subagent name is sent as `custom`, every
+  MCP tool is sent as `mcp:custom`, and every tool outside the harness's
+  built-in list is sent as `custom`.
 - Tool error categories need a fixed list per harness. An unknown error is
   sent as `other`.
-- The tables are `FIELD_ALLOWLIST` in `packages/contracts`, next to the
-  schemas, so both teams review a change to what is sent, and the collection
-  notice is generated from them.
+- The tables (`FIELD_ALLOWLIST` and `BUILTIN_TOOLS`) live in
+  `packages/contracts`, next to the schemas, so both teams review a change to
+  what is sent, and the collection notice is generated from `FIELD_ALLOWLIST`.
