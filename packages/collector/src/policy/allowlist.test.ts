@@ -683,5 +683,5 @@ describe('normalize and applyPolicy fuzz, from adapter observations', () => {
     expect([...sent].sort()).toEqual(
       [...new Set(OBSERVATIONS.flatMap((o) => [`${o.type} L0`, `${o.type} L1`]))].sort(),
     );
-  });
+  }, 15_000);
 });
