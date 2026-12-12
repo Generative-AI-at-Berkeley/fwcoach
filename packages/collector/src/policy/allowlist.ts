@@ -102,6 +102,7 @@ const TIMESTAMP = z.iso.datetime({ offset: true });
 const UUID = z.uuid();
 const harnesses = new Set<string>(Object.values(Harness));
 const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_LIST: readonly string[] = [];
 const BUILTIN_TOOL_SETS: Record<Harness, ReadonlySet<string>> = {
   [Harness.ClaudeCode]: new Set(BUILTIN_TOOLS[Harness.ClaudeCode]),
   [Harness.Cursor]: new Set(BUILTIN_TOOLS[Harness.Cursor]),
@@ -296,9 +297,10 @@ export function allowlist(event: TelemetryEvent, scope: AllowlistScope): Allowli
     knownNames: scope.knownNames,
     knownTools: scope.knownTools ?? EMPTY_SET,
     knownMcpServers,
-    normalizedMcpServers: [...knownMcpServers]
-      .map(normalizeMcpServer)
-      .filter((server) => server.length > 0),
+    normalizedMcpServers:
+      knownMcpServers.size === 0
+        ? EMPTY_LIST
+        : [...knownMcpServers].map(normalizeMcpServer).filter((server) => server.length > 0),
   };
   try {
     const kept = (scope.names ? table.L1 : table.L0)(event, evalScope, '', {}) as TelemetryEvent;
