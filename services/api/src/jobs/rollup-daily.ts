@@ -43,25 +43,29 @@ const insertUsage = `
       (payload #>> '{ext,fwcoach,credits,amount}')::numeric as credits,
       coalesce(payload #>> '{ext,fwcoach,credits,source}', '') =
         'kiro:messages.jsonl#creditSplit.auxiliary' as auxiliary,
-      occurred_at, msg_id
+      occurred_at
     from app.event
     where occurred_at >= ($1::date::timestamp at time zone 'UTC')
       and occurred_at < (($1::date + 1)::timestamp at time zone 'UTC')
       and event_type = $2 and engineer_id is not null
   ), measurements as (
-    select *, (tokens->>'input')::numeric as input, (tokens->>'output')::numeric as output,
+    -- The newest value of each field wins. Keying max() on the event time
+    -- needs no sort, so a day is one scan and one hash aggregate.
+    select *, extract(epoch from occurred_at) as at_epoch,
+      to_char(occurred_at at time zone 'UTC', 'YYYYMMDDHH24MISSUS') as at_key,
+      (tokens->>'input')::numeric as input, (tokens->>'output')::numeric as output,
       (tokens->>'cache_read')::numeric as cache_read, (tokens->>'cache_write')::numeric as cache_write,
       (tokens->>'total')::numeric as total
     from events
   ), generations as (
     select engineer_id, harness, session_scope, auxiliary, child,
-      (array_agg(model_id order by occurred_at desc, msg_id) filter (where model_id is not null))[1] as model_id,
-      (array_agg(input order by occurred_at desc, msg_id) filter (where input is not null))[1] as input,
-      (array_agg(output order by occurred_at desc, msg_id) filter (where output is not null))[1] as output,
-      (array_agg(cache_read order by occurred_at desc, msg_id) filter (where cache_read is not null))[1] as cache_read,
-      (array_agg(cache_write order by occurred_at desc, msg_id) filter (where cache_write is not null))[1] as cache_write,
-      (array_agg(total order by occurred_at desc, msg_id) filter (where total is not null))[1] as total,
-      (array_agg(credits order by occurred_at desc, msg_id) filter (where credits is not null))[1] as credits
+      (max(array[at_key, model_id]) filter (where model_id is not null))[2] as model_id,
+      (max(array[at_epoch, input]) filter (where input is not null))[2] as input,
+      (max(array[at_epoch, output]) filter (where output is not null))[2] as output,
+      (max(array[at_epoch, cache_read]) filter (where cache_read is not null))[2] as cache_read,
+      (max(array[at_epoch, cache_write]) filter (where cache_write is not null))[2] as cache_write,
+      (max(array[at_epoch, total]) filter (where total is not null))[2] as total,
+      (max(array[at_epoch, credits]) filter (where credits is not null))[2] as credits
     from measurements
     group by engineer_id, harness, session_scope, child, generation, auxiliary
   ), classified as (
@@ -92,6 +96,9 @@ export async function rollupDay(pool: pg.Pool, day: string): Promise<number> {
   const client = await pool.connect();
   try {
     await client.query('begin');
+    // A day's events are grouped per generation. The default work_mem sends
+    // that to disk, which is most of the run time at a million events.
+    await client.query("set local work_mem = '256MB'");
     const { rows } = await client.query<{ expired: boolean; unfinished: boolean }>(
       `select $1::date < ${retainedFrom} as expired,
         $1::date >= (now() at time zone 'UTC')::date as unfinished`,
