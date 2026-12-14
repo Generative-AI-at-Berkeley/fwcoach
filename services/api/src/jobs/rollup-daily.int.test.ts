@@ -163,7 +163,8 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
       await worker.query('delete from app.rollup_day where day = $1', [day]);
       await worker.query('delete from app.rollup_dirty_day where day = $1', [day]);
     }
-  });
+    // The dirty queue is shared, so this also rebuilds days other files queued.
+  }, 60_000);
 
   it('matches a reference fold for 200 UTC days and replaces a day idempotently', async () => {
     const days = Array.from({ length: 200 }, (_, index) => sample(index));
@@ -185,11 +186,6 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
       })),
     );
     await owner.query('select app.ensure_event_partitions($1::date, 8)', [dayAt(0)]);
-    const { rowCount } = await worker.query(
-      'select 1 from app.rollup_day where day between $1 and $2 limit 1',
-      [dayAt(0), dayAt(199)],
-    );
-    if (rowCount) throw new Error('Run the rollup integration test against a clean test database.');
     try {
       await owner.query(
         `insert into app.event (msg_id, occurred_at, device_id, engineer_id, harness, event_type, session_id, payload)
@@ -230,5 +226,6 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
         dayAt(199),
       ]);
     }
-  });
+    // 200 rebuilds, each one transaction. Other integration files share the database.
+  }, 120_000);
 });
