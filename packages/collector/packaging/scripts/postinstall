@@ -1,0 +1,39 @@
+#!/bin/sh
+# Installer postinstall: (re)loads the collector LaunchAgent for every user
+# with a GUI session, so an install or upgrade takes effect without a logout.
+# Users who log in later get it from launchd at login. Safe to run repeatedly.
+# A failure here must not fail the install, so it always exits 0.
+set -u
+
+label=com.fwcoach.collector
+plist=/Library/LaunchAgents/$label.plist
+
+# $3 is the target volume. Only the boot volume has sessions to reload.
+if [ "${3:-/}" != "/" ]; then
+  exit 0
+fi
+
+# Each GUI session has a loginwindow process owned by its user.
+uids=$(ps -axo uid=,comm= | awk '$2 ~ /\/loginwindow$/ && $1 != 0 { print $1 }' | sort -u)
+
+for uid in $uids; do
+  if ! launchctl print "gui/$uid" >/dev/null 2>&1; then
+    continue
+  fi
+  # Fails on a first install, when nothing is loaded yet. That is fine.
+  launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+  # bootout returns before the old process has gone, and bootstrap refuses
+  # a label that is still loaded.
+  tries=0
+  while launchctl print "gui/$uid/$label" >/dev/null 2>&1 && [ "$tries" -lt 20 ]; do
+    sleep 0.5
+    tries=$((tries + 1))
+  done
+  if launchctl bootstrap "gui/$uid" "$plist"; then
+    echo "fwcoach: loaded $label for uid $uid"
+  else
+    echo "fwcoach: could not load $label for uid $uid. It loads at the next login." >&2
+  fi
+done
+
+exit 0

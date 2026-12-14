@@ -110,11 +110,11 @@ fine without `concurrently`, since nothing writes to it yet.
 
 ## Layout
 
-| Path          | What                                                                                      |
-| ------------- | ----------------------------------------------------------------------------------------- |
-| `migrations/` | dbmate migrations, named `YYYYMMDDHHMMSS_what.sql`                                        |
-| `init/`       | Runs once when the compose volume is created: the local service user                      |
-| `seeds/`      | Not created yet. Reference data safe to load anywhere, like the default price book (BE-4) |
+| Path          | What                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------- |
+| `migrations/` | dbmate migrations, named `YYYYMMDDHHMMSS_what.sql`                                           |
+| `init/`       | Runs once when the compose volume is created: the local service user                         |
+| `seeds/`      | Reference data safe to load anywhere. `price_book.json` is the default price book (ADR 0005) |
 
 Synthetic people and traffic are not seeds. They come from `packages/testkit`,
 so nobody loads fake engineers into a real database by accident.

@@ -1,5 +1,6 @@
 /**
- * A small synthetic org for mock mode: one VP, three managers, six engineers.
+ * A small synthetic org for mock mode: one VP, three managers, one team lead
+ * under a manager and eight engineers, so the drill-down has three levels.
  * Every name is invented. The repo is public, so nothing here may come from
  * the roster (AGENTS.md, Data).
  */
@@ -24,6 +25,8 @@ export const PEOPLE: readonly MockPerson[] = [
   { id: 'e-110', name: 'Jordan Hale', orgUnitId: 'org-platform', managerId: 'e-100' },
   { id: 'e-111', name: 'Casey Moreau', orgUnitId: 'org-platform', managerId: 'e-110' },
   { id: 'e-112', name: 'Drew Okafor', orgUnitId: 'org-platform', managerId: 'e-110' },
+  { id: 'e-113', name: 'Lee Tanaka', orgUnitId: 'org-platform', managerId: 'e-111' },
+  { id: 'e-114', name: 'Noor Haddad', orgUnitId: 'org-platform', managerId: 'e-111' },
   { id: 'e-120', name: 'Riley Novak', orgUnitId: 'org-payments', managerId: 'e-100' },
   { id: 'e-121', name: 'Jamie Lindqvist', orgUnitId: 'org-payments', managerId: 'e-120' },
   { id: 'e-122', name: 'Morgan Achebe', orgUnitId: 'org-payments', managerId: 'e-120' },
@@ -70,4 +73,15 @@ export function chainAbove(id: string): { id: string; name: string }[] {
 
 export function isOrgUnitId(id: string): id is OrgUnitId {
   return Object.hasOwn(ORG_UNITS, id);
+}
+
+/** Managers up to `depth` levels below someone, by name. Depth 1 is their direct reports who lead a team. */
+export function managersBelow(managerId: string, depth: number): MockPerson[] {
+  if (depth < 1) return [];
+  return directReports(managerId)
+    .flatMap((report) => [
+      ...(directReports(report.id).length > 0 ? [report] : []),
+      ...managersBelow(report.id, depth - 1),
+    ])
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
