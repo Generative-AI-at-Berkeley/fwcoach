@@ -35,10 +35,16 @@ const usedQuery = `
       and past.skill_id = u.skill_id and past.day <= u.day
   ) first_used
   cross join lateral (
-    select min(prior.day) as day from app.skill_inventory_snapshot prior
-    cross join lateral jsonb_array_elements(prior.skills) seen
-    where prior.engineer_id = u.engineer_id and prior.harness = u.harness
-      and seen->>'id' = u.skill_id and prior.day <= u.day
+    select min(observed.day) as day from (
+      select prior.day from app.skill_inventory_snapshot prior
+      cross join lateral jsonb_array_elements(prior.skills) seen
+      where prior.engineer_id = u.engineer_id and prior.harness = u.harness
+        and seen->>'id' = u.skill_id
+      union all
+      select day from app.skill_first_observed first
+      where first.engineer_id = u.engineer_id and first.harness = u.harness
+        and first.skill_id = u.skill_id
+    ) observed where observed.day <= u.day
   ) first_seen
   where u.day >= $1 and u.day <= $2 and ($4 or app.reports_to($3, u.engineer_id, u.day))`;
 
@@ -131,6 +137,8 @@ export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool) {
         and row_security_active('app.skill_usage_fact')
         and row_security_active('app.skill_install_daily')
         and has_table_privilege('app.skill_install_daily', 'select')
+        and row_security_active('app.skill_first_observed')
+        and has_table_privilege('app.skill_first_observed', 'select')
         and has_table_privilege('app.skill_usage_fact', 'select') as ready`);
         if (!privileges[0]?.ready)
           return problem(reply, 503, 'Skill adoption access is unavailable.');

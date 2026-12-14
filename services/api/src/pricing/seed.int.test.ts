@@ -17,7 +17,15 @@ function seedFor(model: string, input: string, alias?: { alias: string; priceKey
   return {
     retrievedOn: '2026-12-14',
     assumptions: [],
-    tokenPrices: [{ model, input, source: 'synthetic price list', effectiveFrom: '2026-01-01' }],
+    tokenPrices: [
+      {
+        model,
+        input,
+        source: 'synthetic price list',
+        effectiveFrom: '2020-01-01',
+        effectiveTo: '2021-01-01',
+      },
+    ],
     creditRates: [],
     gpuRates: [],
     aliases: alias ? [{ ...alias, source: 'synthetic model list' }] : [],

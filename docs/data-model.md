@@ -109,8 +109,10 @@ is missing it locks `ingest_rejection` and then `ingest_batch` before creating
 anything. That is the order uploads and the retention job take them, so the
 three wait on each other and never deadlock.
 
-Retention removes whole months older than 13 months. For each month, in
-this order:
+Retention removes whole months older than 13 months, through
+`app.drop_retention_partition`, which runs these steps and refuses a month
+inside the window or a table that is not detail
+([retention runbook](runbooks/retention.md)). For each month, in this order:
 
 1. `drop table app.event_YYYY_MM`
 2. `drop table app.ingest_rejection_YYYY_MM`
@@ -142,9 +144,12 @@ The skills rebuild saves scoped install observations and daily invocation
 counts. An install observation stores only the skill ID, name and scope.
 The producer must explicitly identify complete scopes before a snapshot
 can clear earlier presence. The worker materializes installs per report day
-so a change in management does not hide a still-installed skill. Before
-live deployment, agree how to compact old snapshot observations into
-install state without losing the retained adoption summaries.
+so a change in management does not hide a still-installed skill. When the
+detail retention boundary advances, the worker keeps only the last known
+presence per device and purges older individual observations. Completed
+daily install and invocation summaries remain available. A per-skill
+first-observed day preserves activation latency without device or event
+detail and uses the same date-scoped access policy.
 
 | Table                  | Grain                            | Notes                                                                                                                                                                                                    |
 | ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -200,8 +205,30 @@ forces RLS and attaches the standard policy. BE-2 ships both first. Every
 other ticket calls `app.protect()` on its per-engineer tables instead of
 writing its own policy.
 
-Rollup rows that carry cost also carry `cost_coverage` and `cost_price_ids`,
-the `price_book` rows used, so any total can be explained (`?explain=true`).
+### Cost on rollup rows
+
+`request_rollup_daily` carries four cost columns, filled by the rollup job in
+the same transaction that rebuilds the day:
+
+| Column                 | Meaning                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `cost_usd`             | `numeric`. Null when nothing on the row could be priced. Never 0 as a stand-in.                                |
+| `cost_coverage`        | Share of the row's requests whose usage had a price, 0 to 1. Null until the row has been priced once.          |
+| `cost_price_ids`       | The `price_book` rows used, so any total can be explained (`?explain=true`).                                   |
+| `cost_unpriced_reason` | `no_price_for_model`, `no_credit_rate`, `no_gpu_config` or `usage_not_measured`. Null when the row is covered. |
+
+A row with credits is priced in credits, keyed by harness, and its tokens
+are not priced as well. A row with only a token total and no per-class
+counts cannot be priced, because input and output cost different amounts.
+
+Inserting into `price_book` queues every rolled-up day the new row covers in
+`rollup_dirty_day`. Inserting into `model_alias` queues every rolled-up day.
+The next `job rollup` rebuilds those days and prices them again. Raw events
+are read, never written. A queued day older than the raw event retention
+window is dropped from the queue, because it can no longer be rebuilt: its
+cost stays as it was last computed.
+
+The rollup worker can update the cost columns and no others.
 
 ## Append-only tables
 
