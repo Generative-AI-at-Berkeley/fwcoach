@@ -324,3 +324,18 @@ test.describe('a null never reads as zero', () => {
     await expect(page.getByRole('row').filter({ hasText: NOT_MEASURED }).first()).toBeVisible();
   });
 });
+
+test('a 403 from the API shows its sentence, not a blank page', async ({ page }) => {
+  const detail = 'You can only open engineers in your own reporting chain.';
+  await page.route(
+    (url) => /^\/api\/v1\/engineers\//.test(url.pathname),
+    (route) =>
+      route.fulfill({
+        status: 403,
+        contentType: api.PROBLEM_CONTENT_TYPE,
+        json: api.problem(403, detail),
+      }),
+  );
+  await page.goto('/engineers/e-111');
+  await expect(page.getByText(detail)).toBeVisible();
+});
