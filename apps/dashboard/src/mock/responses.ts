@@ -7,6 +7,7 @@ import {
   chainAbove,
   directReports,
   isOrgUnitId,
+  managersBelow,
   ORG_UNITS,
   person,
   PEOPLE,
@@ -115,7 +116,7 @@ export function leaderRollup(
     range,
     dataThrough: lastDay(range),
     total,
-    teams: reports.filter((report) => directReports(report.id).length > 0).map(team),
+    teams: managersBelow(manager.id, depth).map(team),
     directReports: reports.map((report, index) => ({
       engineerId: report.id,
       name: report.name,

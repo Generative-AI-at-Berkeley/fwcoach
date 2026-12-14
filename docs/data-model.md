@@ -94,7 +94,10 @@ partitions. `fwcoach_app` may execute it; it cannot create tables itself.
   which is why the store creates partitions before inserting.
 
 `app.ensure_ingest_log_partitions(from_month, months)` does the same for
-`ingest_batch` and `ingest_rejection`, creating both months together.
+`ingest_batch` and `ingest_rejection`, creating both months together. When a month
+is missing it locks `ingest_rejection` and then `ingest_batch` before creating
+anything. That is the order uploads and the retention job take them, so the
+three wait on each other and never deadlock.
 
 Retention removes whole months older than 13 months. For each month, in
 this order:
@@ -119,6 +122,12 @@ harness and model grain. `rollup_day` records successfully completed days,
 including empty days. The worker reads raw events under the
 `fwcoach_rollup` role. HTTP access requires the BE-2 caller policies.
 
+`session_activity_daily` keeps the retained observations behind the
+`session_fact` view. Refreshing one day leaves the other observations for
+the same session intact. The ingest insert queues affected days in the same
+transaction. The default worker drains completed queued days before rebuilding
+yesterday and purges session detail outside the retention window.
+
 | Table                  | Grain                            | Notes                                                                                                                                                                                                    |
 | ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_fact`         | one session                      | engineer, harness, repo name, start, end, request count, token totals, credit totals, `cost_usd` (nullable), `cost_source`, end reason, `parent_session_id`, `is_subagent`, `is_orphan`. Kept 13 months. |
@@ -129,13 +138,13 @@ including empty days. The worker reads raw events under the
 
 ## Dimensions and reference data
 
-| Table         | Notes                                                                                                                                                          |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `harness_dim` | claude-code, cursor, cursor-agent, kiro.                                                                                                                       |
-| `model_dim`   | Model IDs as reported, plus a normalised family.                                                                                                               |
-| `skill_dim`   | De-duplicated by content hash plus ID. Carries the InstalledSkill fields.                                                                                      |
-| `model_alias` | Maps reported model IDs to a `price_book` key. Explicit only: an unknown ID stays unpriced, never fuzzy-matched.                                               |
-| `price_book`  | `kind` (token, credit, gpu), `key` (model, provider or deployment), `token_class`, `unit_price_usd`, `source`, `effective_from`, `effective_to`. See ADR 0005. |
+| Table         | Notes                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `harness_dim` | claude-code, cursor, cursor-agent, kiro.                                                                                                                                                                                                                                                                                                     |
+| `model_dim`   | Model IDs as reported, plus a normalised family.                                                                                                                                                                                                                                                                                             |
+| `skill_dim`   | De-duplicated by content hash plus ID. Carries the InstalledSkill fields.                                                                                                                                                                                                                                                                    |
+| `model_alias` | `alias`, `price_key`, `source`. Maps a reported model ID to a `price_book` key. Exact match only: an unknown ID stays unpriced, never fuzzy-matched. Insert-only.                                                                                                                                                                            |
+| `price_book`  | `kind` (token, credit, gpu), `key` (model, provider or deployment), `token_class`, `unit_price_usd`, `unit`, `source`, `effective_from`, `effective_to`. Insert-only: a price change is a new row, and for a day the row with the latest `effective_from` wins, then the highest `id`. Seeded from `db/seeds/price_book.json`. See ADR 0005. |
 
 ## Audit
 
