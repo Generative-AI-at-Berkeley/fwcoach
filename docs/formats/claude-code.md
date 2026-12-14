@@ -263,6 +263,10 @@ How `artifact.resolved` and `invocation.source` are filled on
   first pass never builds one huge string. A line over 64 MiB is skipped
   without being decoded and counted as malformed.
 - CRLF line endings need nothing special: `\r` is JSON whitespace.
+- A tool name, an agent type and an agent result `status` are sent only when
+  they match `^[\w.:-]{1,128}$`. A tool name or agent type that does not goes
+  out as `unknown`, and such a status is treated as not recorded. Each is
+  counted in the same warning as refused command and skill names.
 - A complete line that is not a JSON object is skipped and counted. The
   count is logged once per file per pass, never the line.
 - A replaced file is read again from the top. The cursor keeps a hash of the
