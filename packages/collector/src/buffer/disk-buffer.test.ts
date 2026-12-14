@@ -92,7 +92,9 @@ describe('DiskBuffer durability', () => {
     );
     expect(resolved.filter((id) => !stored.has(id))).toEqual([]);
     reopened.close();
-  });
+    // 300 commits, each a full drive flush on macOS, plus a tsx child start.
+    // That passes 5 s on a busy laptop.
+  }, 30_000);
 
   it('moves a corrupt buffer aside, warns, and starts empty', async () => {
     const stateDir = freshDir();
@@ -132,7 +134,9 @@ describe('DiskBuffer durability', () => {
     await buffer.append([valid]);
 
     expect(
-      (await buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 })).map((e) => e.event_id),
+      (await buffer.peek({ maxEvents: 10, maxBytes: 1_000_000, ides: [valid.source.ide] })).map(
+        (e) => e.event_id,
+      ),
     ).toEqual([valid.event_id]);
     expect(await buffer.stats()).toMatchObject({ events: 1, evicted: 1 });
     expect(existsSync(join(stateDir, BUFFER_FILE))).toBe(true);
@@ -146,7 +150,9 @@ describe('DiskBuffer durability', () => {
     await buffer.append([valid]);
 
     expect(
-      (await buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 })).map((e) => e.event_id),
+      (await buffer.peek({ maxEvents: 10, maxBytes: 1_000_000, ides: [valid.source.ide] })).map(
+        (e) => e.event_id,
+      ),
     ).toEqual([valid.event_id]);
     expect(await buffer.stats()).toMatchObject({ events: 1, evicted: 1 });
     buffer.close();

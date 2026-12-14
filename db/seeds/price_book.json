@@ -1,0 +1,173 @@
+{
+  "retrievedOn": "2026-12-14",
+  "assumptions": [
+    "Token prices are Anthropic first-party API list prices in USD per million tokens. A negotiated discount, Amazon Bedrock or Google Cloud pricing needs its own rows.",
+    "effectiveFrom is 2026-11-01, before the first collected event. The source page was read on retrievedOn and shows no price change in between. Add earlier rows before loading older usage.",
+    "cacheWrite is the 5 minute cache write price. Events do not record the cache lifetime, and a 1 hour write costs 1.6 times as much, so cost is a lower bound where 1 hour caching is in use.",
+    "Standard speed and global routing. Fast mode, the Batch API discount and the US-only inference multiplier are not recorded in events and are not applied.",
+    "Claude Haiku 5.5 is left out: its price depends on prompt length (over 100,000 tokens costs five times as much) and rollups do not carry prompt length.",
+    "Bedrock and Vertex model IDs are not aliased to these keys. Those platforms set their own prices.",
+    "No credit rate. Kiro publishes plan prices and an add-on price per credit, and which one applies depends on the contract. Add a row once the contract rate is known.",
+    "No GPU rate. No self-hosted deployment has a documented hourly cost yet."
+  ],
+  "tokenPrices": [
+    {
+      "model": "claude-fable-5-2",
+      "input": "8",
+      "output": "40",
+      "cacheRead": "0.20",
+      "cacheWrite": "10",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-mythos-5-2",
+      "input": "8",
+      "output": "40",
+      "cacheRead": "0.20",
+      "cacheWrite": "10",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-fable-5-1",
+      "input": "10",
+      "output": "50",
+      "cacheRead": "0.25",
+      "cacheWrite": "12.50",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-mythos-5-1",
+      "input": "10",
+      "output": "50",
+      "cacheRead": "0.25",
+      "cacheWrite": "12.50",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-fable-5",
+      "input": "10",
+      "output": "50",
+      "cacheRead": "1",
+      "cacheWrite": "12.50",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-mythos-5",
+      "input": "10",
+      "output": "50",
+      "cacheRead": "1",
+      "cacheWrite": "12.50",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": "4",
+      "output": "20",
+      "cacheRead": "0.20",
+      "cacheWrite": "5",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-opus-5",
+      "input": "5",
+      "output": "25",
+      "cacheRead": "0.50",
+      "cacheWrite": "6.25",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-opus-4-8",
+      "input": "5",
+      "output": "25",
+      "cacheRead": "0.50",
+      "cacheWrite": "6.25",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-opus-4-7",
+      "input": "5",
+      "output": "25",
+      "cacheRead": "0.50",
+      "cacheWrite": "6.25",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-opus-4-6",
+      "input": "5",
+      "output": "25",
+      "cacheRead": "0.50",
+      "cacheWrite": "6.25",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-opus-4-5",
+      "input": "5",
+      "output": "25",
+      "cacheRead": "0.50",
+      "cacheWrite": "6.25",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": "2",
+      "output": "10",
+      "cacheRead": "0.10",
+      "cacheWrite": "2.50",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-sonnet-5",
+      "input": "2",
+      "output": "10",
+      "cacheRead": "0.20",
+      "cacheWrite": "2.50",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-sonnet-4-6",
+      "input": "3",
+      "output": "15",
+      "cacheRead": "0.30",
+      "cacheWrite": "3.75",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    },
+    {
+      "model": "claude-haiku-4-5",
+      "input": "1",
+      "output": "5",
+      "cacheRead": "0.10",
+      "cacheWrite": "1.25",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-11-01"
+    }
+  ],
+  "creditRates": [],
+  "gpuRates": [],
+  "aliases": [
+    {
+      "alias": "claude-opus-4-5-20251101",
+      "priceKey": "claude-opus-4-5",
+      "source": "https://platform.claude.com/docs/en/about-claude/models/overview"
+    },
+    {
+      "alias": "claude-haiku-4-5-20251001",
+      "priceKey": "claude-haiku-4-5",
+      "source": "https://platform.claude.com/docs/en/about-claude/models/overview"
+    }
+  ]
+}
