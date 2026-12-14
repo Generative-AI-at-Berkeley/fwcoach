@@ -51,8 +51,7 @@ try {
         applyRetention(pool, new Date(), {
           dryRun,
           log: (line) => {
-            process.stdout.write(`${line}
-`);
+            process.stdout.write(`${line}\n`);
           },
         }),
       { metricsDir },

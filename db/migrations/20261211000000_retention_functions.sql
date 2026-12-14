@@ -21,7 +21,9 @@ begin
   if cutoff is null or cutoff <> date_trunc('month', cutoff)::date then
     raise exception 'Retention cutoff must be the first of a month, got %.', cutoff;
   end if;
-  if cutoff > (date_trunc('month', now()) - interval '13 months')::date then
+  -- UTC, like the partition bounds and the job's own cutoff, whatever the
+  -- session time zone is.
+  if cutoff > (date_trunc('month', now() at time zone 'UTC') - interval '13 months')::date then
     raise exception 'Retention cutoff % is inside the 13-month detail window.', cutoff
       using hint = 'The cutoff is the start of the month 13 months back. Check the clock.';
   end if;
