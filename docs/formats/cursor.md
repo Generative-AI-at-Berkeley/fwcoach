@@ -130,16 +130,20 @@ comes, the event goes out without the `edit` block.
 One JSON line per message. No line carries a timestamp, a token count or a
 tool call ID.
 
-| Field (source)                                    | Maps to                    | Always present? | Notes                                                                                             |
-| ------------------------------------------------- | -------------------------- | --------------- | ------------------------------------------------------------------------------------------------- |
-| File name `<sessionId>.jsonl`                     | `session.session_id`       | Yes             | A UUID.                                                                                           |
-| `role`                                            | Which side wrote it        | Yes             | `user` or `assistant`.                                                                            |
-| `message.content[].type`                          | Block kind                 | Yes             | `text` or `tool_use`.                                                                             |
-| `message.content[].name` on `tool_use`            | `data.tool.name`           | Yes             | For example `Shell`, `Read`, `Write`.                                                             |
-| `message.content[].input.subagent_type` on `Task` | `data.artifact.name`       | On subagents    | The only key of `input` that is read.                                                             |
-| `message.content[].text`, the rest of `input`     | Never read                 |                 | Prompt text, response text and tool arguments.                                                    |
-| File creation time                                | `sessionStart.occurred_at` | Yes             | From the file system, since the transcript has no timestamps.                                     |
-| File modification time when the line is read      | `occurred_at` of the rest  | Yes             | An upper bound. Exact to the collection interval on a live session, to the session on a backfill. |
+| Field (source)                                                  | Maps to                    | Always present? | Notes                                                                                                   |
+| --------------------------------------------------------------- | -------------------------- | --------------- | ------------------------------------------------------------------------------------------------------- |
+| File name `<sessionId>.jsonl`                                   | `session.session_id`       | Yes             | A UUID.                                                                                                 |
+| `role`                                                          | Which side wrote it        | Yes             | `user` or `assistant`.                                                                                  |
+| `message.content[].type`                                        | Block kind                 | Yes             | `text` or `tool_use`.                                                                                   |
+| `message.content[].name` on `tool_use`                          | `data.tool.name`           | Yes             | For example `Shell`, `Read`, `Write`. Sent as `postToolUse`, or `agent_invoked` for the subagent tools. |
+| `message.content[].input.subagent_type` on `Task` or `Subagent` | `data.artifact.name`       | On subagents    | The only key of `input` that is read.                                                                   |
+| `message.content[].text`, the rest of `input`                   | Never read                 |                 | Prompt text, response text and tool arguments.                                                          |
+| File creation time                                              | `sessionStart.occurred_at` | Yes             | From the file system, since the transcript has no timestamps.                                           |
+| File modification time when the line is read                    | `occurred_at` of the rest  | Yes             | An upper bound. Exact to the collection interval on a live session, to the session on a backfill.       |
+
+The transcript records a tool call, not its result. So a call is reported
+when it is made, with no duration, and a failed call cannot be told from a
+finished one: the Cursor Agent adapter never sends `tool_failed`.
 
 ## Sessions and subagents
 
