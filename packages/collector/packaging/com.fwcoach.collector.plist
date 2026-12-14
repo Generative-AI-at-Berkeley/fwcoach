@@ -19,6 +19,9 @@
     FWCOACH_LOG_LEVEL               default info
     FWCOACH_REGISTER_PATH           default /v1/devices/register
     FWCOACH_ROTATE_PATH             default /v1/devices/credential
+    FWCOACH_UPLOAD_IDES             default claude-code,cursor,fwcoach. Other
+                                    source.ide values (kiro) wait in the buffer
+                                    until listed here.
 -->
 <plist version="1.0">
 <dict>
