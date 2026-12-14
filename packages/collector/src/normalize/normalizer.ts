@@ -53,6 +53,7 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
         : { parent_session_id: obs.subagent.parentSessionId }),
     }),
     ...(obs.credits && { credits: obs.credits }),
+    ...(obs.edit && { edit: obs.edit }),
   };
 
   // Parse rather than cast: an adapter bug should fail here, on the machine,

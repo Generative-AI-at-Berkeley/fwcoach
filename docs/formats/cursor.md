@@ -52,9 +52,11 @@ tokens (`cursorAuth/*`), so the adapter never selects from it.
 | `composer.content.<sha256>`            | Text                 | File content before and after an edit. Not read.                    |
 | `ofsContent:*`, `inlineDiff:*`, others | Mixed                | Editor state. Not read.                                             |
 
-`composerId` is a UUID. Some bubbles sit under an 88 character ID made of
-letters, digits, `-` and `_` that has no `composerData` row. What writes those
-is not known (see Unknown).
+`composerId` is a UUID. Some bubbles sit under an 88 character ID instead:
+two runs of letters, digits, `-` and `_` joined by a newline, with no
+`composerData` row. What writes those is not known (see Unknown). The adapter
+sends such an ID with the newline replaced by `:`. A tool call ID can have
+the same two-part shape. It is only compared, never sent.
 
 ## Fields we read
 
@@ -231,13 +233,16 @@ Reading is incremental on `rowid`:
   match the key filter are never loaded.
 - A pass reads a bounded number of rows and stops. A large database is
   caught up over several passes, and memory stays flat.
-- The newest row is the exception: replacing it reuses its `rowid`. The
-  cursor keeps the key and length of the last row, and reads that row again
-  when either changed.
-- Cursor vacuums the database (`cursor.storage.lastVacuumTimestamp`), which
-  can renumber rows. If the row the cursor points at is gone or is a different
-  key, the adapter starts again from the first row. Event IDs are built from
-  composer and bubble IDs, so a second read sends nothing new.
+- A `rowid` is reused in one case: the newest row is deleted and another row
+  is inserted. The cursor keeps the key and length of the last row it saw.
+  When that row is still there with a different length it is read again. When
+  another key has its `rowid`, the adapter starts again from the first row.
+- Cursor vacuums the database (`cursor.storage.lastVacuumTimestamp`). SQLite
+  kept every `rowid` across a vacuum when we tried it, but does not promise
+  to. If the newest `rowid` is below the cursor, or the cursor's row is found
+  at a lower `rowid`, the rows were renumbered and the adapter starts again
+  from the first row. Event IDs are built from composer and bubble IDs, so a
+  second read sends nothing new.
 - A value over 8 MB is skipped and counted.
 
 A session rewritten many times makes the same `sessionStart` each time. The

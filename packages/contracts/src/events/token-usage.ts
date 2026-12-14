@@ -21,7 +21,9 @@ export type GenerationStatus = (typeof GenerationStatus)[keyof typeof Generation
 export const TokenUsageData = z.object({
   generation: z.object({
     id: z.string(),
-    loop_count: count,
+    // Cursor keeps it on the session record. A bubble whose session record is
+    // gone has none, and it is left out rather than sent as 0.
+    loop_count: count.optional(),
     status: z.string(),
   }),
   tokens: z.object({

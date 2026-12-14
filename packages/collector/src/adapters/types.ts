@@ -1,4 +1,4 @@
-import type { CreditUsage, EventType, Harness } from '@fwcoach/contracts';
+import type { CreditUsage, EditStats, EventType, Harness } from '@fwcoach/contracts';
 
 /**
  * What an adapter knows about one thing that happened, before it becomes a v2
@@ -35,6 +35,8 @@ export interface Observation {
   /** Folder name only. The normalizer rejects anything with a separator. */
   repoName?: string | null;
   credits?: CreditUsage;
+  /** Line counts of the file edit this tool call made. Counts only. */
+  edit?: EditStats;
   data: Record<string, unknown>;
 }
 

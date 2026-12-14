@@ -57,6 +57,12 @@ describe('findContent', () => {
     expect(findContent({ target: 'C:\\work\\app' })).toHaveLength(1);
   });
 
+  it('lets a count through under a content key, and still catches text there', () => {
+    expect(findContent({ tokens: { input: 120, output: 0 } })).toEqual([]);
+    expect(findContent({ tokens: { input: 'rm -rf build' } })).toEqual(['$.tokens.input']);
+    expect(findContent({ input: { command: 1 } })).toEqual(['$.input']);
+  });
+
   it('leaves ordinary values alone', () => {
     expect(findContent({ name: 'Read', duration_ms: 12, ok: true })).toEqual([]);
   });
