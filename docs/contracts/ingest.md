@@ -55,7 +55,28 @@ sequenceDiagram
 ```
 
 The mock's `/v1/devices/register` and `/v1/devices/credential` paths are our
-invention. The real pipeline's paths are configuration.
+invention. The real pipeline's paths are configuration. The shapes are in
+`@fwcoach/contracts` (`DeviceRegistration`, `DeviceCredentialRotation`),
+agreed with AG-1 on #59.
+
+| Call     | Request                                                                    | 200                         | Otherwise                                                      |
+| -------- | -------------------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------- |
+| Register | `POST /v1/devices/register`, `Bearer <registration credential>`, body `{}` | `{ device_id, credential }` | 401 no token. 429 or 503 with `Retry-After`                    |
+| Rotate   | `POST /v1/devices/credential`, `Bearer <current credential>`, body `{}`    | `{ credential }`            | 401 unknown, expired or revoked. 429 or 503 with `Retry-After` |
+
+- The credential is a JWT. Read its lifetime from `exp`. The mock's is a day
+  (`INGEST_CREDENTIAL_TTL_SECONDS`), but the real one is open question 1.
+- Registering again with the same registration credential returns the same
+  `device_id`, revokes that device's earlier credentials and issues a new one.
+  The mock accepts any registration credential; the real pipeline checks it
+  against Jamf.
+- After a rotation, the credential presented keeps working for 15 minutes
+  (`INGEST_CREDENTIAL_OVERLAP_SECONDS`) or until it would have expired,
+  whichever is sooner, so an upload already in flight still lands.
+- The collector rotates once 10% of the lifetime is left. After a 401 on
+  rotate it registers again, and after a refused registration it waits a day.
+- The mock stores the SHA-256 of each credential, never the token, and
+  authenticates by looking that hash up. It never trusts the signature.
 
 ## Behaviour both sides implement
 
@@ -67,17 +88,18 @@ write. The defaults allow a flush every 5 minutes with room for retries and a
 backlog after time offline. Ask Freshworks for the real numbers before
 production.
 
-| Situation                  | Receiver                                                                                              | Collector                                          |
-| -------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Same `msg_id` twice        | Store once, answer 200                                                                                | Retries reuse IDs, so this is the normal case      |
-| Some records invalid       | 200 with `partialSuccess`, keep the rest                                                              | Ack all, log rejected IDs, never resend them as-is |
-| Event over the size limit  | Reject the record, reason `too_large` (`bytesValue` over 64 KiB by default)                           | Replace it with `event_rejected` before sending    |
-| Too many requests          | 429 with `Retry-After` in seconds, nothing stored (per device: burst 20, then 6 a minute, by default) | Keep the batch, wait at least that long, jitter    |
-| Event store down           | 503 with `Retry-After`, nothing stored                                                                | Keep the batch, wait at least that long, jitter    |
-| `occurred_at` out of range | Record rejected, reason `out_of_window` (13 months back to 1 day ahead)                               | Drop it. Check the device clock                    |
-| 5xx or network error       | n/a                                                                                                   | Keep the batch, exponential backoff with jitter    |
-| 401                        | n/a                                                                                                   | Refresh the credential once, then stop and report  |
-| Buffer full on the device  | n/a                                                                                                   | Evict oldest, count evictions in daemon_heartbeat  |
+| Situation                                            | Receiver                                                                                              | Collector                                                                                              |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Same `msg_id` twice                                  | Store once, answer 200                                                                                | Retries reuse IDs, so this is the normal case                                                          |
+| Some records invalid                                 | 200 with `partialSuccess`, keep the rest                                                              | Ack all, log rejected IDs, never resend them as-is                                                     |
+| Event over the size limit                            | Reject the record, reason `too_large` (`bytesValue` over 64 KiB by default)                           | Replace it with `event_rejected` before sending                                                        |
+| Too many requests                                    | 429 with `Retry-After` in seconds, nothing stored (per device: burst 20, then 6 a minute, by default) | Keep the batch, wait at least that long, jitter                                                        |
+| Event store down                                     | 503 with `Retry-After`, nothing stored                                                                | Keep the batch, wait at least that long, jitter                                                        |
+| `occurred_at` out of range                           | Record rejected, reason `out_of_window` (13 months back to 1 day ahead)                               | Drop it. Check the device clock                                                                        |
+| 408, 5xx, network error, or 4xx not listed elsewhere | n/a                                                                                                   | Keep the batch, exponential backoff with jitter                                                        |
+| 400 or 422                                           | n/a                                                                                                   | Ack the batch and log it. The server records what it refused                                           |
+| 401                                                  | n/a                                                                                                   | Rotate the credential, else register again (at most once a day); keep the batch and retry with backoff |
+| Buffer full on the device                            | n/a                                                                                                   | Evict oldest, count evictions in daemon_heartbeat                                                      |
 
 ## Open questions for Freshworks
 

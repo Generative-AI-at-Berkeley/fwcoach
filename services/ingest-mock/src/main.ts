@@ -2,6 +2,8 @@ import { collectDefaultMetrics } from 'prom-client';
 
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { MemoryDeviceRegistry } from './devices/memory-registry.js';
+import { PostgresDeviceRegistry } from './devices/postgres-registry.js';
 import { buildMetricsApp, createMetrics } from './metrics.js';
 import { handleShutdown } from './shutdown.js';
 import { MemoryEventStore } from './store/memory-store.js';
@@ -23,7 +25,16 @@ const pool = config.databaseUrl
     })
   : undefined;
 const store = pool ? new PostgresEventStore(pool) : new MemoryEventStore();
-const app = buildApp({ store, metrics, timeouts: config.timeouts, limits: config.limits });
+const devices = pool
+  ? new PostgresDeviceRegistry(pool, config.credentials)
+  : new MemoryDeviceRegistry(config.credentials);
+const app = buildApp({
+  store,
+  devices,
+  metrics,
+  timeouts: config.timeouts,
+  limits: config.limits,
+});
 const metricsApp = buildMetricsApp(metrics.registry);
 
 handleShutdown({

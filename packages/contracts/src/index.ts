@@ -1,3 +1,4 @@
+export * from './devices.js';
 export * from './envelope.js';
 export * from './event.js';
 export * from './event-type.js';
