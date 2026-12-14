@@ -17,6 +17,7 @@ Status: **draft.** Not sent until AG-2 and AG-3 have added their rows below.
 | `is_subagent`, `subagent_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable                           |
 | `credits`                    | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other                 |
 | `token_usage` for Kiro turns | existing event type, `data.tokens` is empty | One event per completed turn, carrying credits                                            |
+| `edit`                       | tool events for a file edit                 | Cursor records lines added and removed per edit. Counts only, never a path or a diff      |
 | `skills`                     | `inventory_snapshot`                        | The v2 inventory has counts only. Skill adoption needs to know which skills are installed |
 
 A missing key means not measured, as in the payload document. We never send
@@ -65,6 +66,19 @@ proposed. Events outside a subagent run leave both keys out.
 Where Kiro records it is in [docs/formats/kiro.md](../formats/kiro.md). Kiro
 also bills a small `auxiliary` amount per session outside any turn. That goes
 out as its own event with `source: "kiro:messages.jsonl#creditSplit.auxiliary"`.
+
+## `edit` (tool events for a file edit)
+
+| Key             | Type    | Example | Notes                                    |
+| --------------- | ------- | ------- | ---------------------------------------- |
+| `lines_added`   | integer | `12`    | As recorded by the harness for this edit |
+| `lines_removed` | integer | `3`     | As recorded by the harness for this edit |
+
+Sent on the `postToolUse` event of an edit tool call. Cursor is the only
+harness that records it so far. Where it comes from is in
+[docs/formats/cursor.md](../formats/cursor.md). The file path, the diff and
+the file content are never sent. An edit with no recorded counts leaves the
+block out.
 
 ## `skills` (on `inventory_snapshot`)
 
