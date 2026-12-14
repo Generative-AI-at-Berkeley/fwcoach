@@ -16,6 +16,13 @@ export {
 export { InvokedArtifact, Invocation, TrackedArtifact } from './events/artifact.js';
 export { ArtifactFirstSeenData } from './events/artifact-first-seen.js';
 export { CommandInvokedData } from './events/command-invoked.js';
+export {
+  COLLECTOR_IDE,
+  CredentialState,
+  DaemonHeartbeatData,
+  UploadState,
+} from './events/daemon-heartbeat.js';
+export { CollectorRejectReason, EventRejectedData } from './events/event-rejected.js';
 export { InventorySnapshotData } from './events/inventory-snapshot.js';
 export { PostToolUseData } from './events/post-tool-use.js';
 export { SessionEndData } from './events/session-end.js';
