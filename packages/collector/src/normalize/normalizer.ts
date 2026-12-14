@@ -18,6 +18,9 @@ export interface NormalizeContext {
   deviceId: string;
   /** Set by the uploader at send time. Normalizing uses a placeholder. */
   sentAt?: string;
+  /** Defaults to this machine. Tests pin them so golden files do not depend on the host. */
+  os?: string;
+  osVersion?: string;
 }
 
 const pipelineIdes = new Set<string>(Object.values(PipelineIde));
@@ -43,10 +46,14 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
     ...(ide !== ctx.harness && { harness: ctx.harness }),
     ...(obs.subagent && {
       is_subagent: true,
-      parent_session_id: obs.subagent.parentSessionId,
       subagent_id: obs.subagent.subagentId,
+      // Never a guessed parent: an orphan carries the flag instead (ADR 0003).
+      ...(obs.subagent.orphan === true
+        ? { orphan: true }
+        : { parent_session_id: obs.subagent.parentSessionId }),
     }),
     ...(obs.credits && { credits: obs.credits }),
+    ...(obs.edit && { edit: obs.edit }),
   };
 
   // Parse rather than cast: an adapter bug should fail here, on the machine,
@@ -61,7 +68,7 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
     msg: obs.msg,
     source: {
       ide,
-      ide_version: ctx.harnessVersion,
+      ide_version: obs.harnessVersion ?? ctx.harnessVersion,
       surface: null,
       hook_version: null,
       agent_version: ctx.agentVersion,
@@ -69,8 +76,8 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
     device: {
       device_id: ctx.deviceId,
       machine_id: null,
-      os: process.platform,
-      os_version: release(),
+      os: ctx.os ?? process.platform,
+      os_version: ctx.osVersion ?? release(),
     },
     session: {
       session_id: obs.session.sessionId,
