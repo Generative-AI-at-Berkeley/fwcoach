@@ -44,6 +44,65 @@
   {
     "schema": "fw.ai_builder.event",
     "schema_version": "2.0",
+    "event_id": "396e8f47-6988-5cf6-817b-1e1311f57584",
+    "occurred_at": "2026-11-02T10:00:40.000Z",
+    "sent_at": "2026-11-02T11:00:00.000Z",
+    "msg": "agent invoked",
+    "source": {
+      "ide": "claude-code",
+      "ide_version": "2.1.336",
+      "surface": null,
+      "hook_version": null,
+      "agent_version": "0.1.0"
+    },
+    "device": {
+      "device_id": "dev_SYNTHETIC0001",
+      "machine_id": null,
+      "os": "darwin",
+      "os_version": "25.0.0"
+    },
+    "session": {
+      "session_id": "00000000-0000-4000-8000-0000000000c2",
+      "conversation_id": null,
+      "prompt_id": "20000000-0000-4000-8000-000000000023",
+      "source": null
+    },
+    "model": {
+      "name": null,
+      "id": null,
+      "resolved": null,
+      "session": null
+    },
+    "repo": {
+      "name": "example-repo"
+    },
+    "pdlc": {
+      "active": false
+    },
+    "ext": {},
+    "event_type": "agent_invoked",
+    "data": {
+      "artifact": {
+        "name": "general-purpose",
+        "type": "agents",
+        "resolved": true
+      },
+      "invocation": {
+        "source": "tool"
+      },
+      "subagent": {
+        "duration_ms": 38000,
+        "model": "claude-example-1",
+        "status": "completed"
+      },
+      "tool": {
+        "name": "Agent"
+      }
+    }
+  },
+  {
+    "schema": "fw.ai_builder.event",
+    "schema_version": "2.0",
     "event_id": "fc565b95-536c-51c3-9a8b-b49bb70cde46",
     "occurred_at": "2026-11-02T10:00:42.000Z",
     "sent_at": "2026-11-02T11:00:00.000Z",

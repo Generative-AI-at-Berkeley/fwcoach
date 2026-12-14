@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { Harness } from '@fwcoach/contracts';
+import { EventType, Harness } from '@fwcoach/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { normalize } from '../../normalize/normalizer.js';
@@ -187,6 +187,87 @@ describe('ClaudeCodeAdapter', () => {
     expect(observations.filter((o) => o.type === 'sessionEnd')).toHaveLength(1);
   });
 
+  function metaOf(root: string): string {
+    const project = join(root, 'projects', readdirSync(join(root, 'projects'))[0] as string);
+    const session = readdirSync(project).find((f) => !f.endsWith('.jsonl')) as string;
+    const runs = join(project, session, 'subagents');
+    return join(runs, readdirSync(runs).find((f) => f.endsWith('.meta.json')) as string);
+  }
+
+  function agentEvents(observations: Observation[]) {
+    return observations.filter((o) => o.type === 'agent_invoked');
+  }
+
+  it('holds a transcript while a subagent meta.json is half written, then resolves it', async () => {
+    const root = copyCase('subagent');
+    const meta = metaOf(root);
+    const whole = readFileSync(meta, 'utf8');
+    writeFileSync(meta, whole.slice(0, 20));
+
+    const held = await collect(root);
+    expect(held.observations).toEqual([]);
+    expect(JSON.parse(Object.values(held.cursor)[0] as string)).toMatchObject({ o: 0, w: 1 });
+
+    writeFileSync(meta, whole);
+    const next = await collect(root, held.cursor);
+    expect(next.observations).toEqual(
+      (await collect(join(FIXTURES, 'subagent', 'claude'))).observations,
+    );
+    expect(agentEvents(next.observations)[0]?.data['artifact']).toMatchObject({
+      name: 'general-purpose',
+      resolved: true,
+    });
+  });
+
+  it('stops holding a transcript after a few passes when meta.json never parses', async () => {
+    const root = copyCase('subagent');
+    writeFileSync(metaOf(root), '{"agentType": "CANARY');
+    let cursor: Cursor | undefined;
+    let observations: Observation[] = [];
+    for (let pass = 0; pass < 10 && observations.length === 0; pass += 1) {
+      ({ cursor, observations } = await collect(root, cursor));
+    }
+    expect(observations.length).toBeGreaterThan(0);
+    expect(agentEvents(observations)[0]?.data['artifact']).toMatchObject({
+      name: 'unknown',
+      resolved: false,
+    });
+    expect(JSON.stringify(observations)).not.toContain('CANARY');
+  });
+
+  it('reads new lines at once after the holds run out on a meta.json that never parses', async () => {
+    const root = copyCase('subagent');
+    writeFileSync(metaOf(root), '{"agentType": "CANARY');
+    let cursor: Cursor | undefined;
+    let observations: Observation[] = [];
+    for (let pass = 0; pass < 10 && observations.length === 0; pass += 1) {
+      ({ cursor, observations } = await collect(root, cursor));
+    }
+    expect(observations.length).toBeGreaterThan(0);
+
+    const exit = JSON.stringify({ type: 'cost-state', startTime: 999, totalDuration: 1000 });
+    appendFileSync(transcriptOf(root), `${exit}\n`);
+    const next = await collect(root, cursor);
+    expect(next.observations.map((o) => o.type)).toEqual([EventType.SessionEnd]);
+    expect(JSON.parse(Object.values(next.cursor)[0] as string)).toMatchObject({ w: 5 });
+  });
+
+  it('forgets pending tool calls at a process exit', async () => {
+    const root = copyCase('normal');
+    const file = transcriptOf(root);
+    const exit = JSON.stringify({ type: 'cost-state', startTime: 1, totalDuration: 1 });
+    const call = (id: string, ts: string) =>
+      JSON.stringify({
+        type: 'assistant',
+        uuid: `u-${id}`,
+        timestamp: ts,
+        message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'Read', input: {} }] },
+      });
+    appendFileSync(file, `${call('dangling', '2026-11-02T10:10:00.000Z')}\n${exit}\n`);
+    const { cursor } = await collect(root);
+    expect(JSON.parse(Object.values(cursor)[0] as string)).toMatchObject({ p: {} });
+  });
+
   it('starts a file again when it was replaced by one of the same size', async () => {
     const root = copyCase('normal');
     const file = transcriptOf(root);
@@ -258,7 +339,7 @@ describe('ClaudeCodeAdapter', () => {
   it('reading in two passes with a saved cursor equals reading once, wherever the cut falls', async () => {
     const whole = readFileSync(transcriptOf(join(FIXTURES, 'normal', 'claude')));
     const once = (await collect(join(FIXTURES, 'normal', 'claude'))).observations;
-    expect(once.length).toBeGreaterThan(1);
+    expect(once.length).toBeGreaterThan(5);
 
     // Cut at every 61st byte: line ends, mid-line and mid-character cuts all occur.
     for (let cut = 1; cut < whole.length; cut += 61) {
