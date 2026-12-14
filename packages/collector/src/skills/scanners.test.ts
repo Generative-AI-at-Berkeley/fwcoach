@@ -209,6 +209,17 @@ describe('inventory', () => {
     await expect(scanAll(defaultScanners({ home: join(base, 'empty') }), [])).resolves.toEqual([]);
   });
 
+  it('warns, without the file content, when settings.json is not JSON', async () => {
+    const badHome = join(base, 'bad-settings');
+    mkdirSync(join(badHome, '.claude'), { recursive: true });
+    writeFileSync(join(badHome, '.claude', 'settings.json'), '{ CANARY');
+    warnings.length = 0;
+    await expect(new ClaudeSkillScanner({ home: badHome, logger }).scan([])).resolves.toEqual([]);
+    expect(warnings).toEqual([
+      { harness: Harness.ClaudeCode, reason: 'unreadable settings (SyntaxError)' },
+    ]);
+  });
+
   it('keeps going when one scanner throws', async () => {
     const broken = { harness: Harness.Cursor, scan: () => Promise.reject(new Error('CANARY')) };
     const all = await scanAll([broken, new KiroSteeringScanner({ home })], [repoB], logger);

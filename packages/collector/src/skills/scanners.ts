@@ -190,7 +190,7 @@ export class ClaudeSkillScanner implements SkillScanner {
    * `plugins/cache/<marketplace>/<plugin>/[<version>/]skills/`.
    */
   private async pluginSkills(walk: Walk, out: InstalledSkill[]): Promise<void> {
-    const enabled = await enabledPlugins(join(this.claude, 'settings.json'));
+    const enabled = await enabledPlugins(walk, join(this.claude, 'settings.json'));
     if (enabled.size === 0) return;
     const cache = join(this.claude, 'plugins', 'cache');
     for (const marketplace of await walk.entries(cache, cache)) {
@@ -413,7 +413,7 @@ export function frontMatter(text: string): FrontMatter {
   return { meta, malformed: false };
 }
 
-async function enabledPlugins(settingsFile: string): Promise<Set<string>> {
+async function enabledPlugins(walk: Walk, settingsFile: string): Promise<Set<string>> {
   try {
     // One handle for the check and the read, so the file cannot change in between.
     const handle = await open(settingsFile, 'r');
@@ -434,8 +434,10 @@ async function enabledPlugins(settingsFile: string): Promise<Set<string>> {
         .filter(([, on]) => on === true)
         .map(([key]) => key),
     );
-  } catch {
-    // No readable settings file means no plugins are enabled: nothing to report.
+  } catch (error) {
+    // No settings file means no plugins are enabled. Anything else (bad JSON,
+    // no permission) hides plugin skills, so it is worth a warning.
+    if (errorCode(error) !== 'ENOENT') walk.warn(`unreadable settings (${errorCode(error)})`);
     return new Set();
   }
 }
