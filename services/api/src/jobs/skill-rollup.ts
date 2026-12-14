@@ -1,6 +1,8 @@
 import { EventType } from '@fwcoach/contracts';
 import type pg from 'pg';
 
+import { DETAIL_RETENTION_MONTHS } from './retention.js';
+
 const dayFilter = `occurred_at >= ($1::date::timestamp at time zone 'UTC')
   and occurred_at < (($1::date + 1)::timestamp at time zone 'UTC')
   and engineer_id is not null`;
@@ -10,8 +12,78 @@ const skillId = `case when coalesce(payload #>> '{data,artifact,plugin}', '') <>
   then (payload #>> '{data,artifact,plugin}') || ':' || (payload #>> '{data,artifact,name}')
   else payload #>> '{data,artifact,name}' end`;
 
+const sourceInventory = `
+  select day, engineer_id, device_id, harness, observed_at, msg_id, skills, complete_scopes
+  from app.skill_inventory_snapshot
+  union all
+  select day, engineer_id, device_id, harness, (day::timestamp at time zone 'UTC'),
+    '00000000-0000-0000-0000-000000000000'::uuid, skills, '[]'::jsonb
+  from app.skill_inventory_baseline`;
+
+const resolvePresence = `resets as (
+    select distinct on (effective_day, engineer_id, device_id, harness, scope)
+      effective_day, engineer_id, device_id, harness, scope, observed_at, msg_id
+    from snapshots cross join lateral jsonb_array_elements_text(complete_scopes) as scopes(scope)
+    order by effective_day, engineer_id, device_id, harness, scope, observed_at desc, msg_id desc
+  ), present as (
+    select s.effective_day, s.engineer_id, s.device_id, s.harness, skill
+    from snapshots s cross join lateral jsonb_array_elements(s.skills) skill
+    left join resets r on (s.effective_day, s.engineer_id, s.device_id, s.harness, skill->>'scope') =
+      (r.effective_day, r.engineer_id, r.device_id, r.harness, r.scope)
+    where r.observed_at is null or (s.observed_at, s.msg_id) >= (r.observed_at, r.msg_id)
+  )`;
+
+async function compactInventory(client: pg.PoolClient) {
+  const { rows } = await client.query<{ cutoff: string; expired: boolean }>(
+    `
+    with dates as (
+      select (date_trunc('month', now() at time zone 'UTC')
+        - make_interval(months => $1))::date as cutoff
+    )
+    select cutoff::text, exists(select from app.skill_inventory_snapshot where day < cutoff) as expired
+    from dates`,
+    [DETAIL_RETENTION_MONTHS],
+  );
+  const state = rows[0];
+  if (!state?.expired) return;
+  // Save positive state across the retention boundary without keeping the
+  // old event IDs, observation timestamps or a trail of individual scans.
+  await client.query(
+    `
+    with inventory as (${sourceInventory}), snapshots as (
+      select $1::date - 1 as effective_day, s.* from inventory s where s.day < $1
+    ), ${resolvePresence},
+    devices as (select distinct engineer_id, device_id, harness from snapshots)
+    insert into app.skill_inventory_baseline (day, engineer_id, device_id, harness, skills)
+    select $1::date - 1, d.engineer_id, d.device_id, d.harness,
+      coalesce(jsonb_agg(distinct jsonb_build_object('id', p.skill->>'id', 'scope', p.skill->>'scope'))
+        filter (where p.skill is not null), '[]'::jsonb)
+    from devices d left join present p using (engineer_id, device_id, harness)
+    group by d.engineer_id, d.device_id, d.harness
+    on conflict (engineer_id, device_id, harness) do update
+      set day = excluded.day, skills = excluded.skills
+  `,
+    [state.cutoff],
+  );
+  await client.query("delete from app.skill_inventory_baseline where skills = '[]'::jsonb");
+  await client.query(
+    `
+    insert into app.skill_first_observed as first (engineer_id, harness, skill_id, day)
+    select s.engineer_id, s.harness, skill->>'id', min(s.day)
+    from app.skill_inventory_snapshot s cross join lateral jsonb_array_elements(s.skills) skill
+    where s.day < $1
+    group by s.engineer_id, s.harness, skill->>'id'
+    on conflict (engineer_id, harness, skill_id) do update
+      set day = least(first.day, excluded.day)
+  `,
+    [state.cutoff],
+  );
+  await client.query('delete from app.skill_inventory_snapshot where day < $1', [state.cutoff]);
+}
+
 export async function rebuildSkills(client: pg.PoolClient, day: string): Promise<number> {
   await client.query("select pg_advisory_xact_lock(hashtext('app.skill_install_daily'))");
+  await compactInventory(client);
   await client.query('delete from app.skill_usage_fact where day = $1', [day]);
   const removed = await client.query('delete from app.skill_inventory_snapshot where day = $1', [
     day,
@@ -47,21 +119,12 @@ export async function rebuildSkills(client: pg.PoolClient, day: string): Promise
   ]);
   await client.query(
     `
-    with snapshots as (
+      with inventory as (${sourceInventory}), snapshots as (
       select days.day as effective_day, s.*
-      from (${refreshDays}) days join app.skill_inventory_snapshot s on s.day <= days.day
-    ), resets as (
-      select distinct on (effective_day, engineer_id, device_id, harness, scope)
-        effective_day, engineer_id, device_id, harness, scope, observed_at, msg_id
-      from snapshots cross join lateral jsonb_array_elements_text(complete_scopes) as scopes(scope)
-      order by effective_day, engineer_id, device_id, harness, scope, observed_at desc, msg_id desc
-    )
+        from (${refreshDays}) days join inventory s on s.day <= days.day
+      ), ${resolvePresence}
     insert into app.skill_install_daily (day, engineer_id, harness, skill_id)
-    select distinct s.effective_day, s.engineer_id, s.harness, skill->>'id'
-    from snapshots s cross join lateral jsonb_array_elements(s.skills) skill
-    left join resets r on (s.effective_day, s.engineer_id, s.device_id, s.harness, skill->>'scope') =
-      (r.effective_day, r.engineer_id, r.device_id, r.harness, r.scope)
-    where r.observed_at is null or (s.observed_at, s.msg_id) >= (r.observed_at, r.msg_id)
+      select distinct effective_day, engineer_id, harness, skill->>'id' from present
   `,
     [day, affectsLaterDays],
   );
