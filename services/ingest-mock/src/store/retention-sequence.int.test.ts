@@ -38,6 +38,28 @@ describe.runIf(ownerUrl)('ingest log retention sequence', () => {
     );
   }
 
+  // Dropping a rejection month also locks ingest_batch, and detaching a batch
+  // month also locks ingest_rejection, each through the foreign key. A
+  // concurrent insert takes the two in the other order, so a bare statement can
+  // deadlock with it. Taking both locks first, rejection then batch, makes the
+  // statement wait instead. The retention job has to do the same.
+  async function ddl(statement: string): Promise<void> {
+    const client = await pool.connect();
+    try {
+      await client.query('begin');
+      await client.query(
+        'lock table app.ingest_rejection, app.ingest_batch in access exclusive mode',
+      );
+      await client.query(statement);
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async function exists(name: string): Promise<boolean> {
     const { rows } = await pool.query<{ found: boolean }>(
       'select to_regclass($1) is not null as found',
@@ -58,9 +80,9 @@ describe.runIf(ownerUrl)('ingest log retention sequence', () => {
     const { start, suffix } = randomMonth();
     await monthWithOneRejection(start);
 
-    await pool.query(`drop table app.ingest_rejection_${suffix}`);
-    await pool.query(`alter table app.ingest_batch detach partition app.ingest_batch_${suffix}`);
-    await pool.query(`drop table app.ingest_batch_${suffix}`);
+    await ddl(`drop table app.ingest_rejection_${suffix}`);
+    await ddl(`alter table app.ingest_batch detach partition app.ingest_batch_${suffix}`);
+    await ddl(`drop table app.ingest_batch_${suffix}`);
 
     expect(await exists(`ingest_rejection_${suffix}`)).toBe(false);
     expect(await exists(`ingest_batch_${suffix}`)).toBe(false);
@@ -70,14 +92,14 @@ describe.runIf(ownerUrl)('ingest log retention sequence', () => {
   it('cannot drop a batch month directly, even after its rejections are gone', async () => {
     const { start, suffix } = randomMonth();
     await monthWithOneRejection(start);
-    await pool.query(`drop table app.ingest_rejection_${suffix}`);
+    await ddl(`drop table app.ingest_rejection_${suffix}`);
     try {
-      await expect(pool.query(`drop table app.ingest_batch_${suffix}`)).rejects.toThrow(
+      await expect(ddl(`drop table app.ingest_batch_${suffix}`)).rejects.toThrow(
         /other objects depend on it/,
       );
     } finally {
-      await pool.query(`alter table app.ingest_batch detach partition app.ingest_batch_${suffix}`);
-      await pool.query(`drop table app.ingest_batch_${suffix}`);
+      await ddl(`alter table app.ingest_batch detach partition app.ingest_batch_${suffix}`);
+      await ddl(`drop table app.ingest_batch_${suffix}`);
     }
   });
 
@@ -86,12 +108,12 @@ describe.runIf(ownerUrl)('ingest log retention sequence', () => {
     await monthWithOneRejection(start);
     try {
       await expect(
-        pool.query(`alter table app.ingest_batch detach partition app.ingest_batch_${suffix}`),
+        ddl(`alter table app.ingest_batch detach partition app.ingest_batch_${suffix}`),
       ).rejects.toThrow(/violates foreign key constraint/);
     } finally {
-      await pool.query(`drop table app.ingest_rejection_${suffix}`);
-      await pool.query(`alter table app.ingest_batch detach partition app.ingest_batch_${suffix}`);
-      await pool.query(`drop table app.ingest_batch_${suffix}`);
+      await ddl(`drop table app.ingest_rejection_${suffix}`);
+      await ddl(`alter table app.ingest_batch detach partition app.ingest_batch_${suffix}`);
+      await ddl(`drop table app.ingest_batch_${suffix}`);
     }
   });
 });
