@@ -1,9 +1,11 @@
 import rateLimit from '@fastify/rate-limit';
 import type { FastifyInstance } from 'fastify';
+import type pg from 'pg';
 
 import { resolvePrincipal, type Principal } from '../auth/principal.js';
 import type { ApiConfig, HttpLimits } from '../config.js';
 import { problem } from '../problem.js';
+import { registerUsageReports } from './usage-reports.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -22,8 +24,6 @@ declare module 'fastify' {
  */
 const routes = [
   { url: '/me/data', ticket: 'BE-2' },
-  { url: '/org/:orgUnitId/overview', ticket: 'BE-3' },
-  { url: '/leaders/:managerId/rollup', ticket: 'BE-3' },
   { url: '/engineers/:engineerId', ticket: 'BE-2' },
   { url: '/admin/access-log', ticket: 'BE-2' },
   { url: '/skills/adoption', ticket: 'BE-3' },
@@ -36,7 +36,7 @@ const routes = [
  * looked like. Never gate auth on `request.url` string checks: the router
  * decodes paths, the string check does not.
  */
-export function v1(config: Pick<ApiConfig, 'authMode'> & { limits: HttpLimits }) {
+export function v1(config: Pick<ApiConfig, 'authMode'> & { limits: HttpLimits; pool: pg.Pool }) {
   return async function plugin(app: FastifyInstance): Promise<void> {
     app.decorateRequest('principal');
     app.addHook('onRequest', async (request, reply) => {
@@ -60,5 +60,6 @@ export function v1(config: Pick<ApiConfig, 'authMode'> & { limits: HttpLimits })
     for (const { url, ticket } of routes) {
       app.get(url, (_request, reply) => problem(reply, 501, `Not implemented (${ticket}).`));
     }
+    registerUsageReports(app, config.pool);
   };
 }
