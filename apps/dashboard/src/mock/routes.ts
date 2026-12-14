@@ -1,6 +1,7 @@
 import type { DayRange } from '@/lib/range';
 import { lastDays } from '@/lib/range';
 import { accessLog, fleetHealth, myData } from '@/mock/admin';
+import { practiceHealth } from '@/mock/practice';
 import { engineer, leaderRollup, orgOverview, skillAdoption } from '@/mock/responses';
 
 export type MockResult = { status: 200; body: unknown } | { status: 404; detail: string };
@@ -34,6 +35,8 @@ export function mockResponseFor(path: readonly string[], search: URLSearchParams
   if (resource === 'engineers' && id && path.length === 2) return found(engineer(id, range));
   if (resource === 'fleet' && id === 'health' && path.length === 2)
     return found(fleetHealth(range));
+  if (resource === 'practice' && id === 'health' && path.length === 2)
+    return found(practiceHealth(range));
   if (resource === 'admin' && id === 'access-log' && path.length === 2)
     return found(accessLog(range, search.get('cursor'), search.get('subject')));
   if (resource === 'me' && id === 'data' && path.length === 2)
