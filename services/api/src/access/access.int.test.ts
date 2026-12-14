@@ -165,14 +165,106 @@ describe('access control', () => {
     });
   });
 
-  // Self and platform admin are not subtree questions: docs/data-model.md puts
-  // them in the RLS policy next to reports_to. They need a protected table.
-  it.todo('BE-2: self, an engineer sees their own rows in a table under app.protect()');
-  it.todo('BE-2: platform admin (app.roles) sees every engineer under app.protect()');
-  it.todo('BE-2: every SUBTREE_CASES row holds for RLS on a table under app.protect()');
-  it.todo('BE-2: RLS uses the row date, so the departed manager keeps pre-reorg rows only');
+  // Row-level security on a table under app.protect(). The probe table stands
+  // in for any per-engineer table another ticket protects.
+  describe.runIf(ready)('a table under app.protect() (BE-2)', () => {
+    const owner = new pg.Client({ connectionString: ownerUrl });
+    const pool = createPool(appUrl ?? '');
+    let rows: OrgRows;
+    const people = [...new Set(ORG.map((p) => p.employeeId))];
+
+    const visible = (viewer: Principal, subject?: string) =>
+      withCaller(pool, viewer, async (client) => {
+        const result = await client.query<{ engineer_id: string; day: string }>(
+          `select engineer_id, day::text from app.access_probe
+            where $1::text is null or engineer_id = $1 order by engineer_id, day`,
+          [subject ?? null],
+        );
+        return result.rows;
+      });
+
+    beforeAll(async () => {
+      await owner.connect();
+      rows = await seedOrg(owner, ORG);
+      await owner.query('drop table if exists app.access_probe');
+      await owner.query(
+        'create table app.access_probe (engineer_id text not null, day date not null)',
+      );
+      await owner.query("select app.protect('app.access_probe', 'engineer_id', 'day')");
+      // One row per person on each side of the reorg.
+      await owner.query(
+        `insert into app.access_probe
+         select p, d from unnest($1::text[]) p, unnest($2::date[]) d`,
+        [people, [BEFORE, AFTER]],
+      );
+    });
+    afterAll(async () => {
+      await owner.query('drop table if exists app.access_probe');
+      await unseedOrg(owner, rows);
+      await owner.end();
+      await pool.end();
+    });
+
+    it('self: an engineer sees their own rows and nobody else', async () => {
+      expect(await visible(principal('acx-a1'))).toEqual([
+        { engineer_id: 'acx-a1', day: BEFORE },
+        { engineer_id: 'acx-a1', day: AFTER },
+      ]);
+    });
+
+    it('platform admin (app.roles) sees every engineer', async () => {
+      const admin = { engineerId: 'acx-admin', roles: [Role.Engineer, Role.PlatformAdmin] };
+      expect(await visible(admin)).toHaveLength(people.length * 2);
+    });
+
+    it.each(SUBTREE_CASES)('$name', async ({ viewer, subject, asOf, reportsTo }) => {
+      const seen = await visible(principal(viewer), subject);
+      expect(seen.some((row) => row.day === asOf)).toBe(reportsTo);
+    });
+
+    it('uses the row date: the departed manager keeps pre-reorg rows only', async () => {
+      expect(await visible(principal('acx-ma'), 'acx-a2')).toEqual([
+        { engineer_id: 'acx-a2', day: BEFORE },
+      ]);
+      expect(await visible(principal('acx-mb'), 'acx-a2')).toEqual([
+        { engineer_id: 'acx-a2', day: AFTER },
+      ]);
+    });
+
+    it('shows no rows to a query with no caller set', async () => {
+      const { rows: seen } = await pool.query('select * from app.access_probe');
+      expect(seen).toEqual([]);
+    });
+
+    it('does not trust a manager role claimed in app.roles', async () => {
+      const claimed = { engineerId: 'acx-a1', roles: [Role.Engineer, Role.Manager] };
+      expect(await visible(claimed, 'acx-a2')).toEqual([]);
+    });
+
+    it('refuses writes from the service user: protect adds a read policy only', async () => {
+      await expect(
+        withCaller(pool, principal('acx-a1'), (client) =>
+          client.query('insert into app.access_probe values ($1, $2)', ['acx-a1', AFTER]),
+        ),
+      ).rejects.toThrow(/row-level security/);
+    });
+
+    it('keeps the service user from changing who reports to whom', async () => {
+      await expect(
+        pool.query(
+          "update app.manager_edge set manager_id = 'acx-a1' where engineer_id = 'acx-a2'",
+        ),
+      ).rejects.toThrow(/permission denied/);
+    });
+
+    it('refuses a column that is not a date', async () => {
+      await expect(
+        owner.query("select app.protect('app.access_probe', 'engineer_id', 'engineer_id')"),
+      ).rejects.toThrow(/must be a date or timestamptz column/);
+    });
+  });
+
   it.todo('BE-2: AccessPolicy.canViewEngineer agrees with app.reports_to on every case');
   it.todo('BE-2: AccessPolicy.recordView writes access_log in the same transaction');
-  it.todo('BE-2: a caller-scoped query with no app.engineer_id set sees no rows');
   it.todo('BE-2: manager role is derived from manager_edge, never from X-Dev-Roles');
 });

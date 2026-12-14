@@ -5,12 +5,9 @@ import type { DirectoryRecord } from '@fwcoach/contracts';
  * least ten engineers across three departments and two management levels,
  * plus one reorg so effective dating is exercised.
  *
- * Generated data must be deterministic for a given seed, so a failing test
+ * Generated data is deterministic for a given seed, so a failing test
  * reproduces, and obviously fake (example.com, invented names) so it can never
  * be mistaken for, or mixed with, a real roster.
- *
- * TODO(BE-2): implement generateOrg. The API integration tests and AG-1's
- * end-to-end run build on it.
  */
 export interface SyntheticOrgOptions {
   seed: number;
@@ -28,6 +25,105 @@ export interface SyntheticOrgOptions {
  */
 export type SyntheticPerson = DirectoryRecord;
 
-export function generateOrg(_options: SyntheticOrgOptions): SyntheticPerson[] {
-  throw new Error('generateOrg not implemented (BE-2)');
+const GIVEN = ['Alder', 'Briar', 'Cedar', 'Dune', 'Ember', 'Fern', 'Gale', 'Heath', 'Iris', 'Juno'];
+const FAMILY = ['Sample', 'Fixture', 'Mockford', 'Testwell', 'Placeholder', 'Synthetic', 'Example'];
+
+const DAY_MS = 86_400_000;
+const DEFAULT_START = Date.UTC(2026, 0, 1);
+
+/**
+ * The tree: one top leader, one head per department under them, then
+ * `levels - 1` further management levels of two managers each, then
+ * `engineersPerTeam` engineers under every lowest-level manager. Records come
+ * back in tree order, managers before their reports.
+ *
+ * With `reorgOn` and at least two departments, one seed-chosen team moves to
+ * a lowest-level manager in another department on that date. Each mover gets
+ * a second record. Nobody else changes.
+ */
+export function generateOrg(options: SyntheticOrgOptions): SyntheticPerson[] {
+  const { seed, departments, levels, engineersPerTeam, reorgOn } = options;
+  for (const [name, value] of Object.entries({ departments, levels, engineersPerTeam })) {
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error(`generateOrg: ${name} must be a positive integer, got ${String(value)}.`);
+    }
+  }
+
+  const random = mulberry32(seed);
+  const start = startDate(reorgOn);
+  const people: SyntheticPerson[] = [];
+  /** Lowest-level managers per department, with the engineers under each. */
+  const teams: { lead: SyntheticPerson; members: SyntheticPerson[] }[] = [];
+
+  const add = (managerId: string | null, departmentId: string): SyntheticPerson => {
+    const n = people.length + 1;
+    const employeeId = `syn-${String(seed)}-${String(n).padStart(3, '0')}`;
+    const person: SyntheticPerson = {
+      employeeId,
+      ssoSubject: `sso-${employeeId}`,
+      workEmail: `${employeeId}@example.com`,
+      displayName: `${pick(GIVEN, random)} ${pick(FAMILY, random)} ${String(n)}`,
+      departmentId,
+      managerId,
+      effectiveFrom: start,
+    };
+    people.push(person);
+    return person;
+  };
+
+  const top = add(null, departmentId(seed, 1));
+  for (let d = 1; d <= departments; d += 1) {
+    const dept = departmentId(seed, d);
+    let managers = [add(top.employeeId, dept)];
+    for (let level = 2; level <= levels; level += 1) {
+      managers = managers.flatMap((m) => [add(m.employeeId, dept), add(m.employeeId, dept)]);
+    }
+    for (const lead of managers) {
+      const members = Array.from({ length: engineersPerTeam }, () => add(lead.employeeId, dept));
+      teams.push({ lead, members });
+    }
+  }
+
+  if (reorgOn !== undefined && departments > 1) {
+    const moving = pick(teams, random);
+    const elsewhere = teams.filter((t) => t.lead.departmentId !== moving.lead.departmentId);
+    const target = pick(elsewhere, random).lead;
+    for (const member of moving.members) {
+      people.push({
+        ...member,
+        managerId: target.employeeId,
+        departmentId: target.departmentId,
+        effectiveFrom: reorgOn,
+      });
+    }
+  }
+  return people;
+}
+
+function departmentId(seed: number, n: number): string {
+  return `syn-${String(seed)}-dept-${String(n)}`;
+}
+
+/** Everyone starts on a fixed day, moved back when the reorg would not come after it. */
+function startDate(reorgOn: Date | undefined): Date {
+  if (reorgOn === undefined || reorgOn.getTime() > DEFAULT_START) return new Date(DEFAULT_START);
+  return new Date(reorgOn.getTime() - 365 * DAY_MS);
+}
+
+function pick<T>(items: readonly T[], random: () => number): T {
+  const item = items[Math.floor(random() * items.length)];
+  if (item === undefined) throw new Error('generateOrg: nothing to pick from.');
+  return item;
+}
+
+/** Small seeded generator. Math.random cannot be seeded, and tests must reproduce. */
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
 }

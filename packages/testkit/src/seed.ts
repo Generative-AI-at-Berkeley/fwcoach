@@ -87,10 +87,21 @@ export async function seedOrg(client: Queryable, people: readonly SyntheticPerso
     await client.query(
       `insert into app.manager_edge (engineer_id, manager_id, valid_from, valid_to)
        values ($1, $2, $3, $4)`,
-      [edge.engineerId, edge.managerId, edge.validFrom, edge.validTo],
+      // Sent as UTC days. node-postgres writes a Date in the local time zone,
+      // which moves the edge a day when the machine is not on UTC.
+      [
+        edge.engineerId,
+        edge.managerId,
+        utcDay(edge.validFrom),
+        edge.validTo && utcDay(edge.validTo),
+      ],
     );
   }
   return rows;
+}
+
+function utcDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
 }
 
 /** Removes what `seedOrg` inserted, so a shared test database stays clean. */
