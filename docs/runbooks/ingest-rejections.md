@@ -16,7 +16,7 @@ shows agent versions and ingest failure rates (the BE-4 check in
 - `ingest_batch`: one row per upload with `accepted`, `duplicates`,
   `rejected` and `agent_version`.
 - `ingest_rejection`: one row per record not stored, with `reason`
-  (`invalid_schema`, `not_base64`, `not_json`, `too_large`) and `payload_sha256`. Never
+  (`invalid_schema`, `not_base64`, `not_json`, `too_large`, `out_of_window`) and `payload_sha256`. Never
   the payload.
 
 A spike shows up as a rising failure rate, usually on one agent version.
