@@ -25,6 +25,8 @@ export interface Observation {
   /** Set when this happened inside a subagent run (ADR 0003). */
   subagent?: { parentSessionId: string; subagentId: string };
   model?: { name: string | null; id?: string | null };
+  /** The harness version that wrote this record, when the record says. Overrides the context's. */
+  harnessVersion?: string;
   /** Folder name only. The normalizer rejects anything with a separator. */
   repoName?: string | null;
   credits?: CreditUsage;

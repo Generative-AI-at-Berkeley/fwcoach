@@ -43,10 +43,9 @@ async function main(argv: string[]): Promise<number> {
   const command = positionals[0];
   if (values.help || command === undefined) return print(usage);
 
-  const adapters = defaultAdapters();
-
   if (command === 'status') {
-    for (const adapter of adapters) {
+    // Status has to work before the collector is configured, so it logs at the default level.
+    for (const adapter of defaultAdapters({ logger: createLogger() })) {
       const result = await adapter.detect();
       const found = result.installed ? `found (${result.formats.join(', ')})` : 'not found';
       print(`${adapter.harness}: ${found} ${result.warnings.join('; ')}`.trimEnd());
@@ -63,7 +62,7 @@ async function main(argv: string[]): Promise<number> {
   const logger = createLogger(config.logLevel);
   const deps: DaemonDeps = {
     config,
-    adapters,
+    adapters: defaultAdapters({ logger }),
     // TODO(AG-1): DiskBuffer for the real daemon. MemoryBuffer loses data on exit.
     buffer: new MemoryBuffer(config.bufferMaxBytes),
     // TODO(AG-1): the Jamf credential flow. There is deliberately no fallback token.

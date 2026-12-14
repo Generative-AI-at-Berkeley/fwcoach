@@ -1,0 +1,28 @@
+# Claude Code fixtures
+
+Synthetic transcripts for the adapter's golden-file tests. Each folder is one
+case: `claude/` stands in for `~/.claude`, and `expected.json` holds the
+events it must produce.
+
+| Case            | What it covers                                                                               |
+| --------------- | -------------------------------------------------------------------------------------------- |
+| `normal`        | A prompt, tool calls that succeed, fail and are interrupted, a typed slash command, the end  |
+| `subagent`      | An Agent call and the subagent's own transcript and `meta.json`                              |
+| `orphan`        | A subagent transcript whose parent transcript is gone                                        |
+| `truncated`     | A last line Claude Code is still writing                                                     |
+| `missing-usage` | An assistant response with no `usage` block                                                  |
+| `skill`         | A plugin skill invoked through the Skill tool                                                |
+| `encoding`      | CRLF line endings, 2, 3 and 4 byte UTF-8 characters, malformed lines, a repeated exit record |
+
+Every free-text field, path and tool input contains the word `CANARY`. No
+produced event may contain it.
+
+Records follow the shapes in [docs/formats/claude-code.md](../../../../docs/formats/claude-code.md).
+Nothing was copied from a real session. To change what a case produces, edit
+the transcript, then run:
+
+```sh
+UPDATE_GOLDEN=1 pnpm vitest run --project unit packages/collector/src/adapters/claude-code
+```
+
+and review the diff in `expected.json`.
