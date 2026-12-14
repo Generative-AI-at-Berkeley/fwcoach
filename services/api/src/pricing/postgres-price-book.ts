@@ -37,18 +37,23 @@ export class PostgresPriceBook implements PriceBook {
   private constructor(private readonly table: PriceTable) {}
 
   static async load(db: Queryable): Promise<PostgresPriceBook> {
-    const prices = await db.query(
-      `select id::text as id, kind, key, token_class as "tokenClass",
-         unit_price_usd::text as "unitPriceUsd", unit, source,
-         effective_from::text as "effectiveFrom", effective_to::text as "effectiveTo"
-       from app.price_book`,
+    // One round trip for both tables: the rollup job calls this once per day
+    // it rebuilds.
+    const { rows } = await db.query<{ prices: unknown; aliases: Record<string, string> }>(
+      `select
+         (select coalesce(jsonb_agg(jsonb_build_object(
+            'id', id::text, 'kind', kind, 'key', key, 'tokenClass', token_class,
+            'unitPriceUsd', unit_price_usd::text, 'unit', unit, 'source', source,
+            'effectiveFrom', effective_from::text, 'effectiveTo', effective_to::text)), '[]')
+          from app.price_book) as prices,
+         (select coalesce(jsonb_object_agg(alias, price_key), '{}')
+          from app.model_alias) as aliases`,
     );
-    const aliases = await db.query<{ alias: string; price_key: string }>(
-      'select alias, price_key from app.model_alias',
-    );
+    const loaded = rows[0];
+    if (loaded === undefined) throw new Error('The price book query returned no row.');
     return new PostgresPriceBook({
-      rows: z.array(Row).parse(prices.rows),
-      aliases: new Map(aliases.rows.map((r) => [r.alias, r.price_key])),
+      rows: z.array(Row).parse(loaded.prices),
+      aliases: new Map(Object.entries(loaded.aliases)),
     });
   }
 

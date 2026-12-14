@@ -12,8 +12,12 @@ import { JobName, runJob } from './run-job.js';
  * With no date, rollup runs for yesterday (UTC): the last complete day.
  *   prices: pnpm --filter @fwcoach/api job prices "$PWD/db/seeds/price_book.json"
  * loads the price book seed. It only adds rows, so it is safe on any database.
+ * Retention takes --dry-run to list what it would drop without dropping it:
+ *   pnpm --filter @fwcoach/api job retention --dry-run
  * Set JOB_METRICS_DIR to record each run for node_exporter (docs/observability.md).
  */
+// The retention plan goes to stdout for whoever ran the job (a terminal or
+// the scheduler's log). It names partitions and counts, never row content.
 const [name, arg, explicitDay, extra] = process.argv.slice(2);
 const config = loadJobConfig(name === JobName.Rollup);
 // A rollup scans a whole day, which can outlast the per-request statement
@@ -41,7 +45,20 @@ try {
       );
     }
   } else if (name === JobName.Retention) {
-    await runJob(JobName.Retention, () => applyRetention(pool, new Date()), { metricsDir });
+    const dryRun = arg === '--dry-run';
+    if ((arg !== undefined && !dryRun) || explicitDay !== undefined)
+      throw new Error('Use retention [--dry-run].');
+    await runJob(
+      JobName.Retention,
+      () =>
+        applyRetention(pool, new Date(), {
+          dryRun,
+          log: (line) => {
+            process.stdout.write(`${line}\n`);
+          },
+        }),
+      { metricsDir },
+    );
   } else if (name === JobName.Prices) {
     if (arg === undefined) throw new Error('Pass the seed file: prices <path to price_book.json>.');
     const seed = await readSeed(arg);
