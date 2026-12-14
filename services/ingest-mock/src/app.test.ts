@@ -214,6 +214,72 @@ describe('errors and probes', () => {
     expect(store.messages.size).toBe(1);
   });
 
+  it('answers 429 with Retry-After once a device spends its burst, and stores nothing from that request', async () => {
+    const store = new MemoryEventStore();
+    const at = new Date('2026-12-06T12:00:00Z');
+    const app = buildApp({
+      store,
+      logger: false,
+      now: () => at,
+      limits: { ratePerMinute: 6, rateBurst: 1, maxRecordBytes: 65_536 },
+    });
+    const first = await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: auth,
+      payload: batch,
+    });
+    expect(first.statusCode).toBe(200);
+    const fresh = encodeBatch([{ ...event, event_id: '22222222-2222-4222-8222-222222222222' }], {
+      agentVersion: '0.1.0',
+    });
+    const limited = await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: auth,
+      payload: fresh,
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['retry-after']).toBe('10');
+    expect(store.messages.size).toBe(1);
+    // Another device is not affected.
+    const other = await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: { authorization: 'Bearer another-device' },
+      payload: fresh,
+    });
+    expect(other.statusCode).toBe(200);
+  });
+
+  it('rejects a record over the size limit as too large and stores the rest of the batch', async () => {
+    const store = new MemoryEventStore();
+    const app = buildApp({
+      store,
+      logger: false,
+      now: () => new Date('2026-12-06T12:00:00Z'),
+      limits: { ratePerMinute: 6, rateBurst: 20, maxRecordBytes: 4_000 },
+    });
+    const big = {
+      ...event,
+      event_id: '33333333-3333-4333-8333-333333333333',
+      msg: 'x'.repeat(5_000),
+    };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: auth,
+      payload: encodeBatch([event, big], { agentVersion: '0.1.0' }),
+    });
+    expect(res.json()).toEqual({
+      partialSuccess: {
+        rejectedLogRecords: 1,
+        errorMessage: 'record 1: record is larger than 4000 bytes',
+      },
+    });
+    expect(store.messages.size).toBe(1);
+  });
+
   it('reports not ready when the store is down', async () => {
     const store = {
       kind: StoreKind.Postgres,

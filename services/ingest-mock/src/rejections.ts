@@ -51,6 +51,11 @@ export function decodeRejection(record: DecodedRecord & { ok: false }, raw: stri
   };
 }
 
+/** A rejection row for a record over the size limit. */
+export function tooLargeRejection(index: number, raw: string): Rejection {
+  return { index, reason: RejectionReason.too_large, msgId: null, payloadSha256: sha256(raw) };
+}
+
 /** A rejection row for a decoded message dated outside the window. */
 export function windowRejection(index: number, msgId: string, raw: string): Rejection {
   return { index, reason: RejectionReason.out_of_window, msgId, payloadSha256: sha256(raw) };
