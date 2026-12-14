@@ -490,6 +490,60 @@
         }
       }
     },
+    "/v1/practice/health": {
+      "get": {
+        "summary": "Managers (scoped to subtree), admins. Counts per rule, never people.",
+        "description": "Draft. The response shape is the dashboard's proposal and none owns the final one. Returns 501 until none lands.",
+        "x-status": "draft",
+        "x-ticket": "none",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "First UTC day of the range, inclusive.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "UTC day the range ends, exclusive.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeHealth"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. `detail` says what broke and what to do.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "summary": "Liveness.",
@@ -856,6 +910,10 @@
           "suggestedSkills"
         ],
         "additionalProperties": false
+      },
+      "FindingSeveritySchema": {
+        "type": "string",
+        "enum": ["info", "warning", "critical"]
       },
       "FleetHealth": {
         "type": "object",
@@ -1455,6 +1513,167 @@
         "required": ["id", "name"],
         "additionalProperties": false
       },
+      "PracticeHealth": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "$ref": "#/components/schemas/Range"
+          },
+          "dataThrough": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Day"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totals": {
+            "$ref": "#/components/schemas/PracticeTotals"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PracticeRule"
+            }
+          }
+        },
+        "required": ["range", "dataThrough", "totals", "rules"],
+        "additionalProperties": false
+      },
+      "PracticeRule": {
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/FindingSeveritySchema"
+          },
+          "engineers": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "findings": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "$ref": "#/components/schemas/Day"
+                },
+                "engineers": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["day", "engineers"],
+              "additionalProperties": false
+            }
+          },
+          "departments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "orgUnitId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "engineers": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["orgUnitId", "name", "engineers"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ruleId",
+          "name",
+          "description",
+          "guidance",
+          "severity",
+          "engineers",
+          "findings",
+          "trend",
+          "departments"
+        ],
+        "additionalProperties": false
+      },
+      "PracticeTotals": {
+        "type": "object",
+        "properties": {
+          "engineersInScope": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "activeEngineers": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "engineersWithFindings": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "engineersWithCritical": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "$ref": "#/components/schemas/Day"
+                },
+                "engineersWithFindings": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["day", "engineersWithFindings"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "engineersInScope",
+          "activeEngineers",
+          "engineersWithFindings",
+          "engineersWithCritical",
+          "trend"
+        ],
+        "additionalProperties": false
+      },
       "Problem": {
         "type": "object",
         "properties": {
@@ -1494,7 +1713,7 @@
       },
       "RejectionReason": {
         "type": "string",
-        "enum": ["invalid_schema", "not_base64", "too_large"]
+        "enum": ["invalid_schema", "not_base64", "not_json", "too_large", "out_of_window"]
       },
       "ReportSummary": {
         "type": "object",

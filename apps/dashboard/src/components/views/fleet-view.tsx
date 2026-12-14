@@ -27,6 +27,8 @@ const REASON_LABEL: Record<api.RejectionReason, string> = {
   invalid_schema: 'Failed schema check',
   too_large: 'Over the size limit',
   not_base64: 'Not base64',
+  not_json: 'Not JSON',
+  out_of_window: 'Date out of range',
 };
 
 function Health({ data }: { data: api.FleetHealth }) {

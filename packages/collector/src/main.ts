@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { encodeBatch } from '@fwcoach/contracts';
 
 import { defaultAdapters } from './adapters/registry.js';
+import { devCredentials } from './auth/credential-provider.js';
 import { MemoryBuffer } from './buffer/memory-buffer.js';
 import { loadConfig } from './config.js';
 import { collectOnce, flushOnce, runDaemon, type DaemonDeps } from './daemon.js';
@@ -42,10 +43,9 @@ async function main(argv: string[]): Promise<number> {
   const command = positionals[0];
   if (values.help || command === undefined) return print(usage);
 
-  const adapters = defaultAdapters();
-
   if (command === 'status') {
-    for (const adapter of adapters) {
+    // Status has to work before the collector is configured, so it logs at the default level.
+    for (const adapter of defaultAdapters({ logger: createLogger() })) {
       const result = await adapter.detect();
       const found = result.installed ? `found (${result.formats.join(', ')})` : 'not found';
       print(`${adapter.harness}: ${found} ${result.warnings.join('; ')}`.trimEnd());
@@ -65,9 +65,8 @@ async function main(argv: string[]): Promise<number> {
     adapters: defaultAdapters({ logger }),
     // TODO(AG-1): DiskBuffer for the real daemon. MemoryBuffer loses data on exit.
     buffer: new MemoryBuffer(config.bufferMaxBytes),
-    // TODO(AG-1): pass a CredentialProvider (Jamf flow, or config.devToken
-    // against ingest-mock). There is deliberately no fallback token.
-    uploader: new HttpUploader(config.ingestUrl),
+    // TODO(AG-1): the Jamf credential flow. There is deliberately no fallback token.
+    uploader: new HttpUploader(config.ingestUrl, devCredentials(config.devToken), version),
     logger,
     agentVersion: version,
     // TODO(AG-1): the device ID comes from registration, not a constant.

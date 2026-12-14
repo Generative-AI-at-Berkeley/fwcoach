@@ -21,6 +21,9 @@ the reconciliation test, which also fails if a case produces a session that
 is not listed or misses one that is. Update it
 by hand, never from the adapter's output.
 
+One response in `normal` has two entries in `usage.iterations`. That shape is
+assumed, not observed: every real record checked had one entry.
+
 Every free-text field, path and tool input contains the word `CANARY`. No
 produced event may contain it.
 

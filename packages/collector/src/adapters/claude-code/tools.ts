@@ -20,11 +20,23 @@ const COMMAND_NAME = /^\/?([\w.:-]{1,200})$/;
 // passed to the Skill tool, so a failed call can hold free text or a path.
 const SKILL_NAME = /^[\w.-]{1,128}(:[\w.-]{1,128})?$/;
 
+// A tool name, an agent type and an agent status are short identifiers too.
+// They come from the model's call, a meta.json and the result record, so
+// anything else could be text and is refused the same way.
+const PLAIN_NAME = /^[\w.:-]{1,128}$/;
+
 /** Sent in place of a name that was refused. */
 const UNKNOWN = 'unknown';
 
 /** Called when a name was refused. Counted and logged by the adapter, never with the name. */
 export type OnUnsafeName = () => void;
+
+/** The value if it is a plain name. Otherwise nothing, and the refusal is counted. */
+function plain(value: string | undefined, onUnsafeName: OnUnsafeName): string | undefined {
+  if (value === undefined || PLAIN_NAME.test(value)) return value;
+  onUnsafeName();
+  return undefined;
+}
 
 /** `<plugin>:<name>` IDs name their plugin. A user or project skill has no prefix. */
 function pluginOf(id: string): string | undefined {
@@ -92,11 +104,12 @@ export function onUser(
 function toolResult(
   rec: Json,
   block: Json,
-  [name, startedAt]: [string, string],
+  [called, startedAt]: [string, string],
   finishedAt: string,
   lookupAgent: AgentLookup,
   onUnsafeName: OnUnsafeName,
 ): Pick<Observation, 'type' | 'msg' | 'data'> {
+  const name = plain(called, onUnsafeName) ?? UNKNOWN;
   const elapsed = Date.parse(finishedAt) - Date.parse(startedAt);
   const duration = elapsed >= 0 ? { duration_ms: elapsed } : {};
   // A failed tool's toolUseResult is its error text. Only read it as an object.
@@ -149,8 +162,9 @@ function toolResult(
   if (AGENT_TOOLS.has(name)) {
     const agentId = str(detail['agentId']);
     // From the subagent's meta.json, so the Agent tool's input is never read.
-    const agentType = agentId === undefined ? undefined : lookupAgent(agentId);
-    const status = str(detail['status']);
+    const agentType = plain(agentId === undefined ? undefined : lookupAgent(agentId), onUnsafeName);
+    // A status that is not a plain word is treated as not recorded, so the run block is left out.
+    const status = plain(str(detail['status']), onUnsafeName);
     // A background agent returns at once, so the call's duration says nothing about the run.
     const ran = detail['isAsync'] !== true && status !== undefined && 'duration_ms' in duration;
     return {
