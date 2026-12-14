@@ -81,6 +81,36 @@ describe('onUser', () => {
     expect((event as Observation).data['artifact']).toMatchObject({ resolved: false });
   });
 
+  it('refuses a tool name, agent type or agent status that is not a plain name', () => {
+    const pending: Pending = {};
+    onAssistant(
+      [
+        { type: 'tool_use', id: 't1', name: 'run CANARY now', input: {} },
+        { type: 'tool_use', id: 't2', name: 'Agent', input: {} },
+      ],
+      '2026-11-02T10:00:00.000Z',
+      pending,
+    );
+    const onUnsafe = vi.fn();
+    const events = onUser(
+      { toolUseResult: { agentId: 'a1', status: 'stopped: CANARY' } },
+      [
+        { type: 'tool_result', tool_use_id: 't1', content: 'x' },
+        { type: 'tool_result', tool_use_id: 't2', content: 'x' },
+      ],
+      AT,
+      pending,
+      () => '/home/CANARY/agent',
+      base,
+      onUnsafe,
+    );
+    expect(JSON.stringify(events)).not.toContain('CANARY');
+    expect(events[0]?.data['tool']).toEqual({ name: 'unknown', duration_ms: 5000 });
+    expect(events[1]?.data['artifact']).toMatchObject({ name: 'unknown', resolved: false });
+    expect(events[1]?.data['subagent']).toBeUndefined();
+    expect(onUnsafe).toHaveBeenCalledTimes(3);
+  });
+
   it('treats the Task tool, the pre-2.x name, as an agent call', () => {
     const [event] = run({ toolUseResult: { agentId: 'a1', status: 'completed' } }, [
       'Task',

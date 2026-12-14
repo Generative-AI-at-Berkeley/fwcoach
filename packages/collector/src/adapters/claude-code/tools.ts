@@ -2,7 +2,7 @@ import { EventType } from '@fwcoach/contracts';
 
 import type { Observation } from '../types.js';
 import { type AgentLookup, type Base, isObject, type Json, type Pending, str } from './record.js';
-import { AGENT_TOOLS, ArtifactKind, FailureType, InvocationSource } from './values.js';
+import { AGENT_TOOLS, ArtifactKind, FailureType, InvocationSource, SKILL_TOOL } from './values.js';
 
 // An interrupted session never sends some results. Bound what we carry.
 // Pending calls are also cleared at each process exit (parser.ts).
@@ -16,8 +16,33 @@ const COMMAND_TAG = /<command-name>([^<]{0,256})<\/command-name>/;
 // tag happened to hold, is skipped so it never becomes artifact.name.
 const COMMAND_NAME = /^\/?([\w.:-]{1,200})$/;
 
+// A skill ID is `name` or `plugin:name`. commandName is whatever the model
+// passed to the Skill tool, so a failed call can hold free text or a path.
+const SKILL_NAME = /^[\w.-]{1,128}(:[\w.-]{1,128})?$/;
+
+// A tool name, an agent type and an agent status are short identifiers too.
+// They come from the model's call, a meta.json and the result record, so
+// anything else could be text and is refused the same way.
+const PLAIN_NAME = /^[\w.:-]{1,128}$/;
+
+/** Sent in place of a name that was refused. */
+const UNKNOWN = 'unknown';
+
 /** Called when a name was refused. Counted and logged by the adapter, never with the name. */
 export type OnUnsafeName = () => void;
+
+/** The value if it is a plain name. Otherwise nothing, and the refusal is counted. */
+function plain(value: string | undefined, onUnsafeName: OnUnsafeName): string | undefined {
+  if (value === undefined || PLAIN_NAME.test(value)) return value;
+  onUnsafeName();
+  return undefined;
+}
+
+/** `<plugin>:<name>` IDs name their plugin. A user or project skill has no prefix. */
+function pluginOf(id: string): string | undefined {
+  const at = id.indexOf(':');
+  return at > 0 ? id.slice(0, at) : undefined;
+}
 
 /** Remembers each tool call's name and start, until its result arrives. Never its input. */
 export function onAssistant(content: unknown[], timestamp: string, pending: Pending): void {
@@ -50,7 +75,7 @@ export function onUser(
       onUnsafeName();
       return [];
     }
-    const plugin = name.includes(':') ? name.slice(0, name.indexOf(':')) : undefined;
+    const plugin = pluginOf(name);
     return [
       {
         ...base(EventType.CommandInvoked, 'command invoked'),
@@ -70,7 +95,7 @@ export function onUser(
     // A result whose call we never saw cannot be named, so it is skipped.
     if (id === undefined || call === undefined) return;
     Reflect.deleteProperty(pending, id);
-    const result = toolResult(rec, block, call, timestamp, agentType);
+    const result = toolResult(rec, block, call, timestamp, agentType, onUnsafeName);
     out.push({ ...base(result.type, result.msg, index), data: result.data });
   });
   return out;
@@ -79,10 +104,12 @@ export function onUser(
 function toolResult(
   rec: Json,
   block: Json,
-  [name, startedAt]: [string, string],
+  [called, startedAt]: [string, string],
   finishedAt: string,
   lookupAgent: AgentLookup,
+  onUnsafeName: OnUnsafeName,
 ): Pick<Observation, 'type' | 'msg' | 'data'> {
+  const name = plain(called, onUnsafeName) ?? UNKNOWN;
   const elapsed = Date.parse(finishedAt) - Date.parse(startedAt);
   const duration = elapsed >= 0 ? { duration_ms: elapsed } : {};
   // A failed tool's toolUseResult is its error text. Only read it as an object.
@@ -109,11 +136,35 @@ function toolResult(
     };
   }
 
+  // The result repeats the skill ID the model asked for, so the call's input is never read.
+  // `<plugin>:<skill>` matches the inventory ID AG-4 joins on.
+  const requested = name === SKILL_TOOL ? str(detail['commandName']) : undefined;
+  if (requested !== undefined) {
+    const safe = SKILL_NAME.test(requested);
+    if (!safe) onUnsafeName();
+    const skill = safe ? requested : UNKNOWN;
+    const plugin = safe ? pluginOf(skill) : undefined;
+    return {
+      type: EventType.CommandInvoked,
+      msg: 'skill invoked',
+      data: {
+        artifact: {
+          name: skill,
+          type: ArtifactKind.Skill,
+          resolved: detail['success'] === true,
+          ...(plugin && { plugin }),
+        },
+        invocation: { source: InvocationSource.Tool },
+      },
+    };
+  }
+
   if (AGENT_TOOLS.has(name)) {
     const agentId = str(detail['agentId']);
     // From the subagent's meta.json, so the Agent tool's input is never read.
-    const agentType = agentId === undefined ? undefined : lookupAgent(agentId);
-    const status = str(detail['status']);
+    const agentType = plain(agentId === undefined ? undefined : lookupAgent(agentId), onUnsafeName);
+    // A status that is not a plain word is treated as not recorded, so the run block is left out.
+    const status = plain(str(detail['status']), onUnsafeName);
     // A background agent returns at once, so the call's duration says nothing about the run.
     const ran = detail['isAsync'] !== true && status !== undefined && 'duration_ms' in duration;
     return {
@@ -121,7 +172,7 @@ function toolResult(
       msg: 'agent invoked',
       data: {
         artifact: {
-          name: agentType ?? 'unknown',
+          name: agentType ?? UNKNOWN,
           type: ArtifactKind.Agent,
           resolved: agentType !== undefined,
         },
