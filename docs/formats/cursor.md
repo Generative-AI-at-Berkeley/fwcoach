@@ -1,7 +1,8 @@
 # Cursor format (IDE and Cursor Agent)
 
-- Versions observed: Cursor IDE 3.6.31 on macOS 26 (Darwin 25.4), with sessions
-  the same install wrote from 3.4 onward. Cursor Agent CLI: none, see below.
+- Versions observed: Cursor IDE 3.6.31 on macOS 26 (Darwin 25.4). The database
+  also held sessions written by earlier versions of the same install. Which
+  versions is not recorded. Cursor Agent CLI: none, see below.
 - Last verified: 2026-12-14 by AG-3
 
 The IDE and the CLI agent are two harnesses, `cursor` and `cursor-agent`
@@ -268,9 +269,10 @@ offset, complete lines only.
   stuck in `loading`, with no `composerData` row. Likely a background or
   subagent run that was cut off. They are reported as their own session, with
   no subagent link since nothing names a parent.
-- **Versions before 3.4.** `_v` below 13 on a composer or below 3 on a bubble
-  was not seen. The adapter reads such a row with the same field checks and
-  logs the version once.
+- **Other record versions.** Only `_v` 13 and 16 on a composer and 3 on a
+  bubble were seen, and the database does not say which Cursor version wrote
+  which. The adapter reads a row with any other `_v` with the same field
+  checks and logs the version once.
 - **The legacy inline layout.** Bubbles inside `composerData.conversationMap`
   or a `conversation` array. Not seen. Detected and reported, not read.
 - **Whether any current version fills `tokenCount`.** It is empty on 3.6.31
