@@ -2,6 +2,8 @@ import { EventType } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import type { Observation } from '../types.js';
+import { type AgentLookup, type Base, isObject, isTime, type Json, str } from './record.js';
+import { onAssistant, onUser } from './tools.js';
 import { RecordType } from './record-type.js';
 
 /**
@@ -24,38 +26,31 @@ export const FileState = z.object({
   f: z.string(),
   /** startTime of the last process exit turned into sessionEnd. */
   e: z.number().optional(),
+  /** Passes this file was held because a subagent's meta.json did not parse yet. */
+  w: z.number().int().positive().optional(),
+  /** Tool calls still waiting for a result: id to [tool name, timestamp]. */
+  p: z.record(z.string(), z.tuple([z.string(), z.string()])),
 });
 export type FileState = z.infer<typeof FileState>;
 
-export const freshState = (): FileState => ({ o: 0, l: 0, f: '' });
+export const freshState = (): FileState => ({ o: 0, l: 0, f: '', p: {} });
 
 export interface ParseContext {
   sessionId: string;
+  agentType: AgentLookup;
 }
-
-type Json = Record<string, unknown>;
-const isObject = (v: unknown): v is Json =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
-const isTime = (v: string | undefined): v is string =>
-  v !== undefined && !Number.isNaN(Date.parse(v));
 
 /** Last path segment of a working directory, for either separator. */
 function folderName(cwd: string): string | undefined {
   return cwd.split(/[\\/]/).findLast((part) => part.length > 0);
 }
 
-/** Builds the shared part of an observation for one record. */
-type Base = (
-  type: Observation['type'],
-  msg: string,
-  ...key: (string | number)[]
-) => Omit<Observation, 'data'>;
-
 export interface Parsed {
   observations: Observation[];
   /** Complete lines that were not a JSON object. Counted so format drift is visible. */
   malformed: number;
+  /** Names refused because they did not look like a name, for example a path. */
+  unsafeNames: number;
 }
 
 /**
@@ -67,6 +62,10 @@ export interface Parsed {
 export function parseLines(lines: readonly string[], state: FileState, ctx: ParseContext): Parsed {
   const observations: Observation[] = [];
   let malformed = 0;
+  let unsafeNames = 0;
+  const unsafe = () => {
+    unsafeNames += 1;
+  };
   for (const line of lines) {
     state.l += 1;
     if (line.trim() === '') continue;
@@ -81,12 +80,18 @@ export function parseLines(lines: readonly string[], state: FileState, ctx: Pars
       malformed += 1;
       continue;
     }
-    parseRecord(record, state, ctx, observations);
+    parseRecord(record, state, ctx, observations, unsafe);
   }
-  return { observations, malformed };
+  return { observations, malformed, unsafeNames };
 }
 
-function parseRecord(rec: Json, state: FileState, ctx: ParseContext, out: Observation[]): void {
+function parseRecord(
+  rec: Json,
+  state: FileState,
+  ctx: ParseContext,
+  out: Observation[],
+  onUnsafeName: () => void,
+): void {
   const timestamp = str(rec['timestamp']);
   const cwd = str(rec['cwd']);
   const folder = cwd === undefined ? undefined : folderName(cwd);
@@ -110,6 +115,23 @@ function parseRecord(rec: Json, state: FileState, ctx: ParseContext, out: Observ
       out.push({ ...base(EventType.SessionStart, 'session started'), data: {} });
     }
   }
+
+  const message = isObject(rec['message']) ? rec['message'] : {};
+  if (
+    rec['type'] === RecordType.Assistant &&
+    isTime(timestamp) &&
+    Array.isArray(message['content'])
+  ) {
+    onAssistant(message['content'], timestamp, state.p);
+  }
+  if (rec['type'] === RecordType.User && isTime(timestamp)) {
+    out.push(
+      ...onUser(rec, message['content'], timestamp, state.p, ctx.agentType, base, onUnsafeName),
+    );
+  }
+
+  // The process that made these calls has exited, so their results never come.
+  if (rec['type'] === RecordType.CostState) state.p = {};
 
   if (rec['type'] === RecordType.CostState && state.t !== undefined) {
     // A process exit record. A resumed session has one per process, and one
