@@ -129,13 +129,13 @@ including empty days. The worker reads raw events under the
 
 ## Dimensions and reference data
 
-| Table         | Notes                                                                                                                                                          |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `harness_dim` | claude-code, cursor, cursor-agent, kiro.                                                                                                                       |
-| `model_dim`   | Model IDs as reported, plus a normalised family.                                                                                                               |
-| `skill_dim`   | De-duplicated by content hash plus ID. Carries the InstalledSkill fields.                                                                                      |
-| `model_alias` | Maps reported model IDs to a `price_book` key. Explicit only: an unknown ID stays unpriced, never fuzzy-matched.                                               |
-| `price_book`  | `kind` (token, credit, gpu), `key` (model, provider or deployment), `token_class`, `unit_price_usd`, `source`, `effective_from`, `effective_to`. See ADR 0005. |
+| Table         | Notes                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `harness_dim` | claude-code, cursor, cursor-agent, kiro.                                                                                                                                                                                                                                                                                                     |
+| `model_dim`   | Model IDs as reported, plus a normalised family.                                                                                                                                                                                                                                                                                             |
+| `skill_dim`   | De-duplicated by content hash plus ID. Carries the InstalledSkill fields.                                                                                                                                                                                                                                                                    |
+| `model_alias` | `alias`, `price_key`, `source`. Maps a reported model ID to a `price_book` key. Exact match only: an unknown ID stays unpriced, never fuzzy-matched. Insert-only.                                                                                                                                                                            |
+| `price_book`  | `kind` (token, credit, gpu), `key` (model, provider or deployment), `token_class`, `unit_price_usd`, `unit`, `source`, `effective_from`, `effective_to`. Insert-only: a price change is a new row, and for a day the row with the latest `effective_from` wins, then the highest `id`. Seeded from `db/seeds/price_book.json`. See ADR 0005. |
 
 ## Audit
 

@@ -1,5 +1,6 @@
 import { loadJobConfig } from '../config.js';
 import { createPool } from '../db.js';
+import { loadSeed, readSeed } from '../pricing/seed.js';
 import { applyRetention } from './retention.js';
 import { rollupDay } from './rollup-daily.js';
 import { JobName, runJob } from './run-job.js';
@@ -9,6 +10,8 @@ import { JobName, runJob } from './run-job.js';
  *   dev:    pnpm --filter @fwcoach/api job rollup 2026-12-01
  *   image:  node dist/jobs/cli.js rollup 2026-12-01
  * With no date, rollup runs for yesterday (UTC): the last complete day.
+ *   prices: pnpm --filter @fwcoach/api job prices "$PWD/db/seeds/price_book.json"
+ * loads the price book seed. It only adds rows, so it is safe on any database.
  * Set JOB_METRICS_DIR to record each run for node_exporter (docs/observability.md).
  */
 const [name, arg] = process.argv.slice(2);
@@ -25,7 +28,13 @@ try {
     await runJob(JobName.Rollup, () => rollupDay(pool, day), { metricsDir, dataThrough });
   } else if (name === JobName.Retention) {
     await runJob(JobName.Retention, () => applyRetention(pool, new Date()), { metricsDir });
-  } else throw new Error(`Unknown job "${name ?? ''}". Expected rollup or retention.`);
+  } else if (name === JobName.Prices) {
+    if (arg === undefined) throw new Error('Pass the seed file: prices <path to price_book.json>.');
+    const seed = await readSeed(arg);
+    await runJob(JobName.Prices, () => loadSeed(pool, seed), { metricsDir });
+  } else {
+    throw new Error(`Unknown job "${name ?? ''}". Expected rollup, retention or prices.`);
+  }
 } finally {
   await pool.end();
 }
