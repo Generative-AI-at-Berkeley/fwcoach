@@ -1,0 +1,326 @@
+import { api } from '@fwcoach/contracts';
+import { expect, type Locator, type Page, test } from '@playwright/test';
+
+/**
+ * One check per view from spec 7.6, in mock mode. Each reads the response the
+ * page itself received through the proxy and expects those numbers on screen,
+ * so a view cannot drift from the API for the same range. A second pass nulls
+ * fields in that response and expects "Not measured" or "Not priced".
+ *
+ * The formatters are written out here on purpose. Importing the dashboard's
+ * would only prove it agrees with itself.
+ */
+const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const usd = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 0,
+});
+const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 0 });
+
+const NOT_MEASURED = 'Not measured';
+const NOT_PRICED = 'Not priced';
+
+const HARNESS_LABEL: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  cursor: 'Cursor IDE',
+  'cursor-agent': 'Cursor Agent',
+  kiro: 'Kiro',
+};
+
+const share = (part: number, whole: number) =>
+  whole === 0 ? NOT_MEASURED : percent.format(part / whole);
+const cost = (value: number | null) => (value === null ? NOT_PRICED : usd.format(value));
+
+interface Ranged {
+  range: { to: string };
+}
+
+/**
+ * Opens `url` and returns what it fetched from `apiPath` for the period on
+ * screen. Views also fetch the period before, to compare, so the response
+ * with the later range is the current one.
+ */
+async function open<T extends Ranged>(
+  page: Page,
+  url: string,
+  apiPath: RegExp,
+  parse: (body: unknown) => T,
+): Promise<T> {
+  const bodies: Promise<unknown>[] = [];
+  page.on('response', (response) => {
+    if (apiPath.test(new URL(response.url()).pathname) && response.ok()) {
+      bodies.push(response.json());
+    }
+  });
+  await page.goto(url);
+  await page.waitForLoadState('networkidle');
+  const parsed = (await Promise.all(bodies)).map(parse);
+  const current = parsed.sort((a, b) => b.range.to.localeCompare(a.range.to))[0];
+  if (!current) throw new Error(`${url} never fetched ${String(apiPath)}.`);
+  return current;
+}
+
+/** Rewrites every response from `apiPath` before the page sees it. */
+async function rewrite(
+  page: Page,
+  apiPath: RegExp,
+  change: (body: Record<string, unknown>) => void,
+): Promise<void> {
+  await page.route(
+    (url) => apiPath.test(url.pathname),
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as Record<string, unknown>;
+      change(body);
+      await route.fulfill({ response, json: body });
+    },
+  );
+}
+
+/** The KPI card with this label. KPI cards come before the widget cards. */
+function kpi(page: Page, label: string): Locator {
+  return page
+    .locator('.fw-card')
+    .filter({ has: page.getByText(label, { exact: true }) })
+    .first();
+}
+
+function row(page: Page, name: string): Locator {
+  return page.getByRole('row').filter({ hasText: name });
+}
+
+const SKILLS = /^\/api\/v1\/skills\/adoption$/;
+const ORG = /^\/api\/v1\/org\/[^/]+\/overview$/;
+const LEADER = /^\/api\/v1\/leaders\/[^/]+\/rollup$/;
+const PRACTICE = /^\/api\/v1\/practice\/health$/;
+
+test.describe('numbers match the API', () => {
+  test('skill adoption', async ({ page }) => {
+    const data = await open(page, '/skills', SKILLS, (body) => api.SkillAdoption.parse(body));
+    const t = data.totals;
+
+    const using = kpi(page, 'Engineers using skills');
+    await expect(using).toContainText(share(t.engineersUsingSkills, t.engineersInScope));
+    await expect(using).toContainText(
+      `${integer.format(t.engineersUsingSkills)} of ${integer.format(t.engineersInScope)} engineers`,
+    );
+    await expect(kpi(page, 'Installed a skill')).toContainText(
+      `${integer.format(t.engineersWithSkills)} of ${integer.format(t.engineersInScope)}`,
+    );
+    await expect(kpi(page, 'Active last 7 days')).toContainText(
+      `${integer.format(t.engineersUsingLast7Days)} of ${integer.format(t.engineersInScope)}`,
+    );
+
+    // The table pages, so check the skills on its first page.
+    let checked = 0;
+    for (const skill of data.skills) {
+      const line = row(page, skill.name);
+      if ((await line.count()) === 0) continue;
+      await expect(line).toContainText(
+        `${integer.format(skill.activeEngineers)} of ${integer.format(skill.installedEngineers)}`,
+      );
+      await expect(line).toContainText(share(skill.activeEngineers, skill.installedEngineers));
+      await expect(line).toContainText(integer.format(skill.invocations));
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  test('org overview', async ({ page }) => {
+    const data = await open(page, '/org', ORG, (body) => api.OrgOverview.parse(body));
+
+    await expect(kpi(page, 'Active engineers')).toContainText(
+      `${integer.format(data.activeEngineers)} of ${integer.format(data.engineers)}`,
+    );
+    const total = kpi(page, 'Estimated cost');
+    await expect(total).toContainText(cost(data.cost.costUsd));
+    // A cost always shows its coverage.
+    await expect(total).toContainText(`${percent.format(data.cost.costCoverage)} of usage priced`);
+    await expect(kpi(page, 'Sessions per engineer')).toContainText(
+      data.sessionsPerEngineer.p50 === null
+        ? NOT_MEASURED
+        : integer.format(data.sessionsPerEngineer.p50),
+    );
+    await expect(kpi(page, 'Subagent share')).toContainText(
+      data.subagentShare === null ? NOT_MEASURED : percent.format(data.subagentShare),
+    );
+
+    expect(data.harnesses.length).toBeGreaterThan(0);
+    for (const harness of data.harnesses) {
+      const line = row(page, HARNESS_LABEL[harness.harness] ?? harness.harness);
+      await expect(
+        line.getByRole('img', {
+          name: `${integer.format(harness.activeEngineers)} of ${integer.format(data.engineers)} engineers`,
+        }),
+      ).toBeVisible();
+      await expect(line).toContainText(integer.format(harness.sessions));
+      await expect(line).toContainText(cost(harness.cost.costUsd));
+      if (harness.tokens !== null) {
+        await expect(line).toContainText(`${compact.format(harness.tokens)} tokens`);
+      } else if (harness.credits !== null) {
+        // Credits stay credits. They are never shown as tokens or dollars.
+        await expect(line).toContainText(`${integer.format(harness.credits)} credits`);
+      } else {
+        await expect(line).toContainText(NOT_MEASURED);
+      }
+    }
+    // The mock org has tools with no token counts and no price. Neither may read as zero.
+    expect(data.harnesses.some((h) => h.tokens === null && h.credits === null)).toBe(true);
+    expect(data.harnesses.some((h) => h.cost.costUsd === null)).toBe(true);
+    await expect(page.getByText('$0', { exact: true })).toHaveCount(0);
+
+    for (const bucket of data.sessionsPerEngineer.buckets) {
+      await expect(
+        page.getByTitle(
+          `${integer.format(bucket.engineers)} engineers had ${integer.format(bucket.from)} to ${integer.format(bucket.to)} sessions`,
+        ),
+      ).toBeVisible();
+    }
+  });
+
+  test('leader drill-down', async ({ page }) => {
+    const data = await open(page, '/leaders', LEADER, (body) => api.LeaderRollup.parse(body));
+
+    await expect(kpi(page, 'Active engineers')).toContainText(
+      `${integer.format(data.total.activeEngineers)} of ${integer.format(data.total.engineers)}`,
+    );
+    await expect(kpi(page, 'Sessions')).toContainText(integer.format(data.total.sessions));
+    const total = kpi(page, 'Estimated cost');
+    await expect(total).toContainText(cost(data.total.cost.costUsd));
+    await expect(total).toContainText(
+      `${percent.format(data.total.cost.costCoverage)} of usage priced`,
+    );
+
+    const teams = page.locator('.fw-card').filter({ hasText: `Teams under ${data.manager.name}` });
+    expect(data.teams.length).toBeGreaterThan(0);
+    for (const team of data.teams) {
+      const line = teams.getByRole('row').filter({ hasText: team.managerName });
+      await expect(line).toContainText(
+        `${integer.format(team.activeEngineers)} of ${integer.format(team.engineers)}`,
+      );
+      await expect(line).toContainText(integer.format(team.sessions));
+      await expect(line).toContainText(cost(team.cost.costUsd));
+      await expect(line).toContainText(`${percent.format(team.cost.costCoverage)} of usage priced`);
+    }
+
+    // People and teams are listed by name, never by a usage metric (spec 8).
+    for (const title of [`Teams under ${data.manager.name}`, `Reporting to ${data.manager.name}`]) {
+      const card = page.locator('.fw-card').filter({ hasText: title });
+      const names = await card.locator('tbody tr td:first-child').allInnerTexts();
+      const shown = names.map((name) => name.split('\n').at(-1)?.trim() ?? '');
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown).toEqual([...shown].sort((a, b) => a.localeCompare(b)));
+    }
+  });
+
+  test('leader drill-down adds the teams below at two levels', async ({ page }) => {
+    const first = await open(page, '/leaders', LEADER, (body) => api.LeaderRollup.parse(body));
+    const deeper = page.waitForResponse(
+      (response) =>
+        LEADER.test(new URL(response.url()).pathname) && response.url().includes('depth=2'),
+    );
+    await page.getByRole('tab', { name: '2 levels' }).click();
+    const data = api.LeaderRollup.parse(await (await deeper).json());
+
+    expect(data.teams.length).toBeGreaterThan(first.teams.length);
+    const teams = page.locator('.fw-card').filter({ hasText: `Teams under ${data.manager.name}` });
+    for (const team of data.teams) {
+      await expect(teams.getByRole('row').filter({ hasText: team.managerName })).toContainText(
+        integer.format(team.sessions),
+      );
+    }
+  });
+
+  test('practice health', async ({ page }) => {
+    const data = await open(page, '/practice', PRACTICE, (body) => api.PracticeHealth.parse(body));
+    const t = data.totals;
+
+    const withFindings = kpi(page, 'Engineers with findings');
+    await expect(withFindings).toContainText(share(t.engineersWithFindings, t.activeEngineers));
+    await expect(withFindings).toContainText(
+      `${integer.format(t.engineersWithFindings)} of ${integer.format(t.activeEngineers)} active engineers`,
+    );
+    await expect(kpi(page, 'With a critical finding')).toContainText(
+      `${integer.format(t.engineersWithCritical)} of ${integer.format(t.activeEngineers)}`,
+    );
+    await expect(kpi(page, 'Rules with findings')).toContainText(
+      `${integer.format(data.rules.filter((rule) => rule.engineers > 0).length)} of ${integer.format(data.rules.length)}`,
+    );
+    await expect(kpi(page, 'Findings')).toContainText(
+      integer.format(data.rules.reduce((sum, rule) => sum + rule.findings, 0)),
+    );
+
+    let checked = 0;
+    for (const rule of data.rules) {
+      const line = row(page, rule.name);
+      if ((await line.count()) === 0) continue;
+      await expect(line).toContainText(
+        `${integer.format(rule.engineers)} of ${integer.format(t.activeEngineers)}`,
+      );
+      await expect(line).toContainText(integer.format(rule.findings));
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});
+
+test.describe('a null never reads as zero', () => {
+  test('skill adoption', async ({ page }) => {
+    await rewrite(page, SKILLS, (body) => {
+      const data = api.SkillAdoption.parse(body);
+      data.totals.engineersInScope = 0;
+      for (const skill of data.skills) skill.medianDaysToFirstUse = null;
+      Object.assign(body, data);
+    });
+    await page.goto('/skills');
+    await expect(kpi(page, 'Engineers using skills')).toContainText(NOT_MEASURED);
+    await expect(page.getByRole('row').filter({ hasText: 'Not used yet' }).first()).toBeVisible();
+  });
+
+  test('org overview', async ({ page }) => {
+    await rewrite(page, ORG, (body) => {
+      const data = api.OrgOverview.parse(body);
+      data.cost = { costUsd: null, costCoverage: 0 };
+      data.sessionsPerEngineer.p50 = null;
+      data.subagentShare = null;
+      Object.assign(body, data);
+    });
+    await page.goto('/org');
+    const total = kpi(page, 'Estimated cost');
+    await expect(total).toContainText(NOT_PRICED);
+    await expect(total).toContainText('0% of usage priced');
+    await expect(kpi(page, 'Sessions per engineer')).toContainText(NOT_MEASURED);
+    await expect(kpi(page, 'Subagent share')).toContainText(NOT_MEASURED);
+  });
+
+  test('leader drill-down', async ({ page }) => {
+    await rewrite(page, LEADER, (body) => {
+      const data = api.LeaderRollup.parse(body);
+      data.total.cost = { costUsd: null, costCoverage: 0 };
+      data.total.subagentShare = null;
+      for (const team of data.teams) team.cost = { costUsd: null, costCoverage: 0 };
+      Object.assign(body, data);
+    });
+    await page.goto('/leaders');
+    await expect(kpi(page, 'Estimated cost')).toContainText(NOT_PRICED);
+    await expect(kpi(page, 'Subagent share')).toContainText(NOT_MEASURED);
+    await expect(page.getByRole('row').filter({ hasText: NOT_PRICED }).first()).toBeVisible();
+    await expect(page.getByText('$0', { exact: true })).toHaveCount(0);
+  });
+
+  test('practice health', async ({ page }) => {
+    await rewrite(page, PRACTICE, (body) => {
+      const data = api.PracticeHealth.parse(body);
+      // Nobody ran a session, so a share of active engineers has no denominator.
+      data.totals.activeEngineers = 0;
+      data.totals.engineersWithFindings = 0;
+      data.totals.engineersWithCritical = 0;
+      Object.assign(body, data);
+    });
+    await page.goto('/practice');
+    await expect(kpi(page, 'Engineers with findings')).toContainText(NOT_MEASURED);
+    await expect(page.getByRole('row').filter({ hasText: NOT_MEASURED }).first()).toBeVisible();
+  });
+});
