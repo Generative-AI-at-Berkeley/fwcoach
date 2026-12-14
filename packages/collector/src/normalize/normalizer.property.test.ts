@@ -112,12 +112,17 @@ describe('normalize properties', () => {
   it('gives a correct event or a NormalizeError for anything else, never another failure', () => {
     fc.assert(
       fc.property(anyObservation, harness, (obs, h) => {
+        // Only normalize is inside the try, so a broken invariant reports its
+        // own mismatch instead of "not a NormalizeError".
+        let event: TelemetryEvent;
         try {
-          expectInvariants(normalize(obs, context(h)), obs, h);
+          event = normalize(obs, context(h));
         } catch (error) {
           expect(error).toBeInstanceOf(NormalizeError);
           expect((error as NormalizeError).paths.length).toBeGreaterThan(0);
+          return;
         }
+        expectInvariants(event, obs, h);
       }),
     );
   });
