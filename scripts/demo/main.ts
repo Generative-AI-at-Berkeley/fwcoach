@@ -21,6 +21,7 @@ import {
 import {
   generateDay,
   generateOrg,
+  rosterCsv,
   type DayTraffic,
   type DeviceTraffic,
   type SyntheticPerson,
@@ -54,11 +55,15 @@ const degrade = (ticket: string, line: string): void => {
   say(`   degraded (${ticket}): ${line}`);
 };
 
-function compose(args: string[], options: { env?: NodeJS.ProcessEnv; quiet?: boolean } = {}) {
+function compose(
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv; quiet?: boolean; input?: string } = {},
+) {
   const result = spawnSync('docker', ['compose', '-p', PROJECT, ...args], {
     env: { ...inheritedEnv(), ...options.env },
     stdio: options.quiet ? 'pipe' : 'inherit',
     encoding: 'utf8',
+    ...(options.input !== undefined && { input: options.input }),
   });
   // With inherited stdio there is nothing captured: the user saw it already.
   const captured = options.quiet === true;
@@ -90,6 +95,9 @@ function psql(sql: string): string | null {
   );
   return result.ok ? result.stdout.trim() : null;
 }
+
+/** The compose Postgres owner, as docker-compose.yml gives it to the migrate service. Local dev default. */
+const COMPOSE_OWNER_URL = 'postgres://fwcoach:fwcoach@postgres:5432/fwcoach?sslmode=disable';
 
 function yesterdayUtc(): string {
   return new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
@@ -141,11 +149,26 @@ function seedOrg(config: DemoConfig): SyntheticPerson[] {
     return [];
   }
   say(`   generated ${people.length} directory records, seed ${config.seed}`);
-  // TODO(BE-2): load `people` into engineer, org_unit and manager_edge through
-  // the directory sync (a DirectorySource over generateOrg, see
-  // services/api/src/directory/source.ts). It must be idempotent, because
-  // pnpm demo runs it on every start.
-  degrade('BE-2', 'no directory loader yet, so the org is not written to Postgres');
+  // The same job an operator runs with a roster export, fed the synthetic org
+  // on stdin. It is idempotent, which matters because pnpm demo runs it on
+  // every start. The owner URL is passed to this one command only: the API
+  // service itself never holds a role that can write the org tables.
+  const sync = compose(
+    [
+      'exec',
+      '-T',
+      '-e',
+      `DIRECTORY_DATABASE_URL=${COMPOSE_OWNER_URL}`,
+      'api',
+      'node',
+      'dist/jobs/cli.js',
+      'directory-sync',
+      '/dev/stdin',
+    ],
+    { quiet: true, input: rosterCsv(people) },
+  );
+  if (sync.ok) say('   loaded into engineer, org_unit and manager_edge (directory-sync job)');
+  else degrade('BE-2', `directory-sync failed: ${sync.stderr.trim().split('\n').at(-1) ?? ''}`);
   return people;
 }
 

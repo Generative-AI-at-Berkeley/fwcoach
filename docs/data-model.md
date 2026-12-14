@@ -36,6 +36,34 @@ erDiagram
 | `manager_edge` | `engineer_id` + `valid_from` PK, `manager_id`, `valid_to` (null = current, exclusive)                              | Effective-dated, in UTC days. A reorg closes rows and opens new ones, never updates history. Exclusion constraint `manager_edge_one_manager_per_day`: no overlapping ranges per engineer. Indexed by `manager_id` for walking down.                                                                                                                                                                            |
 | `device`       | `device_id` PK, `engineer_id`, `registration_sha256`, `first_seen_at`, `last_seen_at`                              | One row per enrolled laptop, created by the device flow. `registration_sha256` (unique, 32 bytes, nullable) is the hash of the Jamf registration credential, so registering again finds the same device. The only source of an event's `engineer_id`. `engineer_id` is nullable until directory data maps the device; BE-2 adds its foreign key. Indexed by `engineer_id` and `last_seen_at` for fleet health. |
 
+### Directory sync
+
+`syncDirectory` (`services/api/src/directory/sync.ts`) loads a
+`DirectorySource` into these tables in one transaction. Sources today are a
+roster CSV (`csv.ts`) and in-memory records, which tests and the demo use
+with `generateOrg`. The HR integration will be another source.
+
+```sh
+DIRECTORY_DATABASE_URL=... pnpm --filter @fwcoach/api job directory-sync roster.csv
+```
+
+- The CSV needs `employee_id`, `work_email`, `display_name`, `manager_id`,
+  `effective_from` and `department_id` or `cost_center`. `sso_subject` is
+  optional. One line per person per effective date. A synthetic example is
+  `services/api/src/directory/fixtures/roster.synthetic.csv`. Never commit a
+  real roster.
+- Loading the same roster again changes nothing.
+- A new manager closes the person's current edge on the effective date and
+  opens another. Closing sets `valid_to` on the open edge. No other edge is
+  ever updated or deleted.
+- A record that contradicts history already loaded (another manager on a
+  loaded date, a change inside a closed span, or a date before the loaded
+  history) fails the whole load with nothing written.
+- The job connects with `DIRECTORY_DATABASE_URL`, a role that may write the
+  org tables. `fwcoach_app` may not, so the API cannot change who sees whom.
+- Someone missing from a later roster is left as they are. Marking leavers
+  (`departed_at`) is not decided yet.
+
 ## Ingestion
 
 | Table               | Key columns                                                                                                                                          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |

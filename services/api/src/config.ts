@@ -158,8 +158,20 @@ function readDbTimeouts(env: NodeJS.ProcessEnv) {
   };
 }
 
-export function loadJobConfig(rollup: boolean, env: NodeJS.ProcessEnv = process.env) {
-  const key = rollup ? 'ROLLUP_DATABASE_URL' : 'APP_DATABASE_URL';
+/**
+ * The variable holding the login a job connects with. Jobs that write tables
+ * the API may only read get their own login, so the API's never can.
+ */
+export const JobDatabase = {
+  App: 'APP_DATABASE_URL',
+  /** A member of fwcoach_rollup. */
+  Rollup: 'ROLLUP_DATABASE_URL',
+  /** May write engineer, org_unit and manager_edge. */
+  Directory: 'DIRECTORY_DATABASE_URL',
+} as const;
+export type JobDatabase = (typeof JobDatabase)[keyof typeof JobDatabase];
+
+export function loadJobConfig(key: JobDatabase, env: NodeJS.ProcessEnv = process.env) {
   const databaseUrl = z.string().startsWith('postgres').safeParse(env[key]);
   if (!databaseUrl.success) throw new Error(`Set ${key} to the database login for this job.`);
   return {

@@ -20,8 +20,6 @@
   // Ticket seams: interfaces that exist so a ticket has something to implement.
   // Drop each line when its ticket lands and something imports the file.
   "ignore": [
-    // TODO(BE-2): DirectorySource, with the CSV fallback and the testkit adapter.
-    "services/api/src/directory/source.ts",
   ],
   // macOS system tools, not npm packages. The Claude Code perf test calls
   // purge to drop the page cache before a timed cold read.
