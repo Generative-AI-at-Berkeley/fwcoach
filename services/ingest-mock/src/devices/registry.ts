@@ -21,6 +21,18 @@ export interface DeviceRegistry {
    * presented credential is unknown, expired or revoked.
    */
   rotate(credentialSha256: Buffer, now: Date): Promise<IssuedCredential | null>;
+  /**
+   * The device and engineer a live credential belongs to, recording that the
+   * device was seen. Null when the credential is unknown, expired or revoked.
+   * A credential inside its rotation overlap is still live.
+   */
+  authenticate(credentialSha256: Buffer, now: Date): Promise<AuthenticatedDevice | null>;
+}
+
+export interface AuthenticatedDevice {
+  deviceId: string;
+  /** Null until directory data maps the device to an engineer (BE-2). */
+  engineerId: string | null;
 }
 
 export interface Registered {

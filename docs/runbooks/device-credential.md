@@ -10,15 +10,19 @@ carry the device ID, never the token.
 
 ## Status
 
-| Piece                                                        | Today                                                                           | Ticket |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------- | ------ |
-| `device` and `device_credential` tables                      | Migrated. Hashes only, checked to be 32 bytes                                   | BE-1   |
-| ingest-mock `/v1/devices/register`, `/v1/devices/credential` | Built. JWTs with `exp`, hashes stored, same device on re-registration           | BE-1   |
-| Credential check on `/v1/logs`                               | Any bearer token is accepted. The device ID is `dev_` plus a hash of the token. | BE-1   |
-| Collector Jamf flow (`JamfCredentialProvider`)               | Not built                                                                       | AG-1   |
+| Piece                                                        | Today                                                                 | Ticket |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- | ------ |
+| `device` and `device_credential` tables                      | Migrated. Hashes only, checked to be 32 bytes                         | BE-1   |
+| ingest-mock `/v1/devices/register`, `/v1/devices/credential` | Built. JWTs with `exp`, hashes stored, same device on re-registration | BE-1   |
+| Credential check on `/v1/logs`                               | Built. Looked up by hash; 401 if unknown, expired or revoked          | BE-1   |
+| Collector Jamf flow (`JamfCredentialProvider`)               | Not built                                                             | AG-1   |
 
-So locally, a new token is just a new device ID. The procedures below are
-what BE-1 and AG-1 build to.
+Until AG-1 lands, a local collector uploads with `FWCOACH_DEV_TOKEN`, which
+compose passes to ingest-mock as `INGEST_DEV_TOKENS`. A dev token skips the
+device flow and maps to a device ID derived from its hash, with no device row
+and no engineer. Anything else on `/v1/logs` must be a credential the device
+flow issued. The procedures below work against the mock today; Jamf re-push
+is AG-1's.
 
 ## The table
 
@@ -33,7 +37,7 @@ matches a row with `revoked_at` null and `expires_at` in the future.
 
 1. Get the device ID from the engineer's device record, never from the
    credential.
-2. Revoke every live credential for it. Planned, BE-1. Run as the owner.
+2. Revoke every live credential for it. Run as the owner.
 
    ```sql
    update app.device_credential
