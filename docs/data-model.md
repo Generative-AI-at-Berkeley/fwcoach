@@ -94,7 +94,10 @@ partitions. `fwcoach_app` may execute it; it cannot create tables itself.
   which is why the store creates partitions before inserting.
 
 `app.ensure_ingest_log_partitions(from_month, months)` does the same for
-`ingest_batch` and `ingest_rejection`, creating both months together.
+`ingest_batch` and `ingest_rejection`, creating both months together. When a month
+is missing it locks `ingest_rejection` and then `ingest_batch` before creating
+anything. That is the order uploads and the retention job take them, so the
+three wait on each other and never deadlock.
 
 Retention removes whole months older than 13 months. For each month, in
 this order:
