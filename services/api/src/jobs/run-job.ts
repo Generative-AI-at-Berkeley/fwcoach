@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { Counter, Gauge, Registry } from 'prom-client';
 
-export const JobName = { Rollup: 'rollup', Retention: 'retention' } as const;
+export const JobName = { Rollup: 'rollup', Retention: 'retention', Prices: 'prices' } as const;
 export type JobName = (typeof JobName)[keyof typeof JobName];
 
 export interface RunJobOptions {

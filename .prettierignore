@@ -6,3 +6,6 @@ apps/dashboard/public/dew/
 apps/dashboard/next-env.d.ts
 test-results/
 playwright-report/
+
+# Golden files, written by the adapter tests with UPDATE_GOLDEN=1.
+packages/collector/fixtures/**/expected.json

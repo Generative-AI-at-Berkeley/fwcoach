@@ -33,13 +33,16 @@ export class MemoryBuffer implements EventBuffer {
   peek({
     maxEvents,
     maxBytes,
+    ides,
   }: {
     maxEvents: number;
     maxBytes: number;
+    ides?: readonly string[];
   }): Promise<TelemetryEvent[]> {
     const out: TelemetryEvent[] = [];
     let bytes = 0;
     for (const entry of this.events.values()) {
+      if (ides !== undefined && !ides.includes(entry.event.source.ide)) continue;
       if (out.length >= maxEvents || (out.length > 0 && bytes + entry.bytes > maxBytes)) break;
       out.push(entry.event);
       bytes += entry.bytes;

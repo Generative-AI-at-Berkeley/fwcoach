@@ -1,0 +1,32 @@
+#!/bin/sh
+# launchd starts this for each logged-in user (com.fwcoach.collector.plist).
+# launchd expands neither ~ nor $HOME in a plist, so StandardErrorPath cannot
+# name a per-user log. The log and state paths from ADR 0014 are built here
+# instead, where launchd has set HOME to the user's home folder.
+set -eu
+
+: "${HOME:?HOME is not set. Run this as the engineer, through launchd.}"
+
+# Node and the app sit next to this script, so an expanded package runs too.
+here=$(cd "$(dirname "$0")" && pwd)
+
+log_dir="$HOME/Library/Logs/fwcoach"
+mkdir -p "$log_dir"
+log="$log_dir/collector.log"
+
+# Nothing else trims the log, so it is rotated each time launchd starts the
+# daemon, keeping one old file. The arithmetic drops the padding wc adds.
+if [ -f "$log" ] && [ $(($(wc -c <"$log"))) -gt 10485760 ]; then
+  mv -f "$log" "$log.1"
+fi
+
+if [ -z "${FWCOACH_STATE_DIR:-}" ]; then
+  FWCOACH_STATE_DIR="$HOME/Library/Application Support/fwcoach/state"
+  export FWCOACH_STATE_DIR
+fi
+# The state folder holds the device credential.
+mkdir -p "$FWCOACH_STATE_DIR"
+chmod 700 "$FWCOACH_STATE_DIR"
+
+# exec, so launchd's SIGTERM reaches node and the daemon stops cleanly.
+exec "$here/node" "$here/app/dist/main.js" run >>"$log" 2>&1

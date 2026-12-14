@@ -30,3 +30,27 @@ leaders making spending decisions.
   of usage") alongside every cost total.
 - The spec's check, reproducing a real invoice within 10% for one harness,
   becomes a test fixture once someone has a real bill to compare against.
+
+## Implementation notes (BE-4)
+
+Decided while building the price book. Each one keeps the rule above: a cost
+is sourced or it is null.
+
+- `price_book` and `model_alias` are insert-only. A price change is a new
+  row. For a day, the row with the latest `effective_from` that covers it
+  wins, and between two rows with the same start the higher `id` wins. That
+  is how a wrong price is corrected without editing history.
+- The default prices live in `db/seeds/price_book.json` and load with
+  `pnpm --filter @fwcoach/api job prices <file>`. Every rate and alias names
+  its source, and the file lists the assumptions behind it. A rate without a
+  source does not parse and the table rejects it.
+- The seed holds Anthropic first-party list prices only. It has no Kiro
+  credit rate, no Cursor price and no GPU rate, because none could be tied
+  to what Freshworks pays. Those costs stay null until someone adds a row
+  with a source.
+- Cache writes are priced at the 5 minute rate. Events do not record the
+  cache lifetime, so where 1 hour caching is in use the cost is a lower
+  bound. Claude Haiku 5.5 is unpriced because its price depends on prompt
+  length, which rollups do not carry.
+- Model IDs match exactly, after one lookup in `model_alias`. Bedrock and
+  Vertex IDs are not aliased to first-party prices.
