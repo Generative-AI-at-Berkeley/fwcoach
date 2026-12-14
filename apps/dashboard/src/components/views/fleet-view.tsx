@@ -28,6 +28,7 @@ const REASON_LABEL: Record<api.RejectionReason, string> = {
   too_large: 'Over the size limit',
   not_base64: 'Not base64',
   not_json: 'Not JSON',
+  out_of_window: 'Date out of range',
 };
 
 function Health({ data }: { data: api.FleetHealth }) {
