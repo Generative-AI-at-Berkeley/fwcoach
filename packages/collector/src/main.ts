@@ -42,10 +42,9 @@ async function main(argv: string[]): Promise<number> {
   const command = positionals[0];
   if (values.help || command === undefined) return print(usage);
 
-  const adapters = defaultAdapters();
-
   if (command === 'status') {
-    for (const adapter of adapters) {
+    // Status has to work before the collector is configured, so it logs at the default level.
+    for (const adapter of defaultAdapters({ logger: createLogger() })) {
       const result = await adapter.detect();
       const found = result.installed ? `found (${result.formats.join(', ')})` : 'not found';
       print(`${adapter.harness}: ${found} ${result.warnings.join('; ')}`.trimEnd());

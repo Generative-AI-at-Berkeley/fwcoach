@@ -80,6 +80,7 @@ export function fleetHealth(range: DayRange): api.FleetHealth {
       { reason: 'invalid_schema', count: rejectedTotal - tooLarge },
       { reason: 'too_large', count: tooLarge },
       { reason: 'not_base64', count: 0 },
+      { reason: 'not_json', count: 0 },
     ],
     harnesses: [
       { harness: 'claude-code', devices: 8 },

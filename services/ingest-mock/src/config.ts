@@ -13,7 +13,7 @@ export type ServerTimeouts = z.infer<typeof ServerTimeouts>;
 /** The only place ingest-mock reads the environment. */
 export const IngestConfig = z.object({
   port: z.coerce.number().int().default(4318),
-  /** Service user, not the owner. Unset means in-memory storage. TODO(BE-1): use it. */
+  /** Service user, not the owner. Unset means in-memory storage. */
   databaseUrl: z.string().startsWith('postgres').optional(),
   /** /metrics listener. Localhost by default, so it is never on the public interface. */
   metricsHost: z.string().min(1).default('127.0.0.1'),

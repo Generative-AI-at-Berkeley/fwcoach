@@ -43,15 +43,18 @@ export async function* readCompleteLines(
     const { size } = await handle.stat();
     let pos = offset;
     let end = offset;
-    let carry = Buffer.alloc(0);
+    // Pieces of a line whose newline has not been read yet. They are joined
+    // once, at the newline, so a long line is not copied again on every read.
+    let held: Buffer[] = [];
+    let heldBytes = 0;
     let skipping = false;
     let oversized = 0;
     while (pos < size) {
-      // A fresh buffer per read, because `carry` may still point into the last one.
+      // A fresh buffer per read, because `held` may still point into the last one.
       const buffer = Buffer.allocUnsafe(Math.min(chunkBytes, size - pos));
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, pos);
       if (bytesRead === 0) break;
-      const piece = buffer.subarray(0, bytesRead);
+      let piece = buffer.subarray(0, bytesRead);
       pos += bytesRead;
 
       if (skipping) {
@@ -60,22 +63,27 @@ export async function* readCompleteLines(
         skipping = false;
         oversized += 1;
         end = pos - bytesRead + newline + 1;
-        carry = piece.subarray(newline + 1);
-      } else {
-        carry = carry.length === 0 ? piece : Buffer.concat([carry, piece]);
+        piece = piece.subarray(newline + 1);
       }
 
-      const last = carry.lastIndexOf(0x0a);
+      const last = piece.lastIndexOf(0x0a);
       if (last >= 0) {
-        const lines = carry.subarray(0, last).toString('utf8').split('\n');
-        end += last + 1;
-        yield { lines, end, oversized };
+        const complete = Buffer.concat([...held, piece.subarray(0, last)]);
+        end += heldBytes + last + 1;
+        yield { lines: complete.toString('utf8').split('\n'), end, oversized };
         oversized = 0;
-        carry = carry.subarray(last + 1);
+        held = [];
+        heldBytes = 0;
+        piece = piece.subarray(last + 1);
       }
-      if (carry.length > maxLineBytes) {
+      if (piece.length > 0) {
+        held.push(piece);
+        heldBytes += piece.length;
+      }
+      if (heldBytes > maxLineBytes) {
         skipping = true;
-        carry = Buffer.alloc(0);
+        held = [];
+        heldBytes = 0;
       }
     }
     if (oversized > 0) yield { lines: [], end, oversized };
