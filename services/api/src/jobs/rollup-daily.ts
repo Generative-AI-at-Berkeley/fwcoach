@@ -2,6 +2,7 @@ import { api, EventType, Harness } from '@fwcoach/contracts';
 import type pg from 'pg';
 
 import { DETAIL_RETENTION_MONTHS } from './retention.js';
+import { rebuildSkills } from './skill-rollup.js';
 
 const retainedFrom = `date_trunc('month', now() at time zone 'UTC')
   - make_interval(months => $2)`;
@@ -115,11 +116,12 @@ export async function rollupDay(pool: pg.Pool, day: string): Promise<number> {
     await client.query('delete from app.session_activity_daily where day = $1', [day]);
     const result = await client.query(insertUsage, [day, EventType.TokenUsage, Harness.ClaudeCode]);
     const sessions = await client.query(insertSessions, [day, EventType.SessionStart]);
+    const skills = await rebuildSkills(client, day);
     await client.query('insert into app.rollup_day (day) values ($1) on conflict do nothing', [
       day,
     ]);
     await client.query('commit');
-    return (result.rowCount ?? 0) + (sessions.rowCount ?? 0);
+    return (result.rowCount ?? 0) + (sessions.rowCount ?? 0) + skills;
   } catch (error) {
     await client.query('rollback');
     throw error;

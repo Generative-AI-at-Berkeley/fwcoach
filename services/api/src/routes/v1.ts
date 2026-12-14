@@ -5,6 +5,7 @@ import type pg from 'pg';
 import { resolvePrincipal, type Principal } from '../auth/principal.js';
 import type { ApiConfig, HttpLimits } from '../config.js';
 import { problem } from '../problem.js';
+import { registerSkillAdoption } from './skill-adoption.js';
 import { registerUsageReports } from './usage-reports.js';
 
 declare module 'fastify' {
@@ -26,7 +27,6 @@ const routes = [
   { url: '/me/data', ticket: 'BE-2' },
   { url: '/engineers/:engineerId', ticket: 'BE-2' },
   { url: '/admin/access-log', ticket: 'BE-2' },
-  { url: '/skills/adoption', ticket: 'BE-3' },
   { url: '/fleet/health', ticket: 'BE-4' },
 ] as const;
 
@@ -61,5 +61,6 @@ export function v1(config: Pick<ApiConfig, 'authMode'> & { limits: HttpLimits; p
       app.get(url, (_request, reply) => problem(reply, 501, `Not implemented (${ticket}).`));
     }
     registerUsageReports(app, config.pool);
+    registerSkillAdoption(app, config.pool);
   };
 }
