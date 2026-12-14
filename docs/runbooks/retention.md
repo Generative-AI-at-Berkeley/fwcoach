@@ -11,7 +11,7 @@ It is quoted in the collection notice, so changing one means changing both.
 
 The job runs as the service user and can only drop what the database lets
 it. The security-definer functions in
-`db/migrations/20261211000000_retention_functions.sql` hold the rules:
+`db/migrations/20261214010000_retention_functions.sql` hold the rules:
 
 - Only monthly partitions of `event`, `ingest_rejection` and `ingest_batch`.
   Rollups, summary tables, `access_log` and `retention_run` are never

@@ -47,34 +47,45 @@ does with each:
 
 Not every type appears in every file: `cost-state` is missing from a session
 still running, and `system` appeared in one of four files. Anything not in
-this table is counted as drift.
+this table is counted as drift (`drift.ts`):
+
+- A record type that is not a short identifier (`^[a-z][\w-]{0,63}$`) is
+  counted as `record:(other)`, and a field key that is not one as
+  `field:<scope>.(other)`. A corrupt line can put any text in either, and
+  drift names go to logs and the heartbeat, so a transcript value is never a
+  name.
+- Up to 200 names are kept. Sightings past that are counted in
+  `namesDropped` and still in the totals.
+- Every count is cumulative since the adapter started and only grows. AG-1
+  diffs two heartbeat snapshots to get drift per interval.
 
 ## Fields we read
 
 Only these. Everything else in a record is left alone.
 
-| Field (source)                                 | Maps to                       | Always present?                                | Notes                                                                                                                        |
-| ---------------------------------------------- | ----------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `sessionId`                                    | `session.session_id`          | On every record that has a `uuid`              | Equal to the file name for the parent. The parent's ID inside a subagent file.                                               |
-| `uuid`                                         | `sourceKey`                   | On `user`, `assistant`, `system`, `attachment` | Unique per record. Not every event keys on it: see [Event identity](#event-identity).                                        |
-| `timestamp`                                    | `occurred_at`                 | On the same records                            | RFC 3339 UTC. `cost-state` has none.                                                                                         |
-| `version`                                      | `source.ide_version`          | On the same records                            | One value per file in every file we saw. Read per record anyway, since a resumed session could run under a newer CLI.        |
-| `cwd`                                          | `repo.name`                   | On the same records                            | Basename only. The full path never leaves the machine.                                                                       |
-| `promptId`                                     | `session.prompt_id`           | On `user` records                              | Groups the records of one user turn.                                                                                         |
-| `isSidechain`, `agentId`                       | subagent link                 | Subagent files                                 | `true` and the file's `agentId` on every record of a subagent file.                                                          |
-| `message.id`, `requestId`                      | `token_usage` `generation.id` | On `assistant`                                 | One API response spans several records. `token_usage` keys on `message.id`, not `uuid`. See below.                           |
-| `message.usage.iterations`                     | `token_usage` `loop_count`    | On `assistant` with `usage`                    | An array with one usage object per server-side iteration. `loop_count` is its length. Length 1 on all 410 records checked.   |
-| `message.model`                                | `model.name`                  | On `assistant`                                 |                                                                                                                              |
-| `message.usage.*`                              | `token_usage` `tokens`        | On `assistant`                                 | See [Tokens](#tokens-and-credits).                                                                                           |
-| `message.content[].type`, `.id`, `.name`       | tool call                     | On `tool_use` blocks                           | Name only. `input` holds commands, paths and file contents. Never read, except below.                                        |
-| `message.content[].tool_use_id`, `.is_error`   | tool result, `tool_failed`    | On `tool_result` blocks                        | `is_error: true` is the only failure signal, for every tool. Never read `content`. See [Tool failures](#tool-failures).      |
-| `toolUseResult.interrupted`                    | `tool_failed` `is_interrupt`  | Bash results that did not fail                 | A boolean only when `toolUseResult` is an object. On a failure it is a string, so this is missing exactly there.             |
-| `toolUseResult.commandName`, `.success`        | skill invocation              | Skill results                                  | `commandName` equals the skill ID the model passed.                                                                          |
-| `toolUseResult.agentId`, `.status`, `.isAsync` | `agent_invoked`               | Agent results                                  | Links to the subagent file. No token totals in 2.1.336.                                                                      |
-| `<command-name>` tag                           | `command_invoked`             | Typed slash commands                           | Only when a string prompt starts with `<command-message>` or `<command-name>`. Only the tag's value, never `<command-args>`. |
-| `cost-state.startTime`, `totalDuration`        | `sessionEnd`                  | Once or more per process exit                  | `startTime` is epoch ms and names the process. See [Sessions](#sessions-and-subagents).                                      |
-| `cost-state.modelUsage`                        | reconciliation only           | Once or more per process exit                  | Test check only. Never sent.                                                                                                 |
-| `agentType` in `.meta.json`                    | `agent_invoked` artifact name | Subagent runs                                  | `general-purpose` seen. Read here so the Agent tool's input is never touched.                                                |
+| Field (source)                                 | Maps to                          | Always present?                                | Notes                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------- | -------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionId`                                    | `session.session_id`             | On every record that has a `uuid`              | Equal to the file name for the parent. The parent's ID inside a subagent file.                                                                                                                                                                                                                           |
+| `uuid`                                         | `sourceKey`                      | On `user`, `assistant`, `system`, `attachment` | Unique per record. Not every event keys on it: see [Event identity](#event-identity).                                                                                                                                                                                                                    |
+| `timestamp`                                    | `occurred_at`                    | On the same records                            | RFC 3339 UTC. `cost-state` has none.                                                                                                                                                                                                                                                                     |
+| `version`                                      | `source.ide_version`             | On the same records                            | One value per file in every file we saw. Read per record anyway, since a resumed session could run under a newer CLI.                                                                                                                                                                                    |
+| `cwd`                                          | `repo.name`                      | On the same records                            | Basename only. The full path never leaves the machine.                                                                                                                                                                                                                                                   |
+| `promptId`                                     | `session.prompt_id`              | On `user` records                              | Groups the records of one user turn.                                                                                                                                                                                                                                                                     |
+| `isSidechain`, `agentId`                       | subagent link                    | Subagent files                                 | `true` and the file's `agentId` on every record of a subagent file.                                                                                                                                                                                                                                      |
+| `message.id`, `requestId`                      | `token_usage` `generation.id`    | On `assistant`                                 | One API response spans several records. `token_usage` keys on `message.id`, not `uuid`. See below.                                                                                                                                                                                                       |
+| `message.usage.iterations`                     | `token_usage` `loop_count`       | On `assistant` with `usage`                    | An array with one usage object per server-side iteration. `loop_count` is its length. Length 1 on all 410 records checked.                                                                                                                                                                               |
+| `message.model`                                | `model.name`                     | On `assistant`                                 |                                                                                                                                                                                                                                                                                                          |
+| `message.usage.*`                              | `token_usage` `tokens`           | On `assistant`                                 | See [Tokens](#tokens-and-credits).                                                                                                                                                                                                                                                                       |
+| `message.content[].type`, `.id`, `.name`       | tool call                        | On `tool_use` blocks                           | Name only. `input` holds commands, paths and file contents. Never read, except below.                                                                                                                                                                                                                    |
+| `message.content[].tool_use_id`, `.is_error`   | tool result, `tool_failed`       | On `tool_result` blocks                        | `is_error: true` is the only failure signal, for every tool. Never read `content`. See [Tool failures](#tool-failures).                                                                                                                                                                                  |
+| `toolUseResult.interrupted`                    | `tool_failed` `is_interrupt`     | Bash results that did not fail                 | A boolean only when `toolUseResult` is an object. On a failure it is a string, so this is missing exactly there.                                                                                                                                                                                         |
+| `toolUseResult.commandName`, `.success`        | skill invocation                 | Skill results                                  | `commandName` equals the skill ID the model passed.                                                                                                                                                                                                                                                      |
+| `toolUseResult.agentId`, `.status`, `.isAsync` | `agent_invoked`                  | Agent results                                  | Links to the subagent file. No token totals in 2.1.336.                                                                                                                                                                                                                                                  |
+| `toolUseResult.resolvedModel`                  | `agent_invoked` `subagent.model` | Agent results that ran in the foreground       | The model the subagent ran on. `null` when missing. Not sent for a background (`isAsync`) run.                                                                                                                                                                                                           |
+| `<command-name>` tag                           | `command_invoked`                | Typed slash commands                           | Only when a string prompt starts with `<command-message>` or `<command-name>` and is not `isMeta`. Only the tag's value, never `<command-args>`. The value must be `[\w.:-]{1,200}` after an optional `/`. Anything else (a path, free text) is skipped and counted in a warning that never includes it. |
+| `cost-state.startTime`, `totalDuration`        | `sessionEnd`                     | Once or more per process exit                  | `startTime` is epoch ms and names the process. See [Sessions](#sessions-and-subagents).                                                                                                                                                                                                                  |
+| `cost-state.modelUsage`                        | reconciliation only              | Once or more per process exit                  | Test check only. Never sent.                                                                                                                                                                                                                                                                             |
+| `agentType` in `.meta.json`                    | `agent_invoked` artifact name    | Subagent runs                                  | `general-purpose` seen. Read here so the Agent tool's input is never touched.                                                                                                                                                                                                                            |
 
 Never read: `message.content[].text`, `.thinking`, `.signature`, `.input`
 (other than the Skill ID, which the result repeats), `tool_result.content`,
@@ -183,10 +194,18 @@ Claude Code reports tokens. No credits.
   `server_tool_use` counts web searches and fetches, not tokens.
 - **No total field.** We do not compute one either.
 - **`token_usage` fields**: `generation.id` is `message.id`.
-  `generation.loop_count` is the length of `usage.iterations`.
-  `generation.status` is `completed` when the record reports at least one
+  `generation.loop_count` is the length of `usage.iterations`, an array with
+  one usage object (`input_tokens`, `output_tokens`, the two cache classes and
+  `type: "message"`) per server-side iteration. It had length 1 on all 539
+  entries in the local transcripts. Without the array, the record was one
+  request, so `loop_count` is 1. `generation.status` is `completed` when the record reports at least one
   token class and `no-data` when it reports none. A missing class is left
   out of `tokens`, never zero.
+- **`<synthetic>` replies.** Claude Code writes an `assistant` record with
+  `message.model` `<synthetic>` and zeroed `usage` for a reply it made up
+  locally, for example after an API error. No request was sent, so it makes
+  no `token_usage`. None appeared in the local transcripts. The fixture
+  `missing-usage` has one.
 - **Parent totals exclude subagents.** The subagent's usage is only in its own
   file. In the probe, `cost-state` equalled parent plus subagent on all four
   classes, to the token.
@@ -211,7 +230,10 @@ costUSD}`, plus `totalDuration` in ms. It covers the whole process: parent,
 "Skill"`, then a tool result whose `toolUseResult` is `{commandName,
 success}`. `commandName` is the skill ID, `<plugin>:<skill>` for a plugin
   skill (for example `acme-plugin:review`) and the bare name for a
-  user skill.
+  user skill. It is whatever the model passed, so a failed call can hold free
+  text or a path. Only `^[\w.-]{1,128}(:[\w.-]{1,128})?$` is sent. Anything
+  else goes out as `unknown` with no `plugin`, and is counted in a warning
+  that never includes it.
 - **Typed by the user** as a slash command: a `user` record whose string
   content starts with `<command-message>` and has
   `<command-name>/<plugin>:<skill></command-name>`. Built-in commands use the
@@ -241,6 +263,10 @@ How `artifact.resolved` and `invocation.source` are filled on
   first pass never builds one huge string. A line over 64 MiB is skipped
   without being decoded and counted as malformed.
 - CRLF line endings need nothing special: `\r` is JSON whitespace.
+- A tool name, an agent type and an agent result `status` are sent only when
+  they match `^[\w.:-]{1,128}$`. A tool name or agent type that does not goes
+  out as `unknown`, and such a status is treated as not recorded. Each is
+  counted in the same warning as refused command and skill names.
 - A complete line that is not a JSON object is skipped and counted. The
   count is logged once per file per pass, never the line.
 - A replaced file is read again from the top. The cursor keeps a hash of the
@@ -256,9 +282,19 @@ How `artifact.resolved` and `invocation.source` are filled on
   file is reported as an unknown layout with a warning.
 - Files are opened read only and never locked. No file under `<claude>` is
   written, renamed or touched.
-- `.meta.json` is small and read whole. It has a `finished` flag, so it may be
-  rewritten while the subagent runs. A half-written one fails to parse and is
-  retried next pass.
+- `.meta.json` is small and read whole, with `fs/promises`. It has a
+  `finished` flag, so it may be rewritten while the subagent runs. Before a
+  transcript with new lines is parsed, its session's `.meta.json` files are
+  read. One that fails to parse is tried 3 times, 50 ms apart. If it still
+  fails, the transcript is held (its cursor does not move) and tried next
+  pass, for up to 5 passes. After that its agents go out as `unknown` with
+  `resolved: false`, so a broken file cannot stall the session. The count is
+  kept, so later lines are read without a hold while any `.meta.json` in the
+  session still fails. It resets once they all read.
+- A tool call still waiting for a result is kept in the cursor until its
+  result arrives, up to 500 calls, oldest dropped first. All of them are
+  dropped at a `cost-state`, since the process that made them has exited.
+  A result written after that by a resumed process is not matched.
 
 ## Unknown
 
@@ -275,6 +311,13 @@ How `artifact.resolved` and `invocation.source` are filled on
 
 - Whether `cleanupPeriodDays` removes `<sessionId>/subagents/` along with the
   transcript. This decides how common orphans are.
+- A false orphan. If the parent transcript is cleaned up and the collector's
+  cursor is lost too (reinstall, a deleted state file), the subagent file is
+  read again from the top with no parent next to it, and becomes an orphan
+  session. Its events keep their `sourceKey` (the scope is the parent ID and
+  `agentId` either way), so ingestion de-duplicates the ones already sent.
+  What is new is a `sessionStart` for the orphan session, so it shows up as
+  an extra, empty session. Rare, since it needs both losses.
 - Nested subagents (`spawnDepth` 2). The probe only reached depth 1.
 - How an IDE session (`entrypoint` other than `cli`) differs. Only the CLI was
   tested.

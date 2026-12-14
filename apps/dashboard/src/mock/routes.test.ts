@@ -40,6 +40,26 @@ describe('mock routing', () => {
   });
 });
 
+describe('mock leader rollup depth', () => {
+  const teams = (depth: string) => {
+    const result = mockResponseFor(
+      ['leaders', 'e-100', 'rollup'],
+      new URLSearchParams({ from: '2026-11-01', to: '2026-11-29', depth }),
+    );
+    if (result.status !== 200) throw new Error(result.detail);
+    return api.LeaderRollup.parse(result.body).teams.map((team) => team.managerName);
+  };
+
+  it('returns direct teams at depth 1 and the teams under them at depth 2', () => {
+    expect(teams('1')).toEqual(['Jordan Hale', 'Riley Novak', 'Sam Ferreira']);
+    expect(teams('2')).toEqual(['Casey Moreau', 'Jordan Hale', 'Riley Novak', 'Sam Ferreira']);
+  });
+
+  it('adds nothing past the bottom of the tree', () => {
+    expect(teams('3')).toEqual(teams('2'));
+  });
+});
+
 describe('mock fleet health', () => {
   const result = mockResponseFor(['fleet', 'health'], search);
   if (result.status !== 200) throw new Error(result.detail);

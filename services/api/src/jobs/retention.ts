@@ -9,7 +9,7 @@ import type pg from 'pg';
  * events are partitioned by month on occurred_at.
  *
  * The job runs as the service user, so it drops nothing itself: it asks the
- * security-definer functions in db/migrations/20261211000000_retention_functions.sql,
+ * security-definer functions in db/migrations/20261214010000_retention_functions.sql,
  * which refuse a cutoff inside the window and anything but a detail
  * partition. 13 is also written there. Change both.
  */

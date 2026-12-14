@@ -4,6 +4,9 @@
   "private": true,
   "description": "Local collector agent. Reads harness data on the engineer's machine, applies the content policy, buffers, and uploads in the v2 payload format.",
   "type": "module",
+  "files": [
+    "dist"
+  ],
   "bin": {
     "fwcoach": "./dist/main.js"
   },

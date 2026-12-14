@@ -59,7 +59,7 @@ export function OrgView({ orgUnitId }: { orgUnitId: string }) {
               <Figure
                 label="Active engineers"
                 value={formatCount(data.activeEngineers)}
-                of={`of ${formatCount(data.engineers)} engineers`}
+                of={`of ${formatCount(data.engineers)}`}
               />
               <Figure
                 label="Estimated cost"

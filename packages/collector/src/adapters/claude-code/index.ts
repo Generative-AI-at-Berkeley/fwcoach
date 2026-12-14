@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,10 +9,12 @@ import type {
   CollectResult,
   Cursor,
   DetectResult,
+  DriftCounts,
   HarnessAdapter,
   Observation,
 } from '../types.js';
 import type { Logger } from '../../logger.js';
+import { DriftCounter } from './drift.js';
 import { CHUNK_BYTES, fingerprint, readCompleteLines } from './lines.js';
 import { FileState, freshState, parseLines } from './parser.js';
 
@@ -25,7 +27,11 @@ const SAFE_ID = /^[\w-]{1,128}$/;
 export interface ClaudeCodeOptions {
   /** The Claude Code config folder. Defaults to ~/.claude. */
   root?: string;
-  /** Never given a value from a transcript. Only counts, error codes and session IDs. */
+  /**
+   * Warned once per new drift name, and once per file per pass for skipped
+   * lines and names. Never given a value from a transcript: only counts,
+   * format key names, error codes and session IDs.
+   */
   logger?: Pick<Logger, 'warn'>;
   /** Bytes read per step. Tests make it small to split lines and characters. */
   chunkBytes?: number;
@@ -44,11 +50,19 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   private readonly projects: string;
   private readonly logger: Pick<Logger, 'warn'> | undefined;
   private readonly chunkBytes: number;
+  private readonly driftCounter: DriftCounter;
 
   constructor(options: ClaudeCodeOptions = {}) {
     this.projects = join(options.root ?? join(homedir(), '.claude'), 'projects');
     this.logger = options.logger;
     this.chunkBytes = options.chunkBytes ?? CHUNK_BYTES;
+    this.driftCounter = new DriftCounter((name) =>
+      options.logger?.warn({ harness: this.harness, drift: name }, 'unknown Claude Code format'),
+    );
+  }
+
+  drift(): DriftCounts {
+    return this.driftCounter.snapshot();
   }
 
   /**
@@ -107,13 +121,31 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const { size } = await stat(file.path);
     const state = await resumeFrom(file.path, saved, size);
     if (state.o === size) return state;
+    // Decided on the first read and kept, so a resumed read never changes a run's session.
+    if (state.o === 0 && file.orphan) state.x = 1;
+    const agents = await this.agentTypes(file.project, file.sessionId);
+    // A meta.json still being written: hold the file for a pass rather than
+    // send its agents as unknown for good. Bounded, so a broken file cannot stall it.
+    if (agents.unreadable && (state.w ?? 0) < MAX_META_WAITS) {
+      state.w = (state.w ?? 0) + 1;
+      return state;
+    }
+    // The counter stays at the max while any meta.json is unreadable. Resetting
+    // it here would hold every later append for another MAX_META_WAITS passes.
+    if (!agents.unreadable) delete state.w;
     const found: Observation[] = [];
     let malformed = 0;
+    let unsafeNames = 0;
     for await (const chunk of readCompleteLines(file.path, state.o, this.chunkBytes)) {
       // Skipped lines still count, so line numbers match a full read.
       state.l += chunk.oversized;
-      const parsed = parseLines(chunk.lines, state, { sessionId: file.sessionId });
+      const parsed = parseLines(chunk.lines, state, {
+        ...sessionOf(file, state.x === 1),
+        drift: this.driftCounter,
+        agentType: (agentId) => agents.types.get(agentId),
+      });
       malformed += chunk.oversized + parsed.malformed;
+      unsafeNames += parsed.unsafeNames;
       // A loop, not push(...parsed): a long transcript would overflow the argument limit.
       for (const observation of parsed.observations) found.push(observation);
       state.o = chunk.end;
@@ -125,33 +157,137 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         'skipped malformed Claude Code transcript lines',
       );
     }
+    if (unsafeNames > 0) {
+      this.logger?.warn(
+        { harness: this.harness, session: safeId(file.sessionId), unsafeNames },
+        'refused Claude Code tool, command, skill or agent names that are not plain names',
+      );
+    }
     for (const observation of found) out.push(observation);
     return state;
   }
 
-  /** Every `<project>/<sessionId>.jsonl`, sorted so output order is stable. */
+  /**
+   * Every `<project>/<sessionId>.jsonl`, and every subagent run under
+   * `<project>/<sessionId>/subagents/`, sorted so output order is stable.
+   */
   private async transcripts(): Promise<Transcript[]> {
     const found: Transcript[] = [];
     for (const project of await listDir(this.projects)) {
       if (!project.isDirectory()) continue;
-      for (const entry of await listDir(join(this.projects, project.name))) {
-        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
-        const sessionId = entry.name.slice(0, -'.jsonl'.length);
-        found.push({
-          key: `${project.name}/${entry.name}`,
-          path: join(this.projects, project.name, entry.name),
-          sessionId,
-        });
+      const dir = join(this.projects, project.name);
+      const entries = await listDir(dir);
+      const parents = new Set(entries.filter((e) => e.isFile()).map((e) => e.name));
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+          const sessionId = entry.name.slice(0, -'.jsonl'.length);
+          found.push({
+            key: `${project.name}/${entry.name}`,
+            path: join(dir, entry.name),
+            project: project.name,
+            sessionId,
+          });
+        }
+        if (!entry.isDirectory()) continue;
+        const runs = join(dir, entry.name, 'subagents');
+        for (const run of await listDir(runs)) {
+          const agentId = /^agent-(.+)\.jsonl$/.exec(run.name)?.[1];
+          if (!run.isFile() || agentId === undefined) continue;
+          found.push({
+            key: `${project.name}/${entry.name}/subagents/${run.name}`,
+            path: join(runs, run.name),
+            project: project.name,
+            sessionId: entry.name,
+            agentId,
+            orphan: !parents.has(`${entry.name}.jsonl`),
+          });
+        }
       }
     }
     return found.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  }
+
+  /**
+   * agentType for every subagent run of a session, from `<sessionId>/subagents/
+   * agent-<agentId>.meta.json`, so the Agent tool's input is never read. A
+   * file that does not parse may be mid write, so it is tried again shortly.
+   * `unreadable` says one still failed.
+   */
+  private async agentTypes(project: string, sessionId: string): Promise<AgentTypes> {
+    const types = new Map<string, string>();
+    if (!SAFE_ID.test(sessionId)) return { types, unreadable: false };
+    const dir = join(this.projects, project, sessionId, 'subagents');
+    let unreadable = false;
+    for (const entry of await listDir(dir)) {
+      const agentId = /^agent-(.+)\.meta\.json$/.exec(entry.name)?.[1];
+      if (!entry.isFile() || agentId === undefined || !SAFE_ID.test(agentId)) continue;
+      const meta = await readAgentType(join(dir, entry.name));
+      if (meta.unreadable) unreadable = true;
+      else if (meta.type !== undefined) types.set(agentId, meta.type);
+    }
+    return { types, unreadable };
+  }
+}
+
+interface AgentTypes {
+  types: Map<string, string>;
+  unreadable: boolean;
+}
+
+// Tries per meta.json per pass, and passes a transcript is held for one.
+const META_TRIES = 3;
+const META_RETRY_MS = 50;
+const MAX_META_WAITS = 5;
+
+async function readAgentType(path: string): Promise<{ type?: string; unreadable?: true }> {
+  for (let attempt = 1; ; attempt += 1) {
+    let text: string;
+    try {
+      text = await readFile(path, 'utf8');
+    } catch {
+      // Gone or not readable: no agentType to wait for.
+      return {};
+    }
+    try {
+      const type = (JSON.parse(text) as { agentType?: unknown } | null)?.agentType;
+      return typeof type === 'string' ? { type } : {};
+    } catch {
+      if (attempt >= META_TRIES) return { unreadable: true };
+      await new Promise((resolve) => setTimeout(resolve, META_RETRY_MS));
+    }
   }
 }
 
 interface Transcript {
   key: string;
   path: string;
+  project: string;
+  /** The parent session: the file name, or the folder a subagent run sits in. */
   sessionId: string;
+  agentId?: string;
+  /** A subagent run with no parent transcript next to it. */
+  orphan?: boolean;
+}
+
+/**
+ * Which session a file's events belong to (ADR 0003). A subagent's events
+ * roll into the parent's session. An orphan is its own session, named after
+ * the parent ID it claims and its run, so it is never merged into the parent.
+ */
+function sessionOf(file: Transcript, orphan: boolean) {
+  if (file.agentId === undefined) return { sessionId: file.sessionId, scope: [file.sessionId] };
+  const scope = [file.sessionId, file.agentId];
+  return orphan
+    ? {
+        sessionId: `${file.sessionId}:agent-${file.agentId}`,
+        scope,
+        subagent: { subagentId: file.agentId, orphan: true as const },
+      }
+    : {
+        sessionId: file.sessionId,
+        scope,
+        subagent: { parentSessionId: file.sessionId, subagentId: file.agentId },
+      };
 }
 
 /**

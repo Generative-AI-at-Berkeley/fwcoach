@@ -4,6 +4,7 @@ export type {
   CollectResult,
   Cursor,
   DetectResult,
+  DriftCounts,
   HarnessAdapter,
   Observation,
 } from './adapters/types.js';

@@ -130,6 +130,14 @@ the same session intact. The ingest insert queues affected days in the same
 transaction. The default worker drains completed queued days before rebuilding
 yesterday and purges session detail outside the retention window.
 
+The skills rebuild saves scoped install observations and daily invocation
+counts. An install observation stores only the skill ID, name and scope.
+The producer must explicitly identify complete scopes before a snapshot
+can clear earlier presence. The worker materializes installs per report day
+so a change in management does not hide a still-installed skill. Before
+live deployment, agree how to compact old snapshot observations into
+install state without losing the retained adoption summaries.
+
 | Table                  | Grain                            | Notes                                                                                                                                                                                                    |
 | ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_fact`         | one session                      | engineer, harness, repo name, start, end, request count, token totals, credit totals, `cost_usd` (nullable), `cost_source`, end reason, `parent_session_id`, `is_subagent`, `is_orphan`. Kept 13 months. |
@@ -140,13 +148,13 @@ yesterday and purges session detail outside the retention window.
 
 ## Dimensions and reference data
 
-| Table         | Notes                                                                                                                                                          |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `harness_dim` | claude-code, cursor, cursor-agent, kiro.                                                                                                                       |
-| `model_dim`   | Model IDs as reported, plus a normalised family.                                                                                                               |
-| `skill_dim`   | De-duplicated by content hash plus ID. Carries the InstalledSkill fields.                                                                                      |
-| `model_alias` | Maps reported model IDs to a `price_book` key. Explicit only: an unknown ID stays unpriced, never fuzzy-matched.                                               |
-| `price_book`  | `kind` (token, credit, gpu), `key` (model, provider or deployment), `token_class`, `unit_price_usd`, `source`, `effective_from`, `effective_to`. See ADR 0005. |
+| Table         | Notes                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `harness_dim` | claude-code, cursor, cursor-agent, kiro.                                                                                                                                                                                                                                                                                                     |
+| `model_dim`   | Model IDs as reported, plus a normalised family.                                                                                                                                                                                                                                                                                             |
+| `skill_dim`   | De-duplicated by content hash plus ID. Carries the InstalledSkill fields.                                                                                                                                                                                                                                                                    |
+| `model_alias` | `alias`, `price_key`, `source`. Maps a reported model ID to a `price_book` key. Exact match only: an unknown ID stays unpriced, never fuzzy-matched. Insert-only.                                                                                                                                                                            |
+| `price_book`  | `kind` (token, credit, gpu), `key` (model, provider or deployment), `token_class`, `unit_price_usd`, `unit`, `source`, `effective_from`, `effective_to`. Insert-only: a price change is a new row, and for a day the row with the latest `effective_from` wins, then the highest `id`. Seeded from `db/seeds/price_book.json`. See ADR 0005. |
 
 ## Audit
 

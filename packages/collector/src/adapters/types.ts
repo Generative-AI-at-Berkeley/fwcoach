@@ -1,4 +1,4 @@
-import type { CreditUsage, EventType, Harness } from '@fwcoach/contracts';
+import type { CreditUsage, EditStats, EventType, Harness } from '@fwcoach/contracts';
 
 /**
  * What an adapter knows about one thing that happened, before it becomes a v2
@@ -22,14 +22,21 @@ export interface Observation {
     promptId?: string | null;
     source?: string | null;
   };
-  /** Set when this happened inside a subagent run (ADR 0003). */
-  subagent?: { parentSessionId: string; subagentId: string };
+  /**
+   * Set when this happened inside a subagent run (ADR 0003). An orphan's
+   * parent is missing: it has no parentSessionId and is its own session.
+   */
+  subagent?:
+    | { parentSessionId: string; subagentId: string; orphan?: false }
+    | { subagentId: string; orphan: true };
   model?: { name: string | null; id?: string | null };
   /** The harness version that wrote this record, when the record says. Overrides the context's. */
   harnessVersion?: string;
   /** Folder name only. The normalizer rejects anything with a separator. */
   repoName?: string | null;
   credits?: CreditUsage;
+  /** Line counts of the file edit this tool call made. Counts only. */
+  edit?: EditStats;
   data: Record<string, unknown>;
 }
 
@@ -71,4 +78,33 @@ export interface HarnessAdapter {
   readonly harness: Harness;
   detect(): Promise<DetectResult>;
   collect(ctx: CollectContext): Promise<CollectResult>;
+  /**
+   * Format drift seen since the adapter was created. Counts and format key
+   * names only, never values, so it can go in daemon_heartbeat (AG-1).
+   */
+  drift?(): DriftCounts;
+}
+
+/**
+ * Records the adapter did not recognise. Parsing carries on past each one.
+ *
+ * Every number is cumulative since the adapter was created and only grows.
+ * A heartbeat (AG-1) that wants drift per interval diffs two snapshots.
+ */
+export interface DriftCounts {
+  unknownRecordTypes: number;
+  unknownFields: number;
+  /** Complete lines that were not JSON. A half-written last line is not counted. */
+  unparsableLines: number;
+  /**
+   * Sightings of a name not kept because `names` was full (200 names). They
+   * are still in the totals above.
+   */
+  namesDropped: number;
+  /**
+   * Per name, for example `record:new-type` or `field:usage.new_tokens`. A
+   * type or key that is not a short identifier is `record:(other)` or
+   * `field:<scope>.(other)`, so no transcript value is ever a name.
+   */
+  names: Record<string, number>;
 }
