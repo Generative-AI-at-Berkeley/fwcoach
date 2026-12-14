@@ -29,8 +29,8 @@
   // purge to drop the page cache before a timed cold read.
   "ignoreBinaries": ["purge"],
   "ignoreIssues": {
-    // TODO(BE-1): the retention job reads this. ADR 0006 and the retention
-    // runbook name it as the one place the period is set.
+    // DETAIL_RETENTION_MONTHS: ADR 0006 and the retention runbook name it as
+    // the one place the period is set, so it stays exported.
     "services/api/src/jobs/retention.ts": ["exports"],
   },
 }

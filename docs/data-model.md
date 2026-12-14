@@ -109,8 +109,10 @@ is missing it locks `ingest_rejection` and then `ingest_batch` before creating
 anything. That is the order uploads and the retention job take them, so the
 three wait on each other and never deadlock.
 
-Retention removes whole months older than 13 months. For each month, in
-this order:
+Retention removes whole months older than 13 months, through
+`app.drop_retention_partition`, which runs these steps and refuses a month
+inside the window or a table that is not detail
+([retention runbook](runbooks/retention.md)). For each month, in this order:
 
 1. `drop table app.event_YYYY_MM`
 2. `drop table app.ingest_rejection_YYYY_MM`
