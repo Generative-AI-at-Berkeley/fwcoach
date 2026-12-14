@@ -12,7 +12,7 @@ carry the device ID, never the token.
 
 | Piece                                                        | Today                                                                           | Ticket |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------- | ------ |
-| `device_credential` table                                    | Not migrated yet                                                                | BE-1   |
+| `device` and `device_credential` tables                      | Migrated. Hashes only, checked to be 32 bytes                                   | BE-1   |
 | ingest-mock `/v1/devices/register`, `/v1/devices/credential` | Answer 501                                                                      | BE-1   |
 | Credential check on `/v1/logs`                               | Any bearer token is accepted. The device ID is `dev_` plus a hash of the token. | BE-1   |
 | Collector Jamf flow (`JamfCredentialProvider`)               | Not built                                                                       | AG-1   |

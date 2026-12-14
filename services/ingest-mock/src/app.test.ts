@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { buildMetricsApp, createMetrics } from './metrics.js';
 import { MemoryEventStore } from './store/memory-store.js';
-import { StoreKind } from './store/types.js';
+import { StoreKind, StoreUnavailableError } from './store/types.js';
 
 const require = createRequire(import.meta.url);
 const event = TelemetryEvent.parse(
@@ -148,7 +148,8 @@ describe('errors and probes', () => {
   it('hides the message when the store fails', async () => {
     const store = {
       kind: StoreKind.Postgres,
-      store: () => Promise.reject(new Error('connection to db-internal refused')),
+      store: () => Promise.reject(new Error('syntax error at or near db-internal')),
+      ready: () => Promise.resolve(true),
     };
     const app = buildApp({ store, logger: false });
     const res = await app.inject({
@@ -164,6 +165,64 @@ describe('errors and probes', () => {
       title: 'Internal Server Error',
       requestId: res.headers['x-request-id'],
     });
+  });
+
+  it('answers 503 with Retry-After when the store is down, so the collector keeps the batch', async () => {
+    const store = {
+      kind: StoreKind.Postgres,
+      store: () =>
+        Promise.reject(
+          new StoreUnavailableError({ cause: new Error('connect ECONNREFUSED db-internal') }),
+        ),
+      ready: () => Promise.resolve(false),
+    };
+    const app = buildApp({ store, logger: false });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: auth,
+      payload: batch,
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.headers['retry-after']).toBe('5');
+    expect(res.body).not.toContain('db-internal');
+  });
+
+  it('rejects a record dated outside the window and still stores the rest of the batch', async () => {
+    const store = new MemoryEventStore();
+    // The fixture is dated 2026-10-07, inside the window from this clock.
+    const app = buildApp({ store, logger: false, now: () => new Date('2026-12-06T12:00:00Z') });
+    const future = {
+      ...event,
+      event_id: '11111111-1111-4111-8111-111111111111',
+      occurred_at: '2100-01-01T00:00:00Z',
+    };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: auth,
+      payload: encodeBatch([event, future], { agentVersion: '0.1.0' }),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      partialSuccess: {
+        rejectedLogRecords: 1,
+        errorMessage:
+          'record 1: occurred_at is outside the accepted window (13 months back to 1 day ahead)',
+      },
+    });
+    expect(store.messages.size).toBe(1);
+  });
+
+  it('reports not ready when the store is down', async () => {
+    const store = {
+      kind: StoreKind.Postgres,
+      store: () => Promise.reject(new Error('unused')),
+      ready: () => Promise.resolve(false),
+    };
+    const res = await buildApp({ store, logger: false }).inject('/readyz');
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ status: 'unavailable', store: 'postgres' });
   });
 
   it('sets server timeouts from config', () => {
