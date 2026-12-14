@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Per-user LaunchAgent for the fwcoach collector (ADR 0014). There is no
+  StandardErrorPath: launchd does not expand ~ here, so launch-agent.sh sends
+  output to ~/Library/Logs/fwcoach/collector.log and sets the state folder.
+
+  Jamf fills EnvironmentVariables after every install, because installing the
+  package replaces this file. See docs/runbooks/collector-rollout.md.
+  FWCOACH_INGEST_URL is required; left empty, the collector exits with
+  "Invalid collector config" in the log.
+
+  Optional keys Jamf may add. Leave a key out to get the default; an empty
+  string is not the default and fails validation.
+    FWCOACH_STATE_DIR               default ~/Library/Application Support/fwcoach/state
+    FWCOACH_FLUSH_INTERVAL_SECONDS  default 300
+    FWCOACH_BUFFER_MAX_BYTES        default 10485760
+    FWCOACH_CONTENT_LEVEL           L0 or L1, default L1
+    FWCOACH_LOG_LEVEL               default info
+    FWCOACH_REGISTER_PATH           default /v1/devices/register
+    FWCOACH_ROTATE_PATH             default /v1/devices/credential
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.fwcoach.collector</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Library/Application Support/fwcoach/launch-agent.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>FWCOACH_INGEST_URL</key>
+    <string></string>
+    <key>FWCOACH_REGISTRATION_CREDENTIAL_PATH</key>
+    <string></string>
+  </dict>
+  <!-- GUI logins only. An ssh session must not start a second collector. -->
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <!-- A collector that keeps failing, say on bad config, restarts once a minute. -->
+  <key>ThrottleInterval</key>
+  <integer>60</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>

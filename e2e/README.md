@@ -26,3 +26,8 @@ pnpm test:dashboard        # SMOKE_PORT=3101 if 3100 is taken
 ```
 
 A new page fails the coverage check until it gets a row in `dashboard/smoke.spec.ts`.
+
+`dashboard/views.spec.ts` has one check per view from spec 7.6. It reads the
+response the page fetched through the proxy and expects those numbers on
+screen, then nulls fields in that response and expects "Not measured" or
+"Not priced". A new number on a view gets a line there.

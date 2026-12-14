@@ -3,6 +3,14 @@ import { z } from 'zod';
 const count = z.number().int().nonnegative();
 
 /**
+ * How a generation ended. `no-data` means the harness recorded the request
+ * but not its usage: its token classes are absent, never zero. The Cursor hook
+ * sends other strings, so `status` stays a string.
+ */
+export const GenerationStatus = { Completed: 'completed', NoData: 'no-data' } as const;
+export type GenerationStatus = (typeof GenerationStatus)[keyof typeof GenerationStatus];
+
+/**
  * Token counts for one generation. The pipeline only emits this from the
  * Cursor hook today. Claude Code token usage has to come from the session
  * transcripts (AG-2), and Kiro reports credits, not tokens (AG-4).
@@ -13,7 +21,9 @@ const count = z.number().int().nonnegative();
 export const TokenUsageData = z.object({
   generation: z.object({
     id: z.string(),
-    loop_count: count,
+    // Cursor keeps it on the session record. A bubble whose session record is
+    // gone has none, and it is left out rather than sent as 0.
+    loop_count: count.optional(),
     status: z.string(),
   }),
   tokens: z.object({

@@ -49,6 +49,11 @@
   min-width: 0;
 }
 
+/* The status tag keeps its full label when a long name wraps beside it. */
+.insightHead > :last-child {
+  flex: none;
+}
+
 .reason {
   margin: 0;
   color: var(--color-text-secondary);
