@@ -1,0 +1,2 @@
+# Fake token in a test fixture (synthetic-token-E0001), not a secret. History cannot be rewritten, so this one finding is ignored.
+c985ebada6a368038eceeb69fee53ca1728eb49f:services/ingest-mock/src/app.test.ts:bearer-token-literal:74
