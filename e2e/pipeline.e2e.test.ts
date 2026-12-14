@@ -116,23 +116,13 @@ describe('end to end', () => {
       it('BE-1: an oversized event arrives as event_rejected, and the rest of its batch lands', async () => {
         const upload = await registeredUpload();
         const events = freshEvents(3);
-        // What the collector sends in place of an event too big to upload.
-        const rejected = {
-          ...fixture('sessionStart'),
-          event_type: 'event_rejected',
+        // What the collector sends in place of an event too big to upload,
+        // from the contracts fixture (#57).
+        const rejected: TelemetryEvent = {
+          ...fixture('event_rejected'),
           event_id: randomUUID(),
           occurred_at: new Date().toISOString(),
-          // The shape AG-1 proposes in #57 (EventRejectedData): identity and
-          // size of the event it gave up on, never its content.
-          data: {
-            rejected: {
-              event_id: randomUUID(),
-              event_type: 'post_tool_use',
-              bytes: 1_200_000,
-              reason: 'too_large',
-            },
-          },
-        } as unknown as TelemetryEvent;
+        };
         const request = encodeBatch([...events, rejected], { agentVersion: 'e2e' });
         // And an oversized record that reached ingest anyway, from a collector
         // without the check: ingest rejects that record alone as too_large.
