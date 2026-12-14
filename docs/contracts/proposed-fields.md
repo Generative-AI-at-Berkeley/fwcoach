@@ -44,15 +44,17 @@ not blocked.
 
 ## Subagent link (every event emitted inside a subagent run)
 
-| Key           | Type    | Notes                                        |
-| ------------- | ------- | -------------------------------------------- |
-| `is_subagent` | boolean | `true` on events from inside a subagent run  |
-| `subagent_id` | string  | Stable per run, so its events group together |
+| Key           | Type    | Notes                                                                                                     |
+| ------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `is_subagent` | boolean | `true` on events from inside a subagent run                                                               |
+| `subagent_id` | string  | Stable per run, so its events group together                                                              |
+| `orphan`      | boolean | `true` when the parent session is missing. The run is its own session, never merged into a guessed parent |
 
 `session.session_id` on these events is the parent's ID, so the work counts
 toward the session the engineer started (ADR 0003). A separate
 `parent_session_id` would always equal `session.session_id`, so it is not
-proposed. Events outside a subagent run leave both keys out.
+proposed. An orphan has no parent to name, so its `session.session_id` is its
+own. Events outside a subagent run leave these keys out.
 
 ## `credits` (events from harnesses that bill in credits)
 

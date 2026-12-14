@@ -22,8 +22,13 @@ export interface Observation {
     promptId?: string | null;
     source?: string | null;
   };
-  /** Set when this happened inside a subagent run (ADR 0003). */
-  subagent?: { parentSessionId: string; subagentId: string };
+  /**
+   * Set when this happened inside a subagent run (ADR 0003). An orphan's
+   * parent is missing: it has no parentSessionId and is its own session.
+   */
+  subagent?:
+    | { parentSessionId: string; subagentId: string; orphan?: false }
+    | { subagentId: string; orphan: true };
   model?: { name: string | null; id?: string | null };
   /** The harness version that wrote this record, when the record says. Overrides the context's. */
   harnessVersion?: string;

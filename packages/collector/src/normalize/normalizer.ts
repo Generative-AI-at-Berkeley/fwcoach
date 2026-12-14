@@ -46,8 +46,11 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
     ...(ide !== ctx.harness && { harness: ctx.harness }),
     ...(obs.subagent && {
       is_subagent: true,
-      parent_session_id: obs.subagent.parentSessionId,
       subagent_id: obs.subagent.subagentId,
+      // Never a guessed parent: an orphan carries the flag instead (ADR 0003).
+      ...(obs.subagent.orphan === true
+        ? { orphan: true }
+        : { parent_session_id: obs.subagent.parentSessionId }),
     }),
     ...(obs.credits && { credits: obs.credits }),
   };
