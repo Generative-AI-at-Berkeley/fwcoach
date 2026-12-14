@@ -2,11 +2,15 @@ import rateLimit from '@fastify/rate-limit';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 
+import { sqlAccessPolicy } from '../access/policy.js';
 import type { IdentityResolver, Principal } from '../auth/principal.js';
 import { resolvePrincipal } from '../auth/principal.js';
 import type { HttpLimits } from '../config.js';
 import { problem } from '../problem.js';
+import { registerAccessLog } from './access-log.js';
+import { registerEngineerDetail } from './engineers.js';
 import { registerFleetHealth } from './fleet-health.js';
+import { registerMyData } from './me.js';
 import { registerPracticeHealth } from './practice-health.js';
 import { registerSkillAdoption } from './skill-adoption.js';
 import { registerUsageReports } from './usage-reports.js';
@@ -20,19 +24,8 @@ declare module 'fastify' {
 
 /**
  * The query API from spec 7.5. Ingestion is not here: it goes through the
- * Freshworks pipeline (ADR 0002). Every route is registered now so the
- * dashboard and e2e tests can code against the paths. Each returns 501 until
- * its ticket lands.
+ * Freshworks pipeline (ADR 0002). Keep docs/api.md in step with this file.
  *
- * Keep docs/api.md in step with this file.
- */
-const routes = [
-  { url: '/me/data', ticket: 'BE-2' },
-  { url: '/engineers/:engineerId', ticket: 'BE-2' },
-  { url: '/admin/access-log', ticket: 'BE-2' },
-] as const;
-
-/**
  * Registered with `{ prefix: '/v1' }`. Fastify scopes the hook to this plugin,
  * so it runs for every route the router matches here, whatever the raw URL
  * looked like. Never gate auth on `request.url` string checks: the router
@@ -65,9 +58,9 @@ export function v1(config: V1Options) {
       keyGenerator: (request) => request.principal.engineerId,
     });
 
-    for (const { url, ticket } of routes) {
-      app.get(url, (_request, reply) => problem(reply, 501, `Not implemented (${ticket}).`));
-    }
+    registerMyData(app, config.pool);
+    registerEngineerDetail(app, config.pool, sqlAccessPolicy);
+    registerAccessLog(app, config.pool);
     registerUsageReports(app, config.pool);
     registerSkillAdoption(app, config.pool);
     registerPracticeHealth(app, config.pool);

@@ -1,0 +1,155 @@
+import { HarnessSchema, type api } from '@fwcoach/contracts';
+import type { FastifyInstance } from 'fastify';
+import type pg from 'pg';
+import { z } from 'zod';
+
+import { withCaller } from '../db.js';
+import { findPerson } from '../directory/people.js';
+import { problem } from '../problem.js';
+import {
+  CURSOR_PROBLEM,
+  CursorResult,
+  encodeCursor,
+  parseCursor,
+  parseRange,
+  RANGE_PROBLEM,
+  type DayRange,
+} from './query.js';
+
+const PAGE_SIZE = 100;
+/** ADR 0006. */
+const RETENTION_MONTHS = 13;
+/** `event.harness` is free text so ingest never fails on a new one. The contract only names these. */
+const KNOWN_HARNESSES = HarnessSchema.options;
+
+/** The sort key of the last event on a page: `occurred_at` as Postgres printed it, then `msg_id`. */
+const EventCursor = z.tuple([
+  z.string().regex(/^\d{4}-\d{2}-\d{2} [\d:.]+[+-]\d{2}(:\d{2})?$/),
+  z.uuid(),
+]);
+type EventCursor = z.infer<typeof EventCursor>;
+
+/**
+ * `GET /v1/me/data`: what fwcoach holds about the caller (spec 7.3). Their
+ * devices, their totals per harness, and the event rows behind those totals,
+ * as metadata. Payload values never leave the database here, only the names
+ * of the fields that were stored.
+ *
+ * Every query filters on the caller's own ID. There is no engineer parameter,
+ * so there is nobody else to ask about.
+ */
+export function registerMyData(app: FastifyInstance, pool: pg.Pool): void {
+  app.get('/me/data', async (request, reply) => {
+    const range = parseRange(request.query);
+    if (range === null) return problem(reply, 400, RANGE_PROBLEM);
+    const cursor = parseCursor(request.query, EventCursor);
+    if (cursor === CursorResult.Invalid) return problem(reply, 400, CURSOR_PROBLEM);
+    const after = cursor === CursorResult.Absent ? null : cursor;
+
+    const { principal } = request;
+    const data = await withCaller(pool, principal, (client) =>
+      myData(client, principal.engineerId, range, after),
+    );
+    if (data === null) {
+      return problem(
+        reply,
+        404,
+        'You are not in the directory, so there is nothing to show. Ask a platform admin to check the roster.',
+      );
+    }
+    return data;
+  });
+}
+
+async function myData(
+  client: pg.PoolClient,
+  engineerId: string,
+  range: DayRange,
+  after: EventCursor | null,
+): Promise<api.MyData | null> {
+  const engineer = await findPerson(client, engineerId);
+  if (engineer === null) return null;
+
+  const scope = [engineerId, range.from, range.to, KNOWN_HARNESSES];
+  const inRange = `engineer_id = $1
+    and occurred_at >= $2::date::timestamp at time zone 'UTC'
+    and occurred_at < $3::date::timestamp at time zone 'UTC'
+    and harness = any($4::text[])`;
+
+  const devices = await client.query<api.MyData['devices'][number]>(
+    `select d.device_id as "deviceId",
+            (select b.agent_version from app.ingest_batch b
+              where b.device_id = d.device_id
+              order by b.received_at desc limit 1) as "agentVersion",
+            to_char(d.first_seen_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "firstSeenAt",
+            to_char(d.last_seen_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "lastSeenAt"
+       from app.device d
+      where d.engineer_id = $1
+      order by d.device_id`,
+    [engineerId],
+  );
+
+  const harnesses = await client.query<{
+    harness: api.MyData['harnesses'][number]['harness'];
+    active_days: number;
+    sessions: number;
+  }>(
+    `select harness,
+            count(distinct (occurred_at at time zone 'UTC')::date)::int as active_days,
+            count(distinct session_id)::int as sessions
+       from app.event
+      where ${inRange}
+      group by harness
+      order by harness`,
+    scope,
+  );
+
+  const total = await client.query<{ n: number }>(
+    `select count(*)::int as n from app.event where ${inRange}`,
+    scope,
+  );
+
+  // One row past the page tells us whether there is a next page.
+  const events = await client.query<api.MyEvent & { key_at: string; key_id: string }>(
+    `select to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "occurredAt",
+            harness,
+            event_type as "eventType",
+            session_id as "sessionId",
+            array(select jsonb_object_keys(payload) order by 1) as fields,
+            occurred_at::text as key_at,
+            msg_id::text as key_id
+       from app.event
+      where ${inRange}
+        and ($5::timestamptz is null or (occurred_at, msg_id) < ($5::timestamptz, $6::uuid))
+      order by occurred_at desc, msg_id desc
+      limit $7`,
+    [...scope, after?.[0] ?? null, after?.[1] ?? null, PAGE_SIZE + 1],
+  );
+  const page = events.rows.slice(0, PAGE_SIZE);
+  const last = page.at(-1);
+
+  return {
+    engineer,
+    range,
+    // Rollup freshness. Null until the daily rollup (BE-3) records it.
+    dataThrough: null,
+    devices: devices.rows,
+    harnesses: harnesses.rows.map((row) => ({
+      harness: row.harness,
+      activeDays: row.active_days,
+      sessions: row.sessions,
+      // Raw events carry no totals. These come from the rollups (BE-3) and
+      // the price book (BE-4). Null means not measured, never zero.
+      tokens: null,
+      credits: null,
+      cost: { costUsd: null, costCoverage: 0 },
+    })),
+    events: page.map(({ key_at: _at, key_id: _id, ...event }) => event),
+    totalEvents: total.rows[0]?.n ?? 0,
+    nextCursor:
+      events.rows.length > PAGE_SIZE && last !== undefined
+        ? encodeCursor([last.key_at, last.key_id])
+        : null,
+    retentionMonths: RETENTION_MONTHS,
+  };
+}
