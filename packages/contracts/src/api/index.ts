@@ -5,4 +5,5 @@ export * from './fleet.js';
 export * from './leaders.js';
 export * from './me.js';
 export * from './org.js';
+export * from './practice.js';
 export * from './skills.js';

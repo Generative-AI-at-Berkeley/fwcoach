@@ -109,14 +109,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       rateLimitWindowMs: env['API_RATE_LIMIT_WINDOW_MS'],
       hsts: env['API_HSTS'],
     },
-    db: {
-      connectionTimeoutMs: env['API_DB_CONNECTION_TIMEOUT_MS'],
-      idleTimeoutMs: env['API_DB_IDLE_TIMEOUT_MS'],
-      statementTimeoutMs: env['API_DB_STATEMENT_TIMEOUT_MS'],
-      idleInTransactionTimeoutMs: env['API_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS'],
-    },
+    db: readDbTimeouts(env),
     shutdownTimeoutMs: env['API_SHUTDOWN_TIMEOUT_MS'],
   });
   if (!parsed.success) throw new Error(`Invalid API config.\n${z.prettifyError(parsed.error)}`);
   return parsed.data;
+}
+
+function readDbTimeouts(env: NodeJS.ProcessEnv) {
+  return {
+    connectionTimeoutMs: env['API_DB_CONNECTION_TIMEOUT_MS'],
+    idleTimeoutMs: env['API_DB_IDLE_TIMEOUT_MS'],
+    statementTimeoutMs: env['API_DB_STATEMENT_TIMEOUT_MS'],
+    idleInTransactionTimeoutMs: env['API_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS'],
+  };
+}
+
+export function loadJobConfig(rollup: boolean, env: NodeJS.ProcessEnv = process.env) {
+  const key = rollup ? 'ROLLUP_DATABASE_URL' : 'APP_DATABASE_URL';
+  const databaseUrl = z.string().startsWith('postgres').safeParse(env[key]);
+  if (!databaseUrl.success) throw new Error(`Set ${key} to the database login for this job.`);
+  return {
+    databaseUrl: databaseUrl.data,
+    db: DbTimeouts.parse(readDbTimeouts(env)),
+    jobMetricsDir: z.string().min(1).optional().parse(env['JOB_METRICS_DIR']),
+  };
 }
