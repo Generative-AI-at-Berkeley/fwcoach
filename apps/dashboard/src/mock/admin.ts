@@ -71,7 +71,7 @@ export function fleetHealth(range: DayRange): api.FleetHealth {
       quiet: quietDevices.length,
     },
     agentVersions: [
-      { version: '0.4.2', devices: 7 },
+      { version: '0.4.2', devices: total - 4 },
       { version: '0.4.1', devices: 3 },
       { version: '0.3.9', devices: 1 },
     ],
