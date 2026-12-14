@@ -17,13 +17,15 @@ proposals and say so.
   `public.schema_migrations`, which tells dbmate what is applied. Raw events
   past retention and `access_log` exist nowhere else.
 - **Not in the dump: roles.** Roles are cluster-wide, so `pg_dump` skips
-  `fwcoach_app`, the login users, their passwords and their role-level
+  `fwcoach_app`, `fwcoach_rollup`, the login users, their passwords and their role-level
   timeouts. On a new server, create them before restoring:
 
   ```sql
   create role fwcoach_app nologin nosuperuser nobypassrls;
+  create role fwcoach_rollup nologin nosuperuser nobypassrls;
   -- then each service login user, with its password from the secret store
   grant fwcoach_app to <service user>;
+  grant fwcoach_rollup to <rollup worker user>;
   ```
 
   Then run the three `alter role` lines from
@@ -43,6 +45,10 @@ proposals and say so.
 - Test a restore monthly with the steps below.
 
 ## Back up
+
+Use a backup login with `BYPASSRLS` and read access to the database. The
+rollup facts force row-level security, and `pg_dump` refuses a partial
+backup. Keep that login separate from HTTP and rollup worker logins.
 
 ```sh
 export DATABASE_URL=...         # owner URL. The scripts never print it.

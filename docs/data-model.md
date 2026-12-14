@@ -114,6 +114,11 @@ by row while still expiring. Every run is recorded in `retention_run`.
 
 ## Facts and rollups (built by BE-3 jobs)
 
+The daily token job writes `request_rollup_daily` at engineer, UTC day,
+harness and model grain. `rollup_day` records successfully completed days,
+including empty days. The worker reads raw events under the
+`fwcoach_rollup` role. HTTP access requires the BE-2 caller policies.
+
 | Table                  | Grain                            | Notes                                                                                                                                                                                                    |
 | ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_fact`         | one session                      | engineer, harness, repo name, start, end, request count, token totals, credit totals, `cost_usd` (nullable), `cost_source`, end reason, `parent_session_id`, `is_subagent`, `is_orphan`. Kept 13 months. |
