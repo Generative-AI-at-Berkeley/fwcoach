@@ -48,10 +48,13 @@ const ENVELOPE_PATHS = [
   'ext.fwcoach.parent_session_id',
   'ext.fwcoach.is_subagent',
   'ext.fwcoach.subagent_id',
+  'ext.fwcoach.orphan',
   'ext.fwcoach.credits.amount',
   'ext.fwcoach.credits.unit',
   'ext.fwcoach.credits.source',
   'ext.fwcoach.credits.spent_at',
+  'ext.fwcoach.edit.lines_added',
+  'ext.fwcoach.edit.lines_removed',
 ];
 
 /**
