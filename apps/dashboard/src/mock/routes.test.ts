@@ -15,6 +15,7 @@ describe.each([
   { path: ['leaders', 'e-110', 'rollup'], schema: api.LeaderRollup },
   { path: ['engineers', 'e-111'], schema: api.EngineerDetail },
   { path: ['fleet', 'health'], schema: api.FleetHealth },
+  { path: ['practice', 'health'], schema: api.PracticeHealth },
   { path: ['admin', 'access-log'], schema: api.AccessLog },
   { path: ['me', 'data'], schema: api.MyData },
 ])('mock /v1/$path', ({ path, schema }) => {
@@ -87,5 +88,41 @@ describe('mock cursor paging', () => {
     if (result.status !== 200) throw new Error(result.detail);
     const subjects = new Set(api.AccessLog.parse(result.body).entries.map((e) => e.subject.id));
     expect([...subjects]).toEqual(['e-111']);
+  });
+});
+
+describe('mock practice health', () => {
+  const result = mockResponseFor(['practice', 'health'], search);
+  if (result.status !== 200) throw new Error(result.detail);
+  const practice = api.PracticeHealth.parse(result.body);
+
+  it('lists rules by name and never more engineers than were active', () => {
+    const names = practice.rules.map((rule) => rule.name);
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+    for (const rule of practice.rules) {
+      expect(rule.engineers).toBeLessThanOrEqual(practice.totals.activeEngineers);
+    }
+  });
+
+  it('counts at least as many engineers overall as the widest rule', () => {
+    const critical = practice.rules.filter(
+      (rule) => rule.severity === api.FindingSeverity.Critical,
+    );
+    const widest = (rules: typeof practice.rules) => Math.max(...rules.map((r) => r.engineers));
+    expect(practice.totals.engineersWithFindings).toBeGreaterThanOrEqual(widest(practice.rules));
+    expect(practice.totals.engineersWithCritical).toBeGreaterThanOrEqual(widest(critical));
+    expect(practice.totals.engineersWithCritical).toBeLessThanOrEqual(
+      practice.totals.engineersWithFindings,
+    );
+  });
+
+  it('department counts add up to the rule count', () => {
+    for (const rule of practice.rules) {
+      expect(rule.departments.reduce((sum, d) => sum + d.engineers, 0)).toBe(rule.engineers);
+    }
+  });
+
+  it('keeps a rule with no findings, as a measured zero', () => {
+    expect(practice.rules.some((rule) => rule.engineers === 0 && rule.findings === 0)).toBe(true);
   });
 });

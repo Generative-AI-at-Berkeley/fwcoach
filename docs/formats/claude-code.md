@@ -236,6 +236,24 @@ How `artifact.resolved` and `invocation.source` are filled on
 - Transcripts are append only. A record is written as one line ending in
   `\n`. The adapter keeps a byte offset per file and stops before a last line
   with no newline, which is a write in progress.
+- The tail is read in chunks of 1 MiB, and only up to a newline is decoded,
+  so a character split by a chunk boundary is decoded whole and a large
+  first pass never builds one huge string. A line over 64 MiB is skipped
+  without being decoded and counted as malformed.
+- CRLF line endings need nothing special: `\r` is JSON whitespace.
+- A complete line that is not a JSON object is skipped and counted. The
+  count is logged once per file per pass, never the line.
+- A replaced file is read again from the top. The cursor keeps a hash of the
+  first `min(4096, offset)` bytes. A transcript only grows by appending, so
+  those bytes never change while it is the same file. A file shorter than the
+  offset, or one whose first bytes changed (same size or bigger), was
+  replaced. Event IDs are stable, so a re-read is de-duplicated upstream.
+- A file that cannot be read (deleted, permissions) keeps its old cursor and
+  is retried next pass. The error code is logged, never the path. Its events
+  are only kept if the whole read succeeds.
+- `detect()` reports the `projects-jsonl` layout only when it finds a
+  `<project>/<sessionId>.jsonl`. A `projects/` folder with entries but no such
+  file is reported as an unknown layout with a warning.
 - Files are opened read only and never locked. No file under `<claude>` is
   written, renamed or touched.
 - `.meta.json` is small and read whole. It has a `finished` flag, so it may be

@@ -1,0 +1,9 @@
+{
+  "agentType": "general-purpose",
+  "description": "CANARY",
+  "toolUseId": "toolu_11",
+  "finished": true,
+  "spawnDepth": 1,
+  "isBuiltIn": true,
+  "model": "claude-example-1"
+}

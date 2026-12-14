@@ -38,6 +38,7 @@ Data reads go through `withCaller` in `src/db.ts`.
 | `GET /v1/admin/access-log`                  | Admins                                                                 | BE-2   |
 | `GET /v1/skills/adoption`                   | Managers (scoped to subtree), admins                                   | BE-3   |
 | `GET /v1/fleet/health`                      | Admins                                                                 | BE-4   |
+| `GET /v1/practice/health`                   | Managers (scoped to subtree), admins. Counts per rule, never people.   | none   |
 | `GET /healthz`, `GET /readyz`               | Anyone. Liveness, and readiness including Postgres.                    | done   |
 
 ## Conventions
@@ -66,4 +67,19 @@ Data reads go through `withCaller` in `src/db.ts`.
 - No endpoint returns people ordered by volume. Distributions, not rankings.
 - Unknown is `null`, never `0`.
 
-TODO(BE-2, BE-3, BE-4): add request and response examples for each route as it lands.
+### Organization and leader rollups
+
+Example: `GET /v1/org/synthetic-unit/overview?from=2026-12-01&to=2026-12-08`.
+The response includes per-harness sessions, tokens and token coverage,
+and a distribution of session starts. Use
+`GET /v1/leaders/synthetic-lead/rollup?from=2026-12-01&to=2026-12-08&depth=2`
+for the same range across the requested leader's subtree. The depth controls
+which management levels appear in the team breakdown.
+
+After BE-2 installs its access helpers, apply
+[`db/enable-usage-report-reads.sql`](../db/enable-usage-report-reads.sql)
+with the database migration role. Until the policies and read grants are
+available, these routes return 503. Named direct reports remain disabled
+pending the access decision. BE-4 supplies pricing.
+
+TODO(BE-2, BE-4): add request and response examples for each route as it lands.
