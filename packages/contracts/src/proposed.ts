@@ -13,9 +13,9 @@ import { HarnessSchema } from './harness.js';
 export const CreditUsage = z.object({
   /** As reported by the harness. Never converted into tokens (ADR 0005). */
   amount: z.number().nonnegative(),
-  /** The harness's own unit name, for example "credits". */
+  /** The harness's own unit name, for example "credit" for Kiro. */
   unit: z.string(),
-  /** Where the number came from, for example "kiro:session.json". */
+  /** Where the number came from, for example "kiro:messages.jsonl#usage_summary". */
   source: z.string(),
   spent_at: z.iso.datetime({ offset: true }),
 });
@@ -24,8 +24,13 @@ export type CreditUsage = z.infer<typeof CreditUsage>;
 export const FwcoachExt = z.object({
   /** Harness value the pipeline does not accept in `source.ide` yet. */
   harness: HarnessSchema.optional(),
-  /** Set on events emitted from inside a subagent run. */
+  /**
+   * Local only, not in the proposal: it always equals `session.session_id`
+   * because subagent events carry the parent's session ID (ADR 0003).
+   * Removing it means amending ADR 0003 and the normalizer (AG-2).
+   */
   parent_session_id: z.string().optional(),
+  /** Set on events emitted from inside a subagent run. */
   is_subagent: z.boolean().optional(),
   /** Stable ID for one subagent run, so its events can be grouped. */
   subagent_id: z.string().optional(),

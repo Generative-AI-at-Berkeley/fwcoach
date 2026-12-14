@@ -1494,7 +1494,7 @@
       },
       "RejectionReason": {
         "type": "string",
-        "enum": ["invalid_schema", "not_base64", "too_large"]
+        "enum": ["invalid_schema", "not_base64", "not_json", "too_large"]
       },
       "ReportSummary": {
         "type": "object",
