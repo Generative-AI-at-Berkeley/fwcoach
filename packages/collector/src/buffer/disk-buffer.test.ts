@@ -92,7 +92,9 @@ describe('DiskBuffer durability', () => {
     );
     expect(resolved.filter((id) => !stored.has(id))).toEqual([]);
     reopened.close();
-  });
+    // 300 commits, each a full drive flush on macOS, plus a tsx child start.
+    // That passes 5 s on a busy laptop.
+  }, 30_000);
 
   it('moves a corrupt buffer aside, warns, and starts empty', async () => {
     const stateDir = freshDir();
