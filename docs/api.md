@@ -38,6 +38,7 @@ Data reads go through `withCaller` in `src/db.ts`.
 | `GET /v1/admin/access-log`                  | Admins                                                                 | BE-2   |
 | `GET /v1/skills/adoption`                   | Managers (scoped to subtree), admins                                   | BE-3   |
 | `GET /v1/fleet/health`                      | Admins                                                                 | BE-4   |
+| `GET /v1/practice/health`                   | Managers (scoped to subtree), admins. Counts per rule, never people.   | none   |
 | `GET /healthz`, `GET /readyz`               | Anyone. Liveness, and readiness including Postgres.                    | done   |
 
 ## Conventions
