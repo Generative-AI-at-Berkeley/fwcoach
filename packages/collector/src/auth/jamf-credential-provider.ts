@@ -42,6 +42,26 @@ type StoredDevice = z.infer<typeof StoredDevice>;
 const RegisterResponse = z.object({ device_id: z.string().min(1), credential: z.string().min(1) });
 const RotateResponse = z.object({ credential: z.string().min(1) });
 
+/**
+ * The device ID from the last registration, for `--dry-run`, which must not
+ * register, rotate or move a file aside. Null before the first registration
+ * or when the file does not parse.
+ */
+export function readDeviceId(stateDir: string): string | null {
+  let raw: string;
+  try {
+    raw = readFileSync(join(stateDir, DEVICE_FILE), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  try {
+    return StoredDevice.parse(JSON.parse(raw)).device_id;
+  } catch {
+    return null;
+  }
+}
+
 export interface JamfCredentialOptions {
   /** The pipeline's base URL. Registration and rotation paths are relative to it. */
   baseUrl: string;
@@ -241,6 +261,8 @@ class RefusedError extends Error {}
  * call registers.
  */
 export class RegistrationCooldownError extends Error {
+  override readonly name = 'RegistrationCooldownError';
+
   constructor(readonly allowedAt: Date) {
     super(
       `Device credential refused, and the device registered too recently to register again before ${allowedAt.toISOString()}. Check FWCOACH_INGEST_URL and that the pipeline accepts this device.`,

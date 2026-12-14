@@ -24,9 +24,6 @@
     "services/api/src/access/policy.ts",
     // TODO(BE-2): DirectorySource, with the CSV fallback and the testkit adapter.
     "services/api/src/directory/source.ts",
-    // TODO(BE-4): the price book. The rollup job imports it once it reprices days.
-    "services/api/src/pricing/price-book.ts",
-    "services/api/src/pricing/postgres-price-book.ts",
   ],
   // macOS system tools, not npm packages. The Claude Code perf test calls
   // purge to drop the page cache before a timed cold read.

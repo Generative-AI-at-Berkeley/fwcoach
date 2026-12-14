@@ -1,6 +1,7 @@
 import { api, EventType, Harness } from '@fwcoach/contracts';
 import type pg from 'pg';
 
+import { priceRollupDay } from '../pricing/reprice.js';
 import { DETAIL_RETENTION_MONTHS } from './retention.js';
 import { rebuildSkills } from './skill-rollup.js';
 
@@ -115,6 +116,8 @@ export async function rollupDay(pool: pg.Pool, day: string): Promise<number> {
     await client.query('delete from app.request_rollup_daily where day = $1', [day]);
     await client.query('delete from app.session_activity_daily where day = $1', [day]);
     const result = await client.query(insertUsage, [day, EventType.TokenUsage, Harness.ClaudeCode]);
+    // Same transaction: nobody reads the day's rows before they carry a cost.
+    await priceRollupDay(client, day);
     const sessions = await client.query(insertSessions, [day, EventType.SessionStart]);
     const skills = await rebuildSkills(client, day);
     await client.query('insert into app.rollup_day (day) values ($1) on conflict do nothing', [

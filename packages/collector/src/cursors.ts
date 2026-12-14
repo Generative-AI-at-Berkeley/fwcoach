@@ -82,6 +82,15 @@ export class FileCursorStore implements CursorStore {
   }
 }
 
+/**
+ * The saved cursors for `--dry-run`, read without touching the file. One that
+ * is missing or does not parse gives no cursors, as `FileCursorStore.open`
+ * would after moving it aside.
+ */
+export function readCursors(stateDir: string): Map<string, Cursor> {
+  return new Map(Object.entries(load(join(stateDir, CURSOR_FILE)) ?? {}));
+}
+
 /** The cursors in `path`, none if it is missing, or null if it does not parse. */
 function load(path: string): Record<string, Cursor> | null {
   let raw: string;
