@@ -1,7 +1,16 @@
+import { randomUUID } from 'node:crypto';
+
 import type { DeliveryMessage } from '@fwcoach/contracts';
 import type pg from 'pg';
 
-import { StoreKind, StoreUnavailableError, type EventStore, type StoreResult } from './types.js';
+import {
+  StoreKind,
+  StoreUnavailableError,
+  type EventStore,
+  type Rejection,
+  type StoreResult,
+  type UploadInfo,
+} from './types.js';
 
 // The msg_id claim is the whole exactly-once guarantee. Two uploads carrying
 // the same msg_id race on ingest_msg's primary key: the second waits for the
@@ -20,52 +29,86 @@ const CLAIM = `
 
 const INSERT_EVENTS = `
   insert into app.event
-    (msg_id, occurred_at, device_id, harness, event_type, session_id, payload)
-  select m, o, $1, h, t, s, p
-  from unnest($2::uuid[], $3::timestamptz[], $4::text[], $5::text[], $6::text[], $7::jsonb[])
+    (msg_id, occurred_at, device_id, batch_id, harness, event_type, session_id, payload)
+  select m, o, $1, $2, h, t, s, p
+  from unnest($3::uuid[], $4::timestamptz[], $5::text[], $6::text[], $7::text[], $8::jsonb[])
     as rows (m, o, h, t, s, p)`;
 
+// received_at defaults to now() in both tables, which is fixed for the
+// transaction, so every rejection lands in its batch's month partition and
+// matches the (batch_id, received_at) foreign key. That key is checked at
+// commit, which is why the batch row can be written last, once its counts
+// are known.
+const INSERT_REJECTIONS = `
+  insert into app.ingest_rejection
+    (batch_id, device_id, record_index, msg_id, reason, payload_sha256)
+  select $1, $2, i, m, r, h
+  from unnest($3::bigint[], $4::uuid[], $5::text[], $6::bytea[]) as rows (i, m, r, h)`;
+
+const INSERT_BATCH = `
+  insert into app.ingest_batch
+    (id, device_id, agent_version, request_id, records, accepted, duplicates, rejected)
+  values ($1, $2, $3, $4, $5, $6, $7, $8)`;
+
 /**
- * Stores events in `app.event`, exactly once per msg_id, claiming each in
- * `app.ingest_msg` first (docs/data-model.md says why the key lives there).
- * TODO(BE-1): write the ingest_batch and ingest_rejection rows once those
- * tables are on main, and the engineer from the device credential.
+ * Stores one upload in one transaction: its events in `app.event`, exactly
+ * once per msg_id, claiming each in `app.ingest_msg` first (docs/data-model.md
+ * says why the key lives there); one `app.ingest_rejection` row per record the
+ * app turned away; and one `app.ingest_batch` row with the counts. Every event
+ * carries its batch_id. TODO(BE-1): set engineer_id from the device credential
+ * once the device flow lands.
  */
 export class PostgresEventStore implements EventStore {
   readonly kind = StoreKind.Postgres;
-  // Months whose event partition is known to exist, so the common upload
-  // makes no partition call at all.
+  // Months whose partitions are known to exist, so the common upload makes
+  // no partition call at all. Event months come from occurred_at; ingest log
+  // months (ingest_batch, ingest_rejection) from the time of upload.
   private readonly months = new Set<string>();
+  private readonly logMonths = new Set<string>();
 
   constructor(private readonly pool: pg.Pool) {}
 
-  async store(deviceId: string, messages: readonly DeliveryMessage[]): Promise<StoreResult> {
-    if (messages.length === 0) return { inserted: 0, duplicates: 0 };
+  async store(
+    deviceId: string,
+    messages: readonly DeliveryMessage[],
+    upload: UploadInfo = { rejections: [] },
+  ): Promise<StoreResult> {
+    if (messages.length === 0 && upload.rejections.length === 0) {
+      return { inserted: 0, duplicates: 0 };
+    }
     try {
-      return await this.write(deviceId, messages);
+      return await this.write(deviceId, messages, upload);
     } catch (err) {
       // 23514 here means a cached month's partition is gone: retention
-      // dropped it, or a test did. Forget those months and try once more,
-      // which recreates the partition. A second failure is real.
+      // dropped it, or a test did. Forget the months and try once more,
+      // which recreates the partitions. A second failure is real.
       if (!isMissingPartition(err)) throw err;
       for (const month of monthsOf(messages)) this.months.delete(month);
-      return await this.write(deviceId, messages);
+      this.logMonths.clear();
+      return await this.write(deviceId, messages, upload);
     }
   }
 
   private async write(
     deviceId: string,
     messages: readonly DeliveryMessage[],
+    upload: UploadInfo,
   ): Promise<StoreResult> {
     try {
       await this.ensurePartitions(messages);
+      await this.ensureLogPartitions();
+      const batchId = randomUUID();
+      const { rejections } = upload;
       const client = await this.pool.connect();
       try {
         await client.query('begin');
         // Distinct and sorted the same way Postgres sorts uuids (lowercase
         // hex), so the claim order is fixed for every upload.
         const distinct = [...new Set(messages.map((m) => m.msg_id.toLowerCase()))].sort();
-        const claimed = await client.query<{ msg_id: string }>(CLAIM, [distinct]);
+        const claimed =
+          distinct.length > 0
+            ? await client.query<{ msg_id: string }>(CLAIM, [distinct])
+            : { rows: [] };
         const ids = new Set(claimed.rows.map((r) => r.msg_id));
         // First copy of each claimed msg_id. A repeat inside the batch is a
         // duplicate, like a repeat across batches.
@@ -73,6 +116,7 @@ export class PostgresEventStore implements EventStore {
         if (rows.length > 0) {
           await client.query(INSERT_EVENTS, [
             deviceId,
+            batchId,
             rows.map((m) => m.msg_id),
             rows.map((m) => m.payload.occurred_at),
             rows.map((m) => m.payload.source.ide),
@@ -81,8 +125,20 @@ export class PostgresEventStore implements EventStore {
             rows.map((m) => JSON.stringify(m.payload)),
           ]);
         }
+        if (rejections.length > 0) await insertRejections(client, batchId, deviceId, rejections);
+        const duplicates = messages.length - rows.length;
+        await client.query(INSERT_BATCH, [
+          batchId,
+          deviceId,
+          upload.agentVersion ?? null,
+          upload.requestId ?? null,
+          messages.length + rejections.length,
+          rows.length,
+          duplicates,
+          rejections.length,
+        ]);
         await client.query('commit');
-        return { inserted: rows.length, duplicates: messages.length - rows.length };
+        return { inserted: rows.length, duplicates, batchId };
       } catch (err) {
         await client.query('rollback').catch(() => undefined);
         throw err;
@@ -101,6 +157,16 @@ export class PostgresEventStore implements EventStore {
     } catch {
       return false;
     }
+  }
+
+  // The month of the upload, and the next one, so a batch written just
+  // before midnight UTC on the last day still has a partition if the
+  // database's clock is a little ahead of ours.
+  private async ensureLogPartitions(): Promise<void> {
+    const month = new Date().toISOString().slice(0, 7);
+    if (this.logMonths.has(month)) return;
+    await this.pool.query('select app.ensure_ingest_log_partitions($1::date, 2)', [`${month}-01`]);
+    this.logMonths.add(month);
   }
 
   // Outside the upload's transaction: each call is its own short transaction,
@@ -134,6 +200,22 @@ const UNAVAILABLE_CODES = new Set([
   'ENOTFOUND',
   'EAI_AGAIN',
 ]);
+
+async function insertRejections(
+  client: pg.PoolClient,
+  batchId: string,
+  deviceId: string,
+  rejections: readonly Rejection[],
+): Promise<void> {
+  await client.query(INSERT_REJECTIONS, [
+    batchId,
+    deviceId,
+    rejections.map((r) => r.index),
+    rejections.map((r) => r.msgId),
+    rejections.map((r) => r.reason),
+    rejections.map((r) => r.payloadSha256),
+  ]);
+}
 
 // UTC month (YYYY-MM): occurred_at may carry an offset, and partitions are UTC.
 function monthsOf(messages: readonly DeliveryMessage[]): string[] {

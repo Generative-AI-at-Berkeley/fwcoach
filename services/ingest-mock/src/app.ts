@@ -11,10 +11,18 @@ import {
 } from '@fwcoach/contracts';
 import Fastify, { type FastifyInstance } from 'fastify';
 
-import { ServerTimeouts } from './config.js';
+import { IngestLimits, ServerTimeouts } from './config.js';
 import { createMetrics, observeRequests, RecordOutcome, type IngestMetrics } from './metrics.js';
 import { problem, useProblemHandlers } from './problem.js';
-import { StoreUnavailableError, type EventStore } from './store/types.js';
+import { StoreUnavailableError, type EventStore, type Rejection } from './store/types.js';
+import { TokenBuckets } from './rate-limit.js';
+import {
+  agentVersion,
+  decodeRejection,
+  rawRecords,
+  tooLargeRejection,
+  windowRejection,
+} from './rejections.js';
 import { outsideWindow } from './window.js';
 
 export interface AppOptions {
@@ -25,12 +33,14 @@ export interface AppOptions {
   logStream?: { write(line: string): void };
   /** Defaults to a fresh registry, which main.ts then serves on the metrics port. */
   metrics?: IngestMetrics;
-  /** Largest request body accepted, in bytes. TODO(BE-1): match the real pipeline once Freshworks shares it. */
+  /** Largest request body accepted, in bytes. Bigger answers 413. The real pipeline's limit is unknown (docs/contracts/ingest.md). */
   bodyLimit?: number;
   /** Defaults from config.ts when omitted. */
   timeouts?: ServerTimeouts;
-  /** The clock for the occurred_at window. Tests pass a fixed one. */
+  /** The clock for the occurred_at window and the rate limiter. Tests pass a fixed one. */
   now?: () => Date;
+  /** Defaults from config.ts when omitted. */
+  limits?: IngestLimits;
 }
 
 // Long enough for a database restart, short enough that a laptop's
@@ -50,7 +60,12 @@ export function buildApp({
   bodyLimit = 5 * 1024 * 1024,
   timeouts = ServerTimeouts.parse({}),
   now = () => new Date(),
+  limits = IngestLimits.parse({}),
 }: AppOptions): FastifyInstance {
+  const buckets = new TokenBuckets(
+    { perMinute: limits.ratePerMinute, burst: limits.rateBurst },
+    () => now().getTime(),
+  );
   const app = Fastify({
     logger: logger && {
       redact: { paths: [...LOG_REDACT_PATHS], censor: LOG_REDACT_CENSOR },
@@ -87,30 +102,57 @@ export function buildApp({
     const deviceId = authenticate(request.headers.authorization);
     if (deviceId === null) return problem(reply, 401, 'Missing or invalid bearer token.');
 
-    // TODO(BE-1): per-device rate and burst limits. Answer 429 with a
-    // Retry-After header in seconds, and test the collector against it.
+    // Before anything is parsed or written, so a 429 never follows a partial
+    // write and the collector can safely resend the whole batch later.
+    const decision = buckets.take(deviceId);
+    if (!decision.allowed) {
+      void reply.header('retry-after', String(decision.retryAfterSeconds));
+      return problem(reply, 429, 'Too many uploads from this device. Retry after the delay given.');
+    }
 
     const parsed = OtlpLogsRequest.safeParse(request.body);
     if (!parsed.success) return problem(reply, 400, 'Body is not an OTLP JSON logs request.');
 
     // Out-of-window dates are rejected per record, before the store, because
-    // each distinct month can create a partition (see window.ts).
+    // each distinct month can create a partition (see window.ts). Every
+    // rejected record becomes an ingest_rejection row with a reason code and
+    // a hash of what was sent, never the content.
     const at = now();
-    const decoded = decodeBatch(parsed.data).map((r) =>
-      r.ok && outsideWindow(r.message.payload.occurred_at, at)
-        ? {
-            ok: false as const,
-            index: r.index,
-            error: 'occurred_at is outside the accepted window (13 months back to 1 day ahead)',
-          }
-        : r,
-    );
+    const raw = rawRecords(parsed.data);
+    const rejections: Rejection[] = [];
+    const decoded = decodeBatch(parsed.data).map((r) => {
+      // Size first: an oversized record is too_large whatever else is wrong
+      // with it, and is never passed on, decoded or not.
+      if ((raw[r.index] ?? '').length > limits.maxRecordBytes) {
+        rejections.push(tooLargeRejection(r.index, raw[r.index] ?? ''));
+        return {
+          ok: false as const,
+          index: r.index,
+          error: `record is larger than ${String(limits.maxRecordBytes)} bytes`,
+        };
+      }
+      if (!r.ok) {
+        rejections.push(decodeRejection(r, raw[r.index] ?? ''));
+        return r;
+      }
+      if (!outsideWindow(r.message.payload.occurred_at, at)) return r;
+      rejections.push(windowRejection(r.index, r.message.msg_id, raw[r.index] ?? ''));
+      return {
+        ok: false as const,
+        index: r.index,
+        error: 'occurred_at is outside the accepted window (13 months back to 1 day ahead)',
+      };
+    });
     const accepted = decoded.flatMap((r) => (r.ok ? [r.message] : []));
     const rejected = decoded.filter((r) => !r.ok);
 
     let result;
     try {
-      result = await store.store(deviceId, accepted);
+      result = await store.store(deviceId, accepted, {
+        rejections,
+        agentVersion: agentVersion(parsed.data),
+        requestId: request.id,
+      });
     } catch (err) {
       if (!(err instanceof StoreUnavailableError)) throw err;
       // 503, not 500: the batch is fine and nothing was committed, so the

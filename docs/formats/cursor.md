@@ -1,7 +1,8 @@
 # Cursor format (IDE and Cursor Agent)
 
-- Versions observed: Cursor IDE 3.6.31 on macOS 26 (Darwin 25.4), with sessions
-  the same install wrote from 3.4 onward. Cursor Agent CLI: none, see below.
+- Versions observed: Cursor IDE 3.6.31 on macOS 26 (Darwin 25.4). The database
+  also held sessions written by earlier versions of the same install. Which
+  versions is not recorded. Cursor Agent CLI: none, see below.
 - Last verified: 2026-12-14 by AG-3
 
 The IDE and the CLI agent are two harnesses, `cursor` and `cursor-agent`
@@ -130,16 +131,20 @@ comes, the event goes out without the `edit` block.
 One JSON line per message. No line carries a timestamp, a token count or a
 tool call ID.
 
-| Field (source)                                    | Maps to                    | Always present? | Notes                                                                                             |
-| ------------------------------------------------- | -------------------------- | --------------- | ------------------------------------------------------------------------------------------------- |
-| File name `<sessionId>.jsonl`                     | `session.session_id`       | Yes             | A UUID.                                                                                           |
-| `role`                                            | Which side wrote it        | Yes             | `user` or `assistant`.                                                                            |
-| `message.content[].type`                          | Block kind                 | Yes             | `text` or `tool_use`.                                                                             |
-| `message.content[].name` on `tool_use`            | `data.tool.name`           | Yes             | For example `Shell`, `Read`, `Write`.                                                             |
-| `message.content[].input.subagent_type` on `Task` | `data.artifact.name`       | On subagents    | The only key of `input` that is read.                                                             |
-| `message.content[].text`, the rest of `input`     | Never read                 |                 | Prompt text, response text and tool arguments.                                                    |
-| File creation time                                | `sessionStart.occurred_at` | Yes             | From the file system, since the transcript has no timestamps.                                     |
-| File modification time when the line is read      | `occurred_at` of the rest  | Yes             | An upper bound. Exact to the collection interval on a live session, to the session on a backfill. |
+| Field (source)                                                  | Maps to                    | Always present? | Notes                                                                                                   |
+| --------------------------------------------------------------- | -------------------------- | --------------- | ------------------------------------------------------------------------------------------------------- |
+| File name `<sessionId>.jsonl`                                   | `session.session_id`       | Yes             | A UUID.                                                                                                 |
+| `role`                                                          | Which side wrote it        | Yes             | `user` or `assistant`.                                                                                  |
+| `message.content[].type`                                        | Block kind                 | Yes             | `text` or `tool_use`.                                                                                   |
+| `message.content[].name` on `tool_use`                          | `data.tool.name`           | Yes             | For example `Shell`, `Read`, `Write`. Sent as `postToolUse`, or `agent_invoked` for the subagent tools. |
+| `message.content[].input.subagent_type` on `Task` or `Subagent` | `data.artifact.name`       | On subagents    | The only key of `input` that is read.                                                                   |
+| `message.content[].text`, the rest of `input`                   | Never read                 |                 | Prompt text, response text and tool arguments.                                                          |
+| File creation time                                              | `sessionStart.occurred_at` | Yes             | From the file system, since the transcript has no timestamps.                                           |
+| File modification time when the line is read                    | `occurred_at` of the rest  | Yes             | An upper bound. Exact to the collection interval on a live session, to the session on a backfill.       |
+
+The transcript records a tool call, not its result. So a call is reported
+when it is made, with no duration, and a failed call cannot be told from a
+finished one: the Cursor Agent adapter never sends `tool_failed`.
 
 ## Sessions and subagents
 
@@ -264,9 +269,10 @@ offset, complete lines only.
   stuck in `loading`, with no `composerData` row. Likely a background or
   subagent run that was cut off. They are reported as their own session, with
   no subagent link since nothing names a parent.
-- **Versions before 3.4.** `_v` below 13 on a composer or below 3 on a bubble
-  was not seen. The adapter reads such a row with the same field checks and
-  logs the version once.
+- **Other record versions.** Only `_v` 13 and 16 on a composer and 3 on a
+  bubble were seen, and the database does not say which Cursor version wrote
+  which. The adapter reads a row with any other `_v` with the same field
+  checks and logs the version once.
 - **The legacy inline layout.** Bubbles inside `composerData.conversationMap`
   or a `conversation` array. Not seen. Detected and reported, not read.
 - **Whether any current version fills `tokenCount`.** It is empty on 3.6.31

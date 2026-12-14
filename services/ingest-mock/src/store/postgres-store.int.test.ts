@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
@@ -49,15 +49,21 @@ describe.runIf(url)('PostgresEventStore', () => {
 
   it('stores a batch once and reports a replay as duplicates', async () => {
     const batch = [message(), message()];
-    expect(await store.store('dev_store_test', batch)).toEqual({ inserted: 2, duplicates: 0 });
-    expect(await store.store('dev_store_test', batch)).toEqual({ inserted: 0, duplicates: 2 });
+    expect(await store.store('dev_store_test', batch)).toMatchObject({
+      inserted: 2,
+      duplicates: 0,
+    });
+    expect(await store.store('dev_store_test', batch)).toMatchObject({
+      inserted: 0,
+      duplicates: 2,
+    });
     const ids = batch.map((m) => m.msg_id);
     expect(await stored(ids)).toEqual({ msgs: [...ids].sort(), events: [...ids].sort() });
   });
 
   it('counts a msg_id repeated inside one batch once', async () => {
     const one = message();
-    expect(await store.store('dev_store_test', [one, one, one])).toEqual({
+    expect(await store.store('dev_store_test', [one, one, one])).toMatchObject({
       inserted: 1,
       duplicates: 2,
     });
@@ -85,12 +91,69 @@ describe.runIf(url)('PostgresEventStore', () => {
     // 23:30 on Mar 31 at -05:00 is April in UTC.
     const year = 2200 + Math.floor(Math.random() * 700);
     const m = message(`${year}-03-31T23:30:00-05:00`);
-    expect(await store.store('dev_store_test', [m])).toEqual({ inserted: 1, duplicates: 0 });
+    expect(await store.store('dev_store_test', [m])).toMatchObject({ inserted: 1, duplicates: 0 });
     const { rows } = await pool.query<{ part: string }>(
       'select tableoid::regclass::text as part from app.event where msg_id = $1',
       [m.msg_id],
     );
     expect(rows[0]?.part).toBe(`app.event_${year}_04`);
+  });
+
+  it('writes one ingest_batch row with the counts and tags every event with it', async () => {
+    const batch = [message(), message()];
+    const result = await store.store('dev_store_test', [...batch, batch[0]!], {
+      rejections: [],
+      agentVersion: '0.1.0',
+      requestId: 'req-batch-row-test',
+    });
+    expect(result).toMatchObject({ inserted: 2, duplicates: 1 });
+    const { rows } = await pool.query(
+      `select device_id, agent_version, request_id, records::int, accepted::int,
+              duplicates::int, rejected::int, status
+       from app.ingest_batch where id = $1`,
+      [result.batchId],
+    );
+    expect(rows[0]).toEqual({
+      device_id: 'dev_store_test',
+      agent_version: '0.1.0',
+      request_id: 'req-batch-row-test',
+      records: 3,
+      accepted: 2,
+      duplicates: 1,
+      rejected: 0,
+      status: 'ok',
+    });
+    const tagged = await pool.query<{ n: number }>(
+      'select count(*)::int as n from app.event where batch_id = $1',
+      [result.batchId],
+    );
+    expect(tagged.rows[0]?.n).toBe(2);
+  });
+
+  it('writes rejection rows, and a batch row even when every record was rejected', async () => {
+    const sha = createHash('sha256').update('not base64!').digest();
+    const result = await store.store('dev_store_test', [], {
+      rejections: [
+        { index: 0, reason: 'not_base64', msgId: null, payloadSha256: sha },
+        { index: 1, reason: 'out_of_window', msgId: randomUUID(), payloadSha256: sha },
+      ],
+    });
+    expect(result).toMatchObject({ inserted: 0, duplicates: 0 });
+    const batch = await pool.query<{ status: string; rejected: number }>(
+      'select status, rejected::int from app.ingest_batch where id = $1',
+      [result.batchId],
+    );
+    expect(batch.rows[0]).toEqual({ status: 'rejected', rejected: 2 });
+    const { rows } = await pool.query<{ record_index: number; reason: string; sha: Buffer }>(
+      `select record_index::int, reason, payload_sha256 as sha from app.ingest_rejection
+       where batch_id = $1 order by record_index`,
+      [result.batchId],
+    );
+    expect(rows.map((r) => [r.record_index, r.reason])).toEqual([
+      [0, 'not_base64'],
+      [1, 'out_of_window'],
+    ]);
+    expect(rows[0]?.sha.equals(sha)).toBe(true);
   });
 
   it('reports ready when the database answers', async () => {
@@ -129,7 +192,7 @@ describe.runIf(url)('PostgresEventStore', () => {
       await expect.poll(() => warnings.length, { timeout: 5_000 }).toBe(1);
       expect(warnings[0]).toMatch(/idle Postgres connection closed/);
       const after = new PostgresEventStore(watched);
-      expect(await after.store('dev_store_test', [message()])).toEqual({
+      expect(await after.store('dev_store_test', [message()])).toMatchObject({
         inserted: 1,
         duplicates: 0,
       });
@@ -148,7 +211,9 @@ describe.runIf(url)('PostgresEventStore', () => {
         await store.store('dev_store_test', [message(`${year}-06-10T00:00:00Z`)]);
         // As the retention job would. The store still has June cached.
         await owner.query(`drop table app.event_${year}_06`);
-        expect(await store.store('dev_store_test', [message(`${year}-06-11T00:00:00Z`)])).toEqual({
+        expect(
+          await store.store('dev_store_test', [message(`${year}-06-11T00:00:00Z`)]),
+        ).toMatchObject({
           inserted: 1,
           duplicates: 0,
         });

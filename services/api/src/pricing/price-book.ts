@@ -35,6 +35,8 @@ export const UnpricedReason = {
   NoPriceForModel: 'no_price_for_model',
   NoCreditRate: 'no_credit_rate',
   NoGpuConfig: 'no_gpu_config',
+  /** The rollup row has no credits and no per-class token counts to price. */
+  UsageNotMeasured: 'usage_not_measured',
 } as const;
 export type UnpricedReason = (typeof UnpricedReason)[keyof typeof UnpricedReason];
 
