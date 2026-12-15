@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  chmodSync,
   cpSync,
   mkdtempSync,
   readFileSync,
@@ -427,6 +428,24 @@ describe('KiroAdapter sub-executions', () => {
     expect(ofType(observations, EventType.AgentInvoked)).toHaveLength(2);
     expect(adapter.drift().names).toMatchObject({ 'value:sub_agent_complete.file': 1 });
   });
+
+  // Root ignores file modes, so the permission error cannot be produced there.
+  it.skipIf(process.getuid?.() === 0)(
+    'keeps the turn for the next pass when a sub-execution file cannot be read',
+    async () => {
+      const dir = copySubagent();
+      const subDir = join(sessionDir(dir), 'sub-executions');
+      chmodSync(subDir, 0o000);
+      const adapter = new KiroAdapter({ root: dir });
+      const first = await adapter.collect({ since: undefined, signal });
+      chmodSync(subDir, 0o755);
+      expect(ofType(first.observations, EventType.AgentInvoked)).toHaveLength(0);
+      expect(adapter.drift().names).not.toHaveProperty('value:sub_agent_complete.file');
+
+      const second = await adapter.collect({ since: first.cursor, signal });
+      expect(ofType(second.observations, EventType.AgentInvoked)).toHaveLength(2);
+    },
+  );
 
   it('sends an unknown subagent status as unknown and never the raw value', async () => {
     const dir = copySubagent();

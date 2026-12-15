@@ -330,11 +330,18 @@ async function isDir(path: string): Promise<boolean> {
   );
 }
 
+/**
+ * Whether the path is a file. Only a missing path is `false`. Any other error
+ * (EACCES, EIO) is thrown, so the session keeps its cursor and the turn that
+ * names this file is read again on the next pass instead of being lost.
+ */
 async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (s) => s.isFile(),
-    () => false,
-  );
+  try {
+    return (await stat(path)).isFile();
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 async function listDir(path: string) {

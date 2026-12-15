@@ -1,6 +1,7 @@
 import { EventType, GenerationStatus } from '@fwcoach/contracts';
 
 import { FormatDrift } from '../drift.js';
+import { ArtifactKind, InvocationSource } from '../invocation.js';
 import type { Observation } from '../types.js';
 
 /** Where the credit amount on a turn's event was read (docs/formats/kiro.md). */
@@ -31,13 +32,9 @@ const KNOWN_TYPES = new Set([
 ]);
 
 /** Kiro's subagent outcomes that map to a status on `agent_invoked`. Anything else is drift. */
-const SUBAGENT_STATUS: Readonly<Partial<Record<string, string>>> = {
+const SUBAGENT_STATUS: Readonly<Partial<Record<string, GenerationStatus>>> = {
   success: GenerationStatus.Completed,
 };
-
-/** Values for `agent_invoked`, matching the ones Claude Code sends. */
-const ArtifactKind = { Agent: 'agents' } as const;
-const InvocationSource = { Tool: 'tool' } as const;
 
 /**
  * Sub-execution IDs become a file name and part of an event ID, so anything
