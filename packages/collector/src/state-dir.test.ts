@@ -89,10 +89,15 @@ async function writesOutsideStateDir(entry: string, args: string[]): Promise<str
   });
   for (const dir of [home, cwd, tmp]) mkdirSync(dir);
   // FSEvents reports the setup above late. Events arrive in order, so once the
-  // marker's own event is in, everything before it can be forgotten.
+  // marker's own event is in, everything before it can be forgotten. A stream
+  // that is still starting can drop the first write, so the marker is
+  // rewritten until one is reported.
   const marker = join(root, 'setup-done');
-  writeFileSync(marker, '');
-  await until(() => watched.has(marker), 'the watcher to report the setup marker');
+  let writes = 0;
+  await until(() => {
+    if (writes++ % 10 === 0) writeFileSync(marker, String(writes));
+    return watched.has(marker);
+  }, 'the watcher to report the setup marker');
   watched.clear();
   const ingest = await ingestStub();
   const before = snapshot(root);
