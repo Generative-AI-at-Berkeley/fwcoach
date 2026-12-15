@@ -16,7 +16,7 @@ class TimeoutError extends Error {
  * status. Rejects on a network error, or with a TimeoutError when the response
  * has not ended within `timeoutMs`.
  *
- * Plain node:http rather than fetch, for the collector's 80 MB budget
+ * Plain node:http rather than fetch, for the collector's memory budget
  * (issue #10): fetch loads undici and compiles its WebAssembly HTTP parser,
  * which costs 13 MB on the first request and over 40 MB once V8 optimizes it.
  * No keep-alive agent and a timeout that is disarmed on completion, so nothing
