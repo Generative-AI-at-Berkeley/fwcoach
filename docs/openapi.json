@@ -752,9 +752,89 @@
           },
           "costCoverage": {
             "$ref": "#/components/schemas/Coverage"
+          },
+          "explain": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostLine"
+            }
           }
         },
         "required": ["costUsd", "costCoverage"],
+        "additionalProperties": false
+      },
+      "CostLine": {
+        "type": "object",
+        "properties": {
+          "price": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["token", "credit", "gpu"]
+              },
+              "key": {
+                "type": "string"
+              },
+              "tokenClass": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["input", "output", "cache_read", "cache_write"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "unit": {
+                "type": "string",
+                "enum": ["per_1m_tokens", "per_credit", "per_gpu_hour"]
+              },
+              "unitPriceUsd": {
+                "$ref": "#/components/schemas/DecimalString"
+              },
+              "source": {
+                "type": "string"
+              },
+              "effectiveFrom": {
+                "$ref": "#/components/schemas/Day"
+              },
+              "effectiveTo": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Day"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "key",
+              "tokenClass",
+              "unit",
+              "unitPriceUsd",
+              "source",
+              "effectiveFrom",
+              "effectiveTo"
+            ],
+            "additionalProperties": false
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/DecimalString"
+          },
+          "costUsd": {
+            "$ref": "#/components/schemas/DecimalString"
+          }
+        },
+        "required": ["price", "quantity", "costUsd"],
         "additionalProperties": false
       },
       "Coverage": {
@@ -766,6 +846,10 @@
         "type": "string",
         "format": "date",
         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+      },
+      "DecimalString": {
+        "type": "string",
+        "pattern": "^\\d+(\\.\\d+)?$"
       },
       "Distribution": {
         "type": "object",

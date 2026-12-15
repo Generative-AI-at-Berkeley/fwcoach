@@ -5,28 +5,37 @@ import { z } from 'zod';
 
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
+import {
+  costTotal,
+  mergeCostLines,
+  readCostLines,
+  type CostFacts,
+} from '../pricing/cost-totals.js';
 import { problem } from '../problem.js';
 import { dataThrough, reportPolicyReady, reportRange } from './report-scope.js';
 
-const cost = { costUsd: null, costCoverage: 0 };
 const depthQuery = z.looseObject({
   depth: z.coerce.number().int().positive().max(2147483647).default(1),
 });
+/** `?explain=true` adds the price rows behind every cost total (docs/api.md). */
+const explainQuery = z.looseObject({ explain: z.stringbool().default(false) });
 
 const measurements = `
   facts as (
     select r.day, r.engineer_id, r.harness, r.requests, r.requests_with_total as measured,
-      r.tokens_total as tokens, r.tokens_subagent as subagent, r.credits, null::text as started
+      r.tokens_total as tokens, r.tokens_subagent as subagent, r.credits, null::text as started,
+      r.cost_usd, r.requests * coalesce(r.cost_coverage, 0) as priced
     from app.request_rollup_daily r join member m using (day, engineer_id)
     union all
     select s.day, s.engineer_id, s.harness, 0, 0, null, null, null,
-      case when started_at is not null then session_id end
+      case when started_at is not null then session_id end, null, 0
     from app.session_activity_daily s join member m using (day, engineer_id)
   )
   select engineer_id as engineer, harness, sum(requests)::float8 as requests,
     sum(measured)::float8 as measured, sum(tokens)::float8 as tokens,
     sum(subagent)::float8 as subagent, sum(credits)::float8 as credits,
-    count(distinct started)::int as sessions
+    count(distinct started)::int as sessions,
+    sum(cost_usd)::text as cost_usd, sum(priced)::float8 as priced_requests
   from facts group by engineer_id, harness`;
 
 type Usage = {
@@ -38,6 +47,8 @@ type Usage = {
   subagent: number | null;
   credits: number | null;
   sessions: number;
+  cost_usd: string | null;
+  priced_requests: number;
 };
 
 function sum(rows: Usage[], field: 'tokens' | 'subagent' | 'credits') {
@@ -45,14 +56,22 @@ function sum(rows: Usage[], field: 'tokens' | 'subagent' | 'credits') {
   return known.length === 0 ? null : known.reduce((a, b) => a + b, 0);
 }
 
-function summary(rows: Usage[], engineers: number) {
+function costFacts(rows: Usage[]): CostFacts[] {
+  return rows.map((row) => ({
+    costUsd: row.cost_usd,
+    requests: row.requests,
+    pricedRequests: row.priced_requests,
+  }));
+}
+
+function summary(rows: Usage[], engineers: number, explain?: api.CostLine[]) {
   const tokens = sum(rows, 'tokens');
   const subagent = sum(rows, 'subagent');
   return {
     engineers,
     activeEngineers: new Set(rows.map((row) => row.engineer)).size,
     sessions: rows.reduce((total, row) => total + row.sessions, 0),
-    cost,
+    cost: costTotal(costFacts(rows), explain),
     subagentShare: tokens && subagent !== null ? subagent / tokens : null,
   };
 }
@@ -84,7 +103,13 @@ const leaderMembership = `select e.employee_id as engineer_id, d.day
 export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
   app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/overview', async (request, reply) => {
     const range = reportRange(request.query);
-    if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range.');
+    const query = explainQuery.safeParse(request.query);
+    if (!range || !query.success)
+      return problem(
+        reply,
+        400,
+        'Provide a valid UTC from and to range, and explain=true or false.',
+      );
     const caller = request.principal;
     const admin = caller.roles.includes(Role.PlatformAdmin);
     return withCaller(
@@ -109,6 +134,14 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
           `with member as (${orgMembership}), ${measurements}`,
           params,
         );
+        const lines = query.data.explain
+          ? await readCostLines(client, orgMembership, params)
+          : undefined;
+        const explainFor = (harness?: string) =>
+          lines &&
+          mergeCostLines(
+            harness === undefined ? lines : lines.filter((line) => line.harness === harness),
+          );
         const harnesses = [...new Set(rows.map((row) => row.harness))].sort().flatMap((name) => {
           const harness = HarnessSchema.safeParse(name);
           if (!harness.success) return [];
@@ -123,11 +156,15 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
               tokens: sum(usage, 'tokens'),
               tokenCoverage: requests ? measured / requests : 0,
               credits: sum(usage, 'credits'),
-              cost,
+              cost: costTotal(costFacts(usage), explainFor(name)),
             },
           ];
         });
-        const { engineers, activeEngineers, subagentShare } = summary(rows, roster.rows.length);
+        const { engineers, activeEngineers, subagentShare, cost } = summary(
+          rows,
+          roster.rows.length,
+          explainFor(),
+        );
         return api.OrgOverview.parse({
           orgUnit: unit.rows[0],
           range,
@@ -152,8 +189,13 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
     async (request, reply) => {
       const range = reportRange(request.query);
       const query = depthQuery.safeParse(request.query);
-      if (!range || !query.success)
-        return problem(reply, 400, 'Provide a valid UTC range and depth.');
+      const explain = explainQuery.safeParse(request.query);
+      if (!range || !query.success || !explain.success)
+        return problem(reply, 400, 'Provide a valid UTC range, depth, and explain=true or false.');
+      const explainLines = async (client: pg.PoolClient, member: string, params: unknown[]) =>
+        explain.data.explain
+          ? mergeCostLines(await readCostLines(client, member, params))
+          : undefined;
       const caller = request.principal;
       const admin = caller.roles.includes(Role.PlatformAdmin);
       const target = request.params.managerId;
@@ -213,7 +255,11 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
             summaries.push({
               managerId: team.id,
               managerName: team.name,
-              ...summary(usage.rows, members.rows.length),
+              ...summary(
+                usage.rows,
+                members.rows.length,
+                await explainLines(client, member, perTeam),
+              ),
             });
           }
           const { rows: chain } = await client.query<{ id: string; name: string }>(
@@ -239,7 +285,11 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
             dataThrough: await dataThrough(client, range),
             chain,
             teams: summaries,
-            total: summary(rows, roster.rows.length),
+            total: summary(
+              rows,
+              roster.rows.length,
+              await explainLines(client, leaderMembership, params),
+            ),
             directReports: [],
           });
         },
