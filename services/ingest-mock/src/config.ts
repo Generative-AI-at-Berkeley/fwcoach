@@ -48,6 +48,21 @@ export const IngestConfig = z.object({
   timeouts: ServerTimeouts,
   limits: IngestLimits,
   credentials: CredentialPolicy,
+  /**
+   * Fixed tokens accepted on /v1/logs without the device flow, for local
+   * development until the collector registers (AG-1). Empty by default.
+   * Each maps to a device ID derived from a hash of the token, with no
+   * engineer. docker-compose.yml sets the collector's dev token.
+   */
+  devTokens: z
+    .string()
+    .default('')
+    .transform((list) =>
+      list
+        .split(',')
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0),
+    ),
   /** How long shutdown may take before the process exits anyway. */
   shutdownTimeoutMs: z.coerce.number().int().positive().default(10_000),
 });
@@ -73,6 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): IngestConfig {
       ttlSeconds: env['INGEST_CREDENTIAL_TTL_SECONDS'],
       overlapSeconds: env['INGEST_CREDENTIAL_OVERLAP_SECONDS'],
     },
+    devTokens: env['INGEST_DEV_TOKENS'],
     shutdownTimeoutMs: env['INGEST_SHUTDOWN_TIMEOUT_MS'],
   });
   if (!parsed.success) throw new Error(`Invalid ingest config.\n${z.prettifyError(parsed.error)}`);

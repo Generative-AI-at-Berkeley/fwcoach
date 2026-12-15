@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 
 import {
+  DEVICE_REGISTER_PATH,
+  DeviceRegistration,
   decodeBatch,
   encodeBatch,
   Harness,
@@ -19,6 +21,20 @@ const require = createRequire(import.meta.url);
 const fixture = TelemetryEvent.parse(require('@fwcoach/contracts/fixtures/v2/token_usage.json'));
 const run = promisify(execFile);
 const rollupDate = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+
+// Uploads need a credential from the device flow (BE-1), as a collector's do.
+async function registerDevice(): Promise<string> {
+  const response = await fetch(`${ingestUrl}${DEVICE_REGISTER_PATH}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer e2e-be3-registration-${randomUUID()}`,
+      'content-type': 'application/json',
+    },
+    body: '{}',
+  });
+  expect(response.status).toBe(200);
+  return DeviceRegistration.parse(await response.json()).credential;
+}
 
 async function uploadAndRollUp(pool: pg.Pool, totals: number[]) {
   const engineer = `synthetic-be3-${randomUUID()}`;
@@ -44,9 +60,10 @@ async function uploadAndRollUp(pool: pg.Pool, totals: number[]) {
   worker.searchParams.set('options', '-c role=fwcoach_rollup');
   const facts = new pg.Pool({ connectionString: worker.toString() });
   try {
+    const credential = await registerDevice();
     const response = await fetch(`${ingestUrl}${OTLP_LOGS_PATH}`, {
       method: 'POST',
-      headers: { authorization: 'Bearer e2e_be3', 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
       body: JSON.stringify(batch),
     });
     expect(response.status).toBe(200);

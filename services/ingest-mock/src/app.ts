@@ -16,7 +16,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { CredentialPolicy, IngestLimits, ServerTimeouts } from './config.js';
 import { bearer, sha256 } from './devices/credential.js';
 import { MemoryDeviceRegistry } from './devices/memory-registry.js';
-import type { DeviceRegistry } from './devices/registry.js';
+import type { AuthenticatedDevice, DeviceRegistry } from './devices/registry.js';
 import { createMetrics, observeRequests, RecordOutcome, type IngestMetrics } from './metrics.js';
 import { problem, useProblemHandlers } from './problem.js';
 import { StoreUnavailableError, type EventStore, type Rejection } from './store/types.js';
@@ -48,6 +48,8 @@ export interface AppOptions {
   limits?: IngestLimits;
   /** Defaults to an in-memory registry with config.ts's credential lifetimes. */
   devices?: DeviceRegistry;
+  /** Tokens accepted on /v1/logs without the device flow (config.ts). Empty by default. */
+  devTokens?: readonly string[];
 }
 
 // Long enough for a database restart, short enough that a laptop's
@@ -69,7 +71,9 @@ export function buildApp({
   now = () => new Date(),
   limits = IngestLimits.parse({}),
   devices = new MemoryDeviceRegistry(CredentialPolicy.parse({})),
+  devTokens = [],
 }: AppOptions): FastifyInstance {
+  const devTokenSet = new Set(devTokens);
   const buckets = new TokenBuckets(
     { perMinute: limits.ratePerMinute, burst: limits.rateBurst },
     () => now().getTime(),
@@ -115,8 +119,18 @@ export function buildApp({
   });
 
   app.post(OTLP_LOGS_PATH, async (request, reply) => {
-    const deviceId = authenticate(request.headers.authorization);
-    if (deviceId === null) return problem(reply, 401, 'Missing or invalid bearer token.');
+    const token = bearer(request.headers.authorization);
+    if (token === null) return problem(reply, 401, 'Missing bearer token.');
+    const device = await deviceCall(request, reply, () => authenticate(token));
+    if (device === undefined) return reply;
+    if (device === null) {
+      return problem(
+        reply,
+        401,
+        'Unknown, expired or revoked device credential. Rotate or register again.',
+      );
+    }
+    const { deviceId, engineerId } = device;
 
     // Before anything is parsed or written, so a 429 never follows a partial
     // write and the collector can safely resend the whole batch later.
@@ -168,6 +182,7 @@ export function buildApp({
         rejections,
         agentVersion: agentVersion(parsed.data),
         requestId: request.id,
+        engineerId,
       });
     } catch (err) {
       if (!(err instanceof StoreUnavailableError)) throw err;
@@ -220,6 +235,15 @@ export function buildApp({
     return { credential: next.token };
   });
 
+  // A dev token (local development only) maps to a device ID derived from its
+  // hash, never the token itself: the device ID is logged and stored.
+  function authenticate(token: string): Promise<AuthenticatedDevice | null> {
+    if (devTokenSet.has(token)) {
+      return Promise.resolve({ deviceId: devTokenDevice(token), engineerId: null });
+    }
+    return devices.authenticate(sha256(token), now());
+  }
+
   function takeDeviceFlow(hash: Buffer, reply: FastifyReply): boolean {
     const decision = deviceFlowBuckets.take(hash.toString('hex'));
     if (decision.allowed) return true;
@@ -248,15 +272,7 @@ export function buildApp({
   return app;
 }
 
-/**
- * TODO(BE-1): verify the rotating device credential and map it to the
- * engineer and device it was issued to. Until then any bearer token is
- * accepted, and the device ID is a hash of it. Never the token itself: the
- * device ID is logged and stored.
- */
-function authenticate(header: string | undefined): string | null {
-  const token = /^Bearer (\S+)$/.exec(header ?? '')?.[1];
-  if (token === undefined) return null;
+function devTokenDevice(token: string): string {
   return `dev_${createHash('sha256').update(token).digest('hex').slice(0, 16)}`;
 }
 

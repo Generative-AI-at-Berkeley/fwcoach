@@ -12,7 +12,12 @@
  */
 import { spawnSync } from 'node:child_process';
 
-import { encodeBatch, OTLP_LOGS_PATH } from '@fwcoach/contracts';
+import {
+  DEVICE_REGISTER_PATH,
+  DeviceRegistration,
+  encodeBatch,
+  OTLP_LOGS_PATH,
+} from '@fwcoach/contracts';
 import {
   generateDay,
   generateOrg,
@@ -163,11 +168,29 @@ async function replayTraffic(
     return;
   }
 
-  const url = `http://localhost:${config.ingestPort}${OTLP_LOGS_PATH}`;
-  const post = (device: DeviceTraffic) =>
-    fetch(url, {
+  const base = `http://localhost:${config.ingestPort}`;
+  // Register as the collector does on first run, then upload with the
+  // credential that comes back.
+  const register = async (device: DeviceTraffic): Promise<string> => {
+    const registration = await fetch(`${base}${DEVICE_REGISTER_PATH}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${device.token}`, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    if (!registration.ok) {
+      fail(
+        `ingest-mock answered ${registration.status} to a device registration. Check docker compose -p ${PROJECT} logs ingest-mock.`,
+      );
+    }
+    return DeviceRegistration.parse(await registration.json()).credential;
+  };
+  const post = async (device: DeviceTraffic) =>
+    fetch(`${base}${OTLP_LOGS_PATH}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${await register(device)}`,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(encodeBatch(device.events, { agentVersion: AGENT_VERSION })),
     });
   let sent = 0;
