@@ -915,6 +915,37 @@
         "type": "string",
         "enum": ["info", "warning", "critical"]
       },
+      "FleetDevice": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "additionalProperties": false
+          },
+          "agentVersion": {
+            "type": ["string", "null"]
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": ["deviceId", "owner", "agentVersion", "lastSeenAt"],
+        "additionalProperties": false
+      },
       "FleetHealth": {
         "type": "object",
         "properties": {
@@ -945,6 +976,16 @@
                 "maximum": 9007199254740991
               },
               "quiet": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "silent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "unassigned": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
@@ -1044,36 +1085,22 @@
           "quietDevices": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "deviceId": {
-                  "type": "string"
-                },
-                "owner": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["id", "name"],
-                  "additionalProperties": false
-                },
-                "agentVersion": {
-                  "type": ["string", "null"]
-                },
-                "lastSeenAt": {
-                  "type": "string",
-                  "format": "date-time",
-                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-                }
-              },
-              "required": ["deviceId", "owner", "agentVersion", "lastSeenAt"],
-              "additionalProperties": false
+              "$ref": "#/components/schemas/FleetDevice"
             }
+          },
+          "silentDevices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetDevice"
+            }
+          },
+          "bufferEvictions": {
+            "$ref": "#/components/schemas/Measured"
+          },
+          "credentialsExpiring": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "lastRetentionRun": {
             "anyOf": [
