@@ -274,11 +274,15 @@ describe('end to end', () => {
       expect(new Set(uploads.flatMap((u) => u.outcomes.map((o) => o.kind)))).toEqual(
         new Set(['accepted']),
       );
-      // Each device's events stored once, under the device its token maps to.
-      // The two retried events in the first device's day count once.
+      // Each device's events stored once, under the device ID ingest minted
+      // when it registered. replayDay uploads in traffic.devices order. The two
+      // retried events in the first device's day count once.
       expect(Object.fromEntries(rows.map((r) => [r.device_id, r.events]))).toEqual(
         Object.fromEntries(
-          traffic.devices.map((d) => [d.deviceId, new Set(d.events.map((e) => e.event_id)).size]),
+          traffic.devices.map((d, i) => [
+            uploads[i]?.deviceId,
+            new Set(d.events.map((e) => e.event_id)).size,
+          ]),
         ),
       );
       expect(

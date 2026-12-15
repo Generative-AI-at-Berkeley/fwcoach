@@ -3,7 +3,7 @@
  * order to call these in. Assumes the compose stack is up, as CI's e2e job
  * brings it up: `docker compose up -d --build --wait`.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -17,9 +17,9 @@ import {
   dryRun,
   flushOnce,
   HttpUploader,
+  JamfCredentialProvider,
   recordSent,
   SentLog,
-  StaticCredentialProvider,
   type ContentLevel,
   type DaemonDeps,
   type HarnessAdapter,
@@ -131,10 +131,10 @@ export interface DeviceUpload {
 export async function replayDay(traffic: DayTraffic): Promise<DeviceUpload[]> {
   const uploads: DeviceUpload[] = [];
   for (const device of traffic.devices) {
-    const { outcomes } = await replayDevice(device, (deps) =>
+    const { outcomes, deviceId } = await replayDevice(device, (deps) =>
       deps.buffer.append(device.events.map((event) => allowed(event, deps.config.contentLevel))),
     );
-    uploads.push({ employeeId: device.employeeId, deviceId: device.deviceId, outcomes });
+    uploads.push({ employeeId: device.employeeId, deviceId, outcomes });
   }
   return uploads;
 }
@@ -167,11 +167,11 @@ export const INJECTED = [PROMPT_TEXT, FILE_PATH, UNLISTED_KEY] as const;
 export async function replayContaminated(device: DeviceTraffic): Promise<ContaminatedUpload> {
   const adapter = replayAdapter(device.events.map(contaminated));
   let dropped = 0;
-  const { outcomes, uploaded } = await replayDevice(device, async (deps) => {
+  const { outcomes, uploaded, deviceId } = await replayDevice(device, async (deps) => {
     dropped = (await collectOnce({ ...deps, adapters: [adapter] }, AbortSignal.timeout(60_000)))
       .dropped;
   });
-  return { deviceId: device.deviceId, uploaded, dropped, outcomes };
+  return { deviceId, uploaded, dropped, outcomes };
 }
 
 /** What `fwcoach run --dry-run` and `fwcoach show` gave for one device's replay. */
@@ -195,7 +195,7 @@ export interface ShownUpload {
 export async function replayShown(device: DeviceTraffic): Promise<ShownUpload> {
   const adapter = replayAdapter(device.events.map((event) => observed(event, 'shown')));
   let printed: DeliveryMessage[] = [];
-  const { outcomes, uploaded, shown } = await replayDevice(device, async (deps) => {
+  const { outcomes, uploaded, shown, deviceId } = await replayDevice(device, async (deps) => {
     await collectOnce({ ...deps, adapters: [adapter] }, AbortSignal.timeout(60_000));
     // No adapters, so it prints the buffer alone. The adapter here ignores
     // cursors and would repeat every event.
@@ -210,7 +210,7 @@ export async function replayShown(device: DeviceTraffic): Promise<ShownUpload> {
       AbortSignal.timeout(60_000),
     );
   });
-  return { deviceId: device.deviceId, dryRun: printed, shown, uploaded, outcomes };
+  return { deviceId, dryRun: printed, shown, uploaded, outcomes };
 }
 
 /** An adapter that hands over `observations` on every pass. */
@@ -269,14 +269,21 @@ function withUnlistedKeys(value: unknown): unknown {
 
 /**
  * Gives `device` its own DiskBuffer in a temp dir, lets `fill` put events in
- * it, and drains it with flushOnce through HttpUploader with the device's
- * token and recordSent, as the daemon does. Returns what the sent log then
- * holds. Throws if the buffer does not drain.
+ * it, and drains it with flushOnce through HttpUploader and recordSent, as
+ * the daemon does. The device registers through the device flow with its
+ * token as the Jamf registration credential, so the device ID is the one
+ * ingest minted. Returns it and what the sent log then holds. Throws if the
+ * buffer does not drain.
  */
 async function replayDevice(
   device: DeviceTraffic,
   fill: (deps: DaemonDeps) => Promise<void>,
-): Promise<{ outcomes: UploadOutcome[]; uploaded: string[]; shown: DeliveryMessage[] }> {
+): Promise<{
+  deviceId: string;
+  outcomes: UploadOutcome[];
+  uploaded: string[];
+  shown: DeliveryMessage[];
+}> {
   const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-e2e-'));
   // ingest-mock accepts every harness, so nothing is held back here.
   const collector = CollectorConfig.parse({
@@ -284,12 +291,18 @@ async function replayDevice(
     stateDir,
     uploadIdes: [...Object.values(Harness), COLLECTOR_IDE],
   });
+  const registrationCredentialPath = join(stateDir, 'registration');
+  writeFileSync(registrationCredentialPath, device.token, { mode: 0o600 });
+  const jamf = new JamfCredentialProvider({
+    baseUrl: collector.ingestUrl,
+    registerPath: collector.registerPath,
+    rotatePath: collector.rotatePath,
+    registrationCredentialPath,
+    stateDir,
+    logger,
+  });
   const buffer = DiskBuffer.open(stateDir, collector.bufferMaxBytes, logger);
-  const http = new HttpUploader(
-    collector.ingestUrl,
-    new StaticCredentialProvider(device.token),
-    AGENT_VERSION,
-  );
+  const http = new HttpUploader(collector.ingestUrl, jamf, AGENT_VERSION);
   const outcomes: UploadOutcome[] = [];
   const uploaded: string[] = [];
   const deps: DaemonDeps = {
@@ -311,22 +324,23 @@ async function replayDevice(
     logger,
     agentVersion: AGENT_VERSION,
     device: {
-      id: () => Promise.resolve(device.deviceId),
-      credentialExpiresAt: () => Promise.resolve(null),
+      id: () => jamf.deviceId(),
+      credentialExpiresAt: async () => (await jamf.current()).expiresAt,
     },
     cursors: new Map(),
   };
   try {
     await fill(deps);
     await flushOnce(deps, AbortSignal.timeout(60_000));
+    const deviceId = await jamf.deviceId();
     const left = (await buffer.stats()).events;
     if (left > 0) {
       throw new Error(
-        `${String(left)} events of device ${device.deviceId} are still buffered after the flush, last upload ${outcomes.at(-1)?.kind ?? 'none'}. Check docker compose logs ingest-mock.`,
+        `${String(left)} events of device ${deviceId} are still buffered after the flush, last upload ${outcomes.at(-1)?.kind ?? 'none'}. Check docker compose logs ingest-mock.`,
       );
     }
     // The state dir is new, so everything in the sent log is from this replay.
-    return { outcomes, uploaded, shown: new SentLog(stateDir).read(new Date(0)) };
+    return { deviceId, outcomes, uploaded, shown: new SentLog(stateDir).read(new Date(0)) };
   } finally {
     buffer.close();
     rmSync(stateDir, { recursive: true, force: true });
