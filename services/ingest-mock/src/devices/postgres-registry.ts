@@ -5,6 +5,7 @@ import { StoreUnavailableError } from '../store/types.js';
 import { issueCredential, newDeviceId, type IssuedCredential } from './credential.js';
 import {
   overlapEnd,
+  type AuthenticatedDevice,
   type CredentialPolicy,
   type DeviceRegistry,
   type Registered,
@@ -33,6 +34,20 @@ const LIVE_FOR_UPDATE = `
   select device_id, expires_at from app.device_credential
   where credential_sha256 = $1 and revoked_at is null and expires_at > $2
   for update`;
+
+// One primary key probe on the hash, then the device row. last_seen_at only
+// moves forward, and at most once a minute, so a device's concurrent uploads
+// do not queue on its row; fleet health needs minutes, not milliseconds.
+const AUTHENTICATE = `
+  with live as (
+    select device_id from app.device_credential
+    where credential_sha256 = $1 and revoked_at is null and expires_at > $2
+  ), seen as (
+    update app.device d set last_seen_at = $2
+    from live
+    where d.device_id = live.device_id and d.last_seen_at < $2 - interval '1 minute'
+  )
+  select d.device_id, d.engineer_id from app.device d join live using (device_id)`;
 
 const SHORTEN = `update app.device_credential set expires_at = $2 where credential_sha256 = $1`;
 
@@ -70,6 +85,20 @@ export class PostgresDeviceRegistry implements DeviceRegistry {
       ]);
       return this.issue(client, current.device_id, now);
     });
+  }
+
+  async authenticate(credentialSha256: Buffer, now: Date): Promise<AuthenticatedDevice | null> {
+    let rows;
+    try {
+      ({ rows } = await this.pool.query<{ device_id: string; engineer_id: string | null }>(
+        AUTHENTICATE,
+        [credentialSha256, now],
+      ));
+    } catch (err) {
+      throw isUnavailable(err) ? new StoreUnavailableError({ cause: err }) : err;
+    }
+    const row = rows[0];
+    return row ? { deviceId: row.device_id, engineerId: row.engineer_id } : null;
   }
 
   private async issue(client: pg.PoolClient, deviceId: string, now: Date) {

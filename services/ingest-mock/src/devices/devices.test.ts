@@ -1,4 +1,12 @@
-import { DeviceCredentialRotation, DeviceRegistration } from '@fwcoach/contracts';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+import {
+  DeviceCredentialRotation,
+  DeviceRegistration,
+  encodeBatch,
+  TelemetryEvent,
+} from '@fwcoach/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.js';
@@ -11,9 +19,20 @@ import type { DeviceRegistry } from './registry.js';
 const policy = { ttlSeconds: 86_400, overlapSeconds: 900 };
 const T0 = new Date('2026-12-01T12:00:00.000Z');
 
+const require = createRequire(import.meta.url);
+const event = TelemetryEvent.parse(
+  JSON.parse(
+    readFileSync(require.resolve('@fwcoach/contracts/fixtures/v2/sessionStart.json'), 'utf8'),
+  ),
+);
+// Dated at T0, inside the window whatever the test's clock.
+const batch = encodeBatch([{ ...event, occurred_at: T0.toISOString() }], { agentVersion: '0.1.0' });
+
 function setup(clock = { at: T0 }) {
+  const store = new MemoryEventStore();
   const app = buildApp({
-    store: new MemoryEventStore(),
+    store,
+    devTokens: ['dev-local'],
     devices: new MemoryDeviceRegistry(policy),
     logger: false,
     now: () => clock.at,
@@ -32,7 +51,14 @@ function setup(clock = { at: T0 }) {
       headers: { authorization: `Bearer ${token}` },
       payload: {},
     });
-  return { app, clock, registerDevice, rotate };
+  const upload = (token: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: batch,
+    });
+  return { app, store, clock, registerDevice, rotate, upload };
 }
 
 function claims(token: string): { sub: string; iat: number; exp: number; jti: string } {
@@ -108,6 +134,7 @@ describe('POST /v1/devices/register', () => {
     const down: DeviceRegistry = {
       register: () => Promise.reject(new StoreUnavailableError()),
       rotate: () => Promise.reject(new StoreUnavailableError()),
+      authenticate: () => Promise.reject(new StoreUnavailableError()),
     };
     const app = buildApp({ store: new MemoryEventStore(), devices: down, logger: false });
     const res = await app.inject({
@@ -152,5 +179,69 @@ describe('POST /v1/devices/credential', () => {
     const res = await rotate(reg.credential);
     expect(res.statusCode).toBe(401);
     expect(res.json<{ detail: string }>().detail).toContain('Register again');
+  });
+});
+
+describe('POST /v1/logs with a device credential', () => {
+  it('accepts a registered credential', async () => {
+    const { registerDevice, upload, store } = setup();
+    const reg = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
+    expect((await upload(reg.credential)).statusCode).toBe(200);
+    expect(store.messages.size).toBe(1);
+  });
+
+  it('answers 401 to an unknown or expired credential, and stores nothing', async () => {
+    const { registerDevice, upload, store, clock } = setup();
+    expect((await upload('never-issued')).statusCode).toBe(401);
+    const reg = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
+    clock.at = later(seconds(policy.ttlSeconds));
+    const res = await upload(reg.credential);
+    expect(res.statusCode).toBe(401);
+    expect(res.json<{ detail: string }>().detail).toContain('register again');
+    expect(store.messages.size).toBe(0);
+  });
+
+  it('accepts a rotated-away credential during the overlap, then refuses it', async () => {
+    const { registerDevice, rotate, upload, clock } = setup();
+    const reg = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
+    const next = DeviceCredentialRotation.parse((await rotate(reg.credential)).json()).credential;
+
+    clock.at = later(seconds(policy.overlapSeconds - 1));
+    expect((await upload(reg.credential)).statusCode).toBe(200);
+    clock.at = later(seconds(policy.overlapSeconds));
+    expect((await upload(reg.credential)).statusCode).toBe(401);
+    expect((await upload(next)).statusCode).toBe(200);
+  });
+
+  it('answers 401 to a credential revoked by registering again', async () => {
+    const { registerDevice, upload } = setup();
+    const first = DeviceRegistration.parse((await registerDevice('jamf-provisioned-1')).json());
+    await registerDevice('jamf-provisioned-1');
+    expect((await upload(first.credential)).statusCode).toBe(401);
+  });
+
+  it('accepts a configured dev token without the device flow', async () => {
+    const { upload } = setup();
+    expect((await upload('dev-local')).statusCode).toBe(200);
+    expect((await upload('dev-other')).statusCode).toBe(401);
+  });
+
+  it('answers 503 with Retry-After when the registry cannot check the credential', async () => {
+    const down: DeviceRegistry = {
+      register: () => Promise.reject(new StoreUnavailableError()),
+      rotate: () => Promise.reject(new StoreUnavailableError()),
+      authenticate: () => Promise.reject(new StoreUnavailableError()),
+    };
+    const store = new MemoryEventStore();
+    const app = buildApp({ store, devices: down, logger: false });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: { authorization: 'Bearer anything' },
+      payload: batch,
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.headers['retry-after']).toBe('5');
+    expect(store.messages.size).toBe(0);
   });
 });

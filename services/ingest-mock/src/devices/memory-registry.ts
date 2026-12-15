@@ -1,6 +1,7 @@
 import { issueCredential, newDeviceId } from './credential.js';
 import {
   overlapEnd,
+  type AuthenticatedDevice,
   type CredentialPolicy,
   type DeviceRegistry,
   type Registered,
@@ -34,6 +35,11 @@ export class MemoryDeviceRegistry implements DeviceRegistry {
     if (!stored) return Promise.resolve(null);
     stored.expiresAt = overlapEnd(stored.expiresAt, now, this.policy.overlapSeconds);
     return Promise.resolve(this.issue(stored.deviceId, now));
+  }
+
+  authenticate(credentialSha256: Buffer, now: Date): Promise<AuthenticatedDevice | null> {
+    const stored = this.live(credentialSha256, now);
+    return Promise.resolve(stored ? { deviceId: stored.deviceId, engineerId: null } : null);
   }
 
   private live(sha256: Buffer, now: Date): StoredCredential | undefined {
