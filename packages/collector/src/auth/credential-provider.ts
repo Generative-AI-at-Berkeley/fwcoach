@@ -26,11 +26,8 @@ export interface CredentialProvider {
 }
 
 /**
- * Fixed token for local development against services/ingest-mock.
- *
- * TODO(AG-1): JamfCredentialProvider, which registers with the mock's
- * /v1/devices/register using the provisioned registration credential and
- * stores the rotating credential in stateDir with mode 0600.
+ * Fixed token for local development against services/ingest-mock. Real
+ * devices use JamfCredentialProvider.
  */
 export class StaticCredentialProvider implements CredentialProvider {
   constructor(private readonly token: string) {}
@@ -42,4 +39,22 @@ export class StaticCredentialProvider implements CredentialProvider {
   invalidate(): Promise<void> {
     return Promise.resolve();
   }
+}
+
+/**
+ * The provider the daemon uses when no registration credential is configured,
+ * as in local development: the dev token when one is set, otherwise a
+ * provider that fails every upload with a fix the reader can act on. The
+ * daemon logs the failed flush and keeps the events buffered, so nothing is
+ * lost while the token is missing.
+ */
+export function devCredentials(token: string | undefined): CredentialProvider {
+  if (token !== undefined) return new StaticCredentialProvider(token);
+  return {
+    current: () =>
+      Promise.reject(
+        new Error('No device credential. Set FWCOACH_DEV_TOKEN to upload to ingest-mock.'),
+      ),
+    invalidate: () => Promise.resolve(),
+  };
 }

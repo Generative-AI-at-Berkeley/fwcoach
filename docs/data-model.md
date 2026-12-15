@@ -29,23 +29,23 @@ erDiagram
 
 ## Identity and org
 
-| Table          | Key columns                                                                                                                                        | Notes                                                                                                                                                                                                                                                          |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `engineer`     | `employee_id` PK, `sso_subject`, `work_email`, `display_name`, `department_id`, `l2_consent_until`, `agent_version`, `last_seen_at`, `departed_at` | `sso_subject` maps OIDC `sub`. A directory export may lack it or a department ID. If so, `work_email` is the join key and a cost-center-like grouping stands in for department until confirmed.                                                                |
-| `org_unit`     | `id` PK, `parent_id`, `name`, `type`                                                                                                               | Department tree.                                                                                                                                                                                                                                               |
-| `manager_edge` | `engineer_id`, `manager_id`, `valid_from`, `valid_to` (null = current)                                                                             | Effective-dated. A reorg closes rows and opens new ones, never updates history. Exclusion constraint: no overlapping ranges per engineer. Leader rollups use a recursive CTE as of a date.                                                                     |
-| `device`       | `device_id` PK, `engineer_id`, `first_seen_at`, `last_seen_at`                                                                                     | One row per enrolled laptop, created by the device flow. The only source of an event's `engineer_id`. `engineer_id` is nullable until directory data maps the device; BE-2 adds its foreign key. Indexed by `engineer_id` and `last_seen_at` for fleet health. |
+| Table          | Key columns                                                                                                                                        | Notes                                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `engineer`     | `employee_id` PK, `sso_subject`, `work_email`, `display_name`, `department_id`, `l2_consent_until`, `agent_version`, `last_seen_at`, `departed_at` | `sso_subject` maps OIDC `sub`. A directory export may lack it or a department ID. If so, `work_email` is the join key and a cost-center-like grouping stands in for department until confirmed.                                                                                                                                                                                                                |
+| `org_unit`     | `id` PK, `parent_id`, `name`, `type`                                                                                                               | Department tree.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `manager_edge` | `engineer_id`, `manager_id`, `valid_from`, `valid_to` (null = current)                                                                             | Effective-dated. A reorg closes rows and opens new ones, never updates history. Exclusion constraint: no overlapping ranges per engineer. Leader rollups use a recursive CTE as of a date.                                                                                                                                                                                                                     |
+| `device`       | `device_id` PK, `engineer_id`, `registration_sha256`, `first_seen_at`, `last_seen_at`                                                              | One row per enrolled laptop, created by the device flow. `registration_sha256` (unique, 32 bytes, nullable) is the hash of the Jamf registration credential, so registering again finds the same device. The only source of an event's `engineer_id`. `engineer_id` is nullable until directory data maps the device; BE-2 adds its foreign key. Indexed by `engineer_id` and `last_seen_at` for fleet health. |
 
 ## Ingestion
 
-| Table               | Key columns                                                                                                                                          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ingest_msg`        | `msg_id` PK, `received_at`                                                                                                                           | The de-duplication key. Unpartitioned on purpose: Postgres requires the partition key in every unique index on a partitioned table, so `event` alone could only be unique on `(msg_id, occurred_at)`. That breaks if a collector fix re-sends the same `msg_id` with a corrected timestamp. Pruned with the event partitions, plus a margin.                                                                                                                                                                                                                                                                                                                                               |
-| `event`             | `msg_id`, `occurred_at` (PK together), `received_at`, `device_id`, `engineer_id`, `harness`, `event_type`, `session_id`, `batch_id`, `payload jsonb` | Raw v2 events. Partitioned by month on `occurred_at`, one partition per UTC month named `event_YYYY_MM`. A row is inserted only after its `msg_id` is claimed in `ingest_msg`. `engineer_id` is nullable until the device flow resolves engineers; its foreign key comes with BE-2's `engineer`. `batch_id` points at `ingest_batch.id` without a foreign key: the batch row is written last in the same transaction, and the two are pruned separately. `harness` is plain text so an unknown value from the pipeline never fails an insert. Indexes: `(occurred_at)` for BE-3's one-day rebuilds, `(engineer_id, occurred_at)` for `/v1/me/data` and row-level security. Kept 13 months. |
-| `ingest_batch`      | `id` + `received_at` PK, `device_id`, `agent_version`, `request_id`, `records`, `accepted`, `duplicates`, `rejected`, `status`                       | One row per processed upload, written last in the same transaction as its events. Counts are bigint and must add up (`accepted + duplicates + rejected = records`). `status` is generated from them: `ok` (nothing rejected), `partial`, or `rejected` (nothing stored). `request_id` matches the batch to its log line. Partitioned by month on `received_at` and kept 13 months: at one upload per device every five minutes it grows by millions of rows a month. Indexed by `received_at` and `(device_id, received_at desc)` for fleet health. The foreign key to `device` is added with the device flow.                                                                             |
-| `ingest_rejection`  | `id` + `received_at` PK, `batch_id`, `device_id`, `record_index`, `msg_id` (when decodable), `reason`, `payload_sha256`                              | Every record not stored, with why. Never the payload, only a 32-byte hash of it. `reason` is one of `invalid_schema`, `not_base64`, `not_json`, `too_large` (checked, and matched by `RejectionReason` in the contract). `record_index` is the record's position in the OTLP request, matching the `partialSuccess` message. Foreign key `(batch_id, received_at)` to `ingest_batch`, checked at commit so the batch row can be written last; sharing `received_at` keeps a rejection in its batch's month. Append-only, partitioned by month on `received_at`, kept 13 months. Fleet health (BE-4) reads it.                                                                              |
-| `device_credential` | `credential_sha256` PK (32 bytes), `device_id` FK, `issued_at`, `expires_at`, `revoked_at`                                                           | Hashes only, checked to be 32 bytes. Valid when `revoked_at` is null and `expires_at` is in the future. Two rows overlap briefly during rotation so a sleeping laptop is not locked out. Deleted with their device.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `retention_run`     | `id` PK, `ran_at`, `dry_run`, `cutoff`, `partitions_dropped text[]`, `rows_purged`                                                                   | One row per retention job run, dry runs included, so deletion is auditable and a live run can be compared with the dry run before it. Append-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Table               | Key columns                                                                                                                                          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ingest_msg`        | `msg_id` PK, `received_at`                                                                                                                           | The de-duplication key. Unpartitioned on purpose: Postgres requires the partition key in every unique index on a partitioned table, so `event` alone could only be unique on `(msg_id, occurred_at)`. That breaks if a collector fix re-sends the same `msg_id` with a corrected timestamp. Pruned with the event partitions, plus a margin.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `event`             | `msg_id`, `occurred_at` (PK together), `received_at`, `device_id`, `engineer_id`, `harness`, `event_type`, `session_id`, `batch_id`, `payload jsonb` | Raw v2 events. Partitioned by month on `occurred_at`, one partition per UTC month named `event_YYYY_MM`. A row is inserted only after its `msg_id` is claimed in `ingest_msg`. `engineer_id` is copied from the sending device at upload, never read from the payload; it is null while the device has no engineer. Its foreign key comes with BE-2's `engineer`. `batch_id` points at `ingest_batch.id` without a foreign key: the batch row is written last in the same transaction, and the two are pruned separately. `harness` is plain text so an unknown value from the pipeline never fails an insert. Indexes: `(occurred_at)` for BE-3's one-day rebuilds, `(engineer_id, occurred_at)` for `/v1/me/data` and row-level security. Kept 13 months. |
+| `ingest_batch`      | `id` + `received_at` PK, `device_id`, `agent_version`, `request_id`, `records`, `accepted`, `duplicates`, `rejected`, `status`                       | One row per processed upload, written last in the same transaction as its events. Counts are bigint and must add up (`accepted + duplicates + rejected = records`). `status` is generated from them: `ok` (nothing rejected), `partial`, or `rejected` (nothing stored). `request_id` matches the batch to its log line. Partitioned by month on `received_at` and kept 13 months: at one upload per device every five minutes it grows by millions of rows a month. Indexed by `received_at` and `(device_id, received_at desc)` for fleet health. No foreign key to `device`: a partitioned table's foreign key costs a check per insert on the hottest table, and upload history should outlive a deleted device.                                        |
+| `ingest_rejection`  | `id` + `received_at` PK, `batch_id`, `device_id`, `record_index`, `msg_id` (when decodable), `reason`, `payload_sha256`                              | Every record not stored, with why. Never the payload, only a 32-byte hash of it. `reason` is one of `invalid_schema`, `not_base64`, `not_json`, `too_large`, `out_of_window` (checked, and matched by `RejectionReason` in the contract). `out_of_window` is a record dated more than 13 months back or more than a day ahead. `record_index` is the record's position in the OTLP request, matching the `partialSuccess` message. Foreign key `(batch_id, received_at)` to `ingest_batch`, checked at commit so the batch row can be written last; sharing `received_at` keeps a rejection in its batch's month. Append-only, partitioned by month on `received_at`, kept 13 months. Fleet health (BE-4) reads it.                                         |
+| `device_credential` | `credential_sha256` PK (32 bytes), `device_id` FK, `issued_at`, `expires_at`, `revoked_at`                                                           | Hashes only, checked to be 32 bytes. Valid when `revoked_at` is null and `expires_at` is in the future. Two rows overlap briefly during rotation so a sleeping laptop is not locked out. Deleted with their device.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `retention_run`     | `id` PK, `ran_at`, `dry_run`, `cutoff`, `partitions_dropped text[]`, `rows_purged`                                                                   | One row per retention job run, dry runs included, so deletion is auditable and a live run can be compared with the dry run before it. Append-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ### How ingest-mock writes events
 
@@ -70,6 +70,16 @@ stored exactly once.
 - The store caches months it knows exist. If one turns out to be gone
   (retention dropped it), the insert fails with `23514`, the store forgets
   those months and retries once, recreating the partition.
+- Each upload also writes one `ingest_batch` row with its counts and one
+  `ingest_rejection` row per record the app turned away, in the same
+  transaction, and every stored event gets that `batch_id`. The batch row is
+  written last, once the counts are known; the rejection foreign key is
+  checked at commit. An upload where every record was rejected still gets a
+  batch row, with `status = 'rejected'`.
+- Rejection reasons: `not_base64`, `not_json` and `invalid_schema` repeat
+  the decoder's checks in order, and `out_of_window` is the date window
+  above. The payload hash is SHA-256 of the record's `bytesValue` exactly as
+  sent, so a collector can match a rejection by hashing what it sent.
 - The pool has an `error` listener. Without one, Postgres dropping an idle
   connection (restart, idle timeout) is an unhandled error and the process
   exits.
@@ -94,10 +104,15 @@ partitions. `fwcoach_app` may execute it; it cannot create tables itself.
   which is why the store creates partitions before inserting.
 
 `app.ensure_ingest_log_partitions(from_month, months)` does the same for
-`ingest_batch` and `ingest_rejection`, creating both months together.
+`ingest_batch` and `ingest_rejection`, creating both months together. When a month
+is missing it locks `ingest_rejection` and then `ingest_batch` before creating
+anything. That is the order uploads and the retention job take them, so the
+three wait on each other and never deadlock.
 
-Retention removes whole months older than 13 months. For each month, in
-this order:
+Retention removes whole months older than 13 months, through
+`app.drop_retention_partition`, which runs these steps and refuses a month
+inside the window or a table that is not detail
+([retention runbook](runbooks/retention.md)). For each month, in this order:
 
 1. `drop table app.event_YYYY_MM`
 2. `drop table app.ingest_rejection_YYYY_MM`
@@ -114,6 +129,28 @@ by row while still expiring. Every run is recorded in `retention_run`.
 
 ## Facts and rollups (built by BE-3 jobs)
 
+The daily token job writes `request_rollup_daily` at engineer, UTC day,
+harness and model grain. `rollup_day` records successfully completed days,
+including empty days. The worker reads raw events under the
+`fwcoach_rollup` role. HTTP access requires the BE-2 caller policies.
+
+`session_activity_daily` keeps the retained observations behind the
+`session_fact` view. Refreshing one day leaves the other observations for
+the same session intact. The ingest insert queues affected days in the same
+transaction. The default worker drains completed queued days before rebuilding
+yesterday and purges session detail outside the retention window.
+
+The skills rebuild saves scoped install observations and daily invocation
+counts. An install observation stores only the skill ID, name and scope.
+The producer must explicitly identify complete scopes before a snapshot
+can clear earlier presence. The worker materializes installs per report day
+so a change in management does not hide a still-installed skill. When the
+detail retention boundary advances, the worker keeps only the last known
+presence per device and purges older individual observations. Completed
+daily install and invocation summaries remain available. A per-skill
+first-observed day preserves activation latency without device or event
+detail and uses the same date-scoped access policy.
+
 | Table                  | Grain                            | Notes                                                                                                                                                                                                    |
 | ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_fact`         | one session                      | engineer, harness, repo name, start, end, request count, token totals, credit totals, `cost_usd` (nullable), `cost_source`, end reason, `parent_session_id`, `is_subagent`, `is_orphan`. Kept 13 months. |
@@ -124,13 +161,13 @@ by row while still expiring. Every run is recorded in `retention_run`.
 
 ## Dimensions and reference data
 
-| Table         | Notes                                                                                                                                                          |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `harness_dim` | claude-code, cursor, cursor-agent, kiro.                                                                                                                       |
-| `model_dim`   | Model IDs as reported, plus a normalised family.                                                                                                               |
-| `skill_dim`   | De-duplicated by content hash plus ID. Carries the InstalledSkill fields.                                                                                      |
-| `model_alias` | Maps reported model IDs to a `price_book` key. Explicit only: an unknown ID stays unpriced, never fuzzy-matched.                                               |
-| `price_book`  | `kind` (token, credit, gpu), `key` (model, provider or deployment), `token_class`, `unit_price_usd`, `source`, `effective_from`, `effective_to`. See ADR 0005. |
+| Table         | Notes                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `harness_dim` | claude-code, cursor, cursor-agent, kiro.                                                                                                                                                                                                                                                                                                     |
+| `model_dim`   | Model IDs as reported, plus a normalised family.                                                                                                                                                                                                                                                                                             |
+| `skill_dim`   | De-duplicated by content hash plus ID. Carries the InstalledSkill fields.                                                                                                                                                                                                                                                                    |
+| `model_alias` | `alias`, `price_key`, `source`. Maps a reported model ID to a `price_book` key. Exact match only: an unknown ID stays unpriced, never fuzzy-matched. Insert-only.                                                                                                                                                                            |
+| `price_book`  | `kind` (token, credit, gpu), `key` (model, provider or deployment), `token_class`, `unit_price_usd`, `unit`, `source`, `effective_from`, `effective_to`. Insert-only: a price change is a new row, and for a day the row with the latest `effective_from` wins, then the highest `id`. Seeded from `db/seeds/price_book.json`. See ADR 0005. |
 
 ## Audit
 
@@ -168,8 +205,30 @@ forces RLS and attaches the standard policy. BE-2 ships both first. Every
 other ticket calls `app.protect()` on its per-engineer tables instead of
 writing its own policy.
 
-Rollup rows that carry cost also carry `cost_coverage` and `cost_price_ids`,
-the `price_book` rows used, so any total can be explained (`?explain=true`).
+### Cost on rollup rows
+
+`request_rollup_daily` carries four cost columns, filled by the rollup job in
+the same transaction that rebuilds the day:
+
+| Column                 | Meaning                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `cost_usd`             | `numeric`. Null when nothing on the row could be priced. Never 0 as a stand-in.                                |
+| `cost_coverage`        | Share of the row's requests whose usage had a price, 0 to 1. Null until the row has been priced once.          |
+| `cost_price_ids`       | The `price_book` rows used, so any total can be explained (`?explain=true`).                                   |
+| `cost_unpriced_reason` | `no_price_for_model`, `no_credit_rate`, `no_gpu_config` or `usage_not_measured`. Null when the row is covered. |
+
+A row with credits is priced in credits, keyed by harness, and its tokens
+are not priced as well. A row with only a token total and no per-class
+counts cannot be priced, because input and output cost different amounts.
+
+Inserting into `price_book` queues every rolled-up day the new row covers in
+`rollup_dirty_day`. Inserting into `model_alias` queues every rolled-up day.
+The next `job rollup` rebuilds those days and prices them again. Raw events
+are read, never written. A queued day older than the raw event retention
+window is dropped from the queue, because it can no longer be rebuilt: its
+cost stays as it was last computed.
+
+The rollup worker can update the cost columns and no others.
 
 ## Append-only tables
 

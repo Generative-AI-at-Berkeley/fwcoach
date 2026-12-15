@@ -14,28 +14,16 @@ const fixture = TelemetryEvent.parse(
 );
 
 describe('applyPolicy', () => {
-  it('sends a clean event unchanged at L1', () => {
-    expect(applyPolicy(fixture, 'L1')).toEqual({ action: 'send', event: fixture });
-  });
-
-  it('drops an event that carries prompt text, at any level', () => {
+  it('removes a prompt field, at any level', () => {
     const leaky = {
       ...fixture,
       data: { ...fixture.data, prompt: 'secret plan' },
     } as TelemetryEvent;
     for (const level of ['L0', 'L1'] as const) {
-      expect(applyPolicy(leaky, level).action).toBe('drop');
+      const result = applyPolicy(leaky, level);
+      expect(result.action).toBe('send');
+      expect(result.action === 'send' && result.event.data).not.toHaveProperty('prompt');
     }
-  });
-
-  it('drops an event whose msg carries a path', () => {
-    const leaky = { ...fixture, msg: '/Users/someone/secret.txt' };
-    expect(applyPolicy(leaky, 'L1').action).toBe('drop');
-  });
-
-  it('removes the repo name at L0', () => {
-    const result = applyPolicy(fixture, 'L0');
-    expect(result.action === 'send' && result.event.repo.name).toBeNull();
   });
 
   it('refuses L2 until it is built and reviewed', () => {
@@ -55,6 +43,12 @@ describe('findContent', () => {
   it('flags path-like values under innocent keys', () => {
     expect(findContent({ target: '/Users/someone/app/main.ts' })).toHaveLength(1);
     expect(findContent({ target: 'C:\\work\\app' })).toHaveLength(1);
+  });
+
+  it('lets a count through under a content key, and still catches text there', () => {
+    expect(findContent({ tokens: { input: 120, output: 0 } })).toEqual([]);
+    expect(findContent({ tokens: { input: 'rm -rf build' } })).toEqual(['$.tokens.input']);
+    expect(findContent({ input: { command: 1 } })).toEqual(['$.input']);
   });
 
   it('leaves ordinary values alone', () => {

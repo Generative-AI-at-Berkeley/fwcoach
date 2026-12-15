@@ -150,6 +150,15 @@ const routes: readonly Route[] = [
     auth: true,
   },
   {
+    path: '/v1/practice/health',
+    summary: 'Managers (scoped to subtree), admins. Counts per rule, never people.',
+    ticket: 'none',
+    status: RouteStatus.Draft,
+    response: 'PracticeHealth',
+    params: range,
+    auth: true,
+  },
+  {
     path: '/healthz',
     summary: 'Liveness.',
     ticket: 'done',

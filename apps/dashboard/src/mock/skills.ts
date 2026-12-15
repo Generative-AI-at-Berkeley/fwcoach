@@ -1,6 +1,7 @@
 import type { api } from '@fwcoach/contracts';
 
 import { type DayRange, eachDay } from '@/lib/range';
+import { type Curve, curveLevel, weekendFactor } from '@/mock/days';
 import { ORG_UNITS, subtree } from '@/mock/org';
 
 /**
@@ -15,7 +16,7 @@ interface MockSkill {
   harness: api.SkillAdoptionRow['harness'];
   installed: number;
   /** Weekday active engineers at given dates, joined by straight lines and held flat outside. */
-  curve: readonly (readonly [string, number])[];
+  curve: Curve;
   usesPerActiveDay: number;
   medianDaysToFirstUse: number | null;
 }
@@ -89,29 +90,8 @@ const SKILLS: readonly MockSkill[] = [
   },
 ];
 
-const at = (day: string) => Date.parse(`${day}T00:00:00Z`);
-
-function weekdayLevel(skill: MockSkill, day: string): number {
-  const t = at(day);
-  const points = skill.curve;
-  const first = points[0];
-  const last = points.at(-1);
-  if (!first || !last) return 0;
-  if (t <= at(first[0])) return first[1];
-  if (t >= at(last[0])) return last[1];
-  for (let i = 1; i < points.length; i += 1) {
-    const [d1, v1] = points[i] ?? last;
-    const [d0, v0] = points[i - 1] ?? first;
-    if (t <= at(d1)) return v0 + ((v1 - v0) * (t - at(d0))) / (at(d1) - at(d0));
-  }
-  return last[1];
-}
-
 function dailyActive(skill: MockSkill, day: string): number {
-  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
-  // Weekends are quiet, as they are in real usage.
-  const factor = weekday === 0 || weekday === 6 ? 0.4 : 1;
-  return Math.min(skill.installed, Math.round(weekdayLevel(skill, day) * factor));
+  return Math.min(skill.installed, Math.round(curveLevel(skill.curve, day) * weekendFactor(day)));
 }
 
 export function skillAdoption(range: DayRange): api.SkillAdoption {

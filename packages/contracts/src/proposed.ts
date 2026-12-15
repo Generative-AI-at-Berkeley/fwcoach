@@ -21,6 +21,17 @@ export const CreditUsage = z.object({
 });
 export type CreditUsage = z.infer<typeof CreditUsage>;
 
+/**
+ * Line counts of one file edit, on the tool event that made it. Cursor records
+ * them per edit (docs/formats/cursor.md). Counts only: the path and the diff
+ * stay on the machine. A count the harness did not record is left out.
+ */
+export const EditStats = z.object({
+  lines_added: z.number().int().nonnegative().optional(),
+  lines_removed: z.number().int().nonnegative().optional(),
+});
+export type EditStats = z.infer<typeof EditStats>;
+
 export const FwcoachExt = z.object({
   /** Harness value the pipeline does not accept in `source.ide` yet. */
   harness: HarnessSchema.optional(),
@@ -34,6 +45,12 @@ export const FwcoachExt = z.object({
   is_subagent: z.boolean().optional(),
   /** Stable ID for one subagent run, so its events can be grouped. */
   subagent_id: z.string().optional(),
+  /**
+   * A subagent run whose parent session could not be found. It is reported
+   * as its own session and never merged into a guessed parent (ADR 0003).
+   */
+  orphan: z.boolean().optional(),
   credits: CreditUsage.optional(),
+  edit: EditStats.optional(),
 });
 export type FwcoachExt = z.infer<typeof FwcoachExt>;

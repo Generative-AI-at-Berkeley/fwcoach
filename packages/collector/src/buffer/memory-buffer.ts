@@ -5,9 +5,6 @@ import type { BufferStats, EventBuffer } from './types.js';
 /**
  * In-memory buffer for tests and `--dry-run`. Not durable, so it does not meet
  * the first rule in EventBuffer and must never back the real daemon.
- *
- * TODO(AG-1): add DiskBuffer (append-only segment files or SQLite in
- * stateDir) and run `bufferContract` against it too.
  */
 export class MemoryBuffer implements EventBuffer {
   // Map iteration order is insertion order, so the first key is the oldest.
@@ -36,13 +33,16 @@ export class MemoryBuffer implements EventBuffer {
   peek({
     maxEvents,
     maxBytes,
+    ides,
   }: {
     maxEvents: number;
     maxBytes: number;
+    ides?: readonly string[];
   }): Promise<TelemetryEvent[]> {
     const out: TelemetryEvent[] = [];
     let bytes = 0;
     for (const entry of this.events.values()) {
+      if (ides !== undefined && !ides.includes(entry.event.source.ide)) continue;
       if (out.length >= maxEvents || (out.length > 0 && bytes + entry.bytes > maxBytes)) break;
       out.push(entry.event);
       bytes += entry.bytes;
