@@ -47,6 +47,12 @@ const contracts: { route: string; path: string; schema: z.ZodType | null; ticket
     schema: api.SkillAdoption,
     ticket: 'BE-3',
   },
+  {
+    route: '/v1/practice/health',
+    path: '/v1/practice/health?from=2026-12-01&to=2026-12-08',
+    schema: api.PracticeHealth,
+    ticket: 'BE-3',
+  },
   { route: '/v1/fleet/health', path: '/v1/fleet/health', schema: api.FleetHealth, ticket: 'BE-4' },
 ];
 
@@ -123,8 +129,6 @@ describe.runIf(url)('query API contract', () => {
   it.todo('BE-2: /v1/me/data returns the caller and the raw rows behind their numbers');
   it.todo('BE-2: /v1/engineers/{id} parses as api.EngineerDetail for a seeded engineer');
   it.todo('BE-2: /v1/admin/access-log lists the view the previous test made, for an admin');
-  it.todo('BE-3: /v1/org/{id}/overview parses as api.OrgOverview for a seeded org unit');
-  it.todo('BE-3: /v1/leaders/{id}/rollup parses as api.LeaderRollup at depth 1 and 2');
-  it.todo('BE-3: /v1/skills/adoption parses as api.SkillAdoption, skills sorted by name');
+  // BE-3's routes are checked on a seeded org in reports.int.test.ts.
   it.todo('BE-4: every cost total parses as api.Cost, with and without ?explain=true');
 });

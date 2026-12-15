@@ -72,9 +72,15 @@ function distribution(ids: string[], rows: Usage[]) {
 
 const days = `select day from app.rollup_day where day >= $1 and day < $2
   union select $1::date`;
+// A unit covers its whole subtree of the department tree. "union" drops
+// repeats, so a cycle in parent_id ends the recursion instead of looping.
 const orgMembership = `select e.employee_id as engineer_id, d.day
   from app.engineer e cross join (${days}) d
-  where e.department_id = $3 and ($5 or app.reports_to($4, e.employee_id, d.day))`;
+  where e.department_id in (
+      with recursive unit(id) as (
+        select $3::text union select o.id from app.org_unit o join unit on o.parent_id = unit.id
+      ) select id from unit)
+    and ($5 or app.reports_to($4, e.employee_id, d.day))`;
 const leaderMembership = `select e.employee_id as engineer_id, d.day
   from app.engineer e cross join (${days}) d
   where app.reports_to($3, e.employee_id, d.day)

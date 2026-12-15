@@ -5,6 +5,7 @@ import type pg from 'pg';
 import { resolvePrincipal, type Principal } from '../auth/principal.js';
 import type { ApiConfig, HttpLimits } from '../config.js';
 import { problem } from '../problem.js';
+import { registerPracticeHealth } from './practice-health.js';
 import { registerSkillAdoption } from './skill-adoption.js';
 import { registerUsageReports } from './usage-reports.js';
 
@@ -62,5 +63,6 @@ export function v1(config: Pick<ApiConfig, 'authMode'> & { limits: HttpLimits; p
     }
     registerUsageReports(app, config.pool);
     registerSkillAdoption(app, config.pool);
+    registerPracticeHealth(app, config.pool);
   };
 }
