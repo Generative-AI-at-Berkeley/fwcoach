@@ -36,6 +36,34 @@ erDiagram
 | `manager_edge` | `engineer_id` + `valid_from` PK, `manager_id`, `valid_to` (null = current, exclusive)                              | Effective-dated, in UTC days. A reorg closes rows and opens new ones, never updates history. Exclusion constraint `manager_edge_one_manager_per_day`: no overlapping ranges per engineer. Indexed by `manager_id` for walking down.                                                                                                                                                                            |
 | `device`       | `device_id` PK, `engineer_id`, `registration_sha256`, `first_seen_at`, `last_seen_at`                              | One row per enrolled laptop, created by the device flow. `registration_sha256` (unique, 32 bytes, nullable) is the hash of the Jamf registration credential, so registering again finds the same device. The only source of an event's `engineer_id`. `engineer_id` is nullable until directory data maps the device; BE-2 adds its foreign key. Indexed by `engineer_id` and `last_seen_at` for fleet health. |
 
+### Directory sync
+
+`syncDirectory` (`services/api/src/directory/sync.ts`) loads a
+`DirectorySource` into these tables in one transaction. Sources today are a
+roster CSV (`csv.ts`) and in-memory records, which tests and the demo use
+with `generateOrg`. The HR integration will be another source.
+
+```sh
+DIRECTORY_DATABASE_URL=... pnpm --filter @fwcoach/api job directory-sync roster.csv
+```
+
+- The CSV needs `employee_id`, `work_email`, `display_name`, `manager_id`,
+  `effective_from` and `department_id` or `cost_center`. `sso_subject` is
+  optional. One line per person per effective date. A synthetic example is
+  `services/api/src/directory/fixtures/roster.synthetic.csv`. Never commit a
+  real roster.
+- Loading the same roster again changes nothing.
+- A new manager closes the person's current edge on the effective date and
+  opens another. Closing sets `valid_to` on the open edge. No other edge is
+  ever updated or deleted.
+- A record that contradicts history already loaded (another manager on a
+  loaded date, a change inside a closed span, or a date before the loaded
+  history) fails the whole load with nothing written.
+- The job connects with `DIRECTORY_DATABASE_URL`, a role that may write the
+  org tables. `fwcoach_app` may not, so the API cannot change who sees whom.
+- Someone missing from a later roster is left as they are. Marking leavers
+  (`departed_at`) is not decided yet.
+
 ## Ingestion
 
 | Table               | Key columns                                                                                                                                          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -132,7 +160,9 @@ by row while still expiring. Every run is recorded in `retention_run`.
 The daily token job writes `request_rollup_daily` at engineer, UTC day,
 harness and model grain. `rollup_day` records successfully completed days,
 including empty days. The worker reads raw events under the
-`fwcoach_rollup` role. HTTP access requires the BE-2 caller policies.
+`fwcoach_rollup` role. The API reads the per-engineer facts and rollups
+under `app.protect()` (`20261217000000_protect_rollups.sql`), so a report
+query returns only rows the caller may see on each row's day.
 
 `session_activity_daily` keeps the retained observations behind the
 `session_fact` view. Refreshing one day leaves the other observations for
@@ -225,6 +255,10 @@ select app.protect('app.request_rollup_daily', 'engineer_id', 'day');
 `org_unit`, `engineer` and `manager_edge` are read-only for `fwcoach_app`,
 because they decide who sees whom. The directory sync writes them as a
 separate role.
+
+`protected-tables.int.test.ts` fails when a table the API role can read has
+an `engineer_id` column and no `individual_read` policy, unless it is listed
+there with a reason.
 
 `app.event` and `app.device` are not under `app.protect()` yet. The ingest
 writer and the rollup job read and write them as `fwcoach_app` with no caller

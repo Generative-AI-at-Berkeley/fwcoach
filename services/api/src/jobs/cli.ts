@@ -1,5 +1,7 @@
-import { loadJobConfig } from '../config.js';
+import { JobDatabase, loadJobConfig } from '../config.js';
 import { createPool } from '../db.js';
+import { csvDirectorySource } from '../directory/csv.js';
+import { syncDirectory } from '../directory/sync.js';
 import { loadSeed, readSeed } from '../pricing/seed.js';
 import { applyRetention } from './retention.js';
 import { rollupDay, rollupDirtyDays } from './rollup-daily.js';
@@ -14,12 +16,15 @@ import { JobName, runJob } from './run-job.js';
  * loads the price book seed. It only adds rows, so it is safe on any database.
  * Retention takes --dry-run to list what it would drop without dropping it:
  *   pnpm --filter @fwcoach/api job retention --dry-run
+ *   roster: pnpm --filter @fwcoach/api job directory-sync /path/to/roster.csv
+ * loads a roster export. It connects with DIRECTORY_DATABASE_URL, because the
+ * API's login cannot write the org tables.
  * Set JOB_METRICS_DIR to record each run for node_exporter (docs/observability.md).
  */
 // The retention plan goes to stdout for whoever ran the job (a terminal or
 // the scheduler's log). It names partitions and counts, never row content.
 const [name, arg, explicitDay, extra] = process.argv.slice(2);
-const config = loadJobConfig(name === JobName.Rollup);
+const config = loadJobConfig(jobDatabase(name));
 // A rollup scans a whole day, which can outlast the per-request statement
 // timeout. The other timeouts still apply.
 const pool = createPool(config.databaseUrl, { ...config.db, statementTimeoutMs: 0 });
@@ -63,11 +68,28 @@ try {
     if (arg === undefined) throw new Error('Pass the seed file: prices <path to price_book.json>.');
     const seed = await readSeed(arg);
     await runJob(JobName.Prices, () => loadSeed(pool, seed), { metricsDir });
+  } else if (name === JobName.DirectorySync) {
+    if (arg === undefined) {
+      throw new Error('Pass the roster file: directory-sync <path to roster.csv>.');
+    }
+    const source = await csvDirectorySource(arg);
+    await runJob(JobName.DirectorySync, async () => (await syncDirectory(pool, source)).people, {
+      metricsDir,
+    });
   } else {
-    throw new Error(`Unknown job "${name ?? ''}". Expected rollup, retention or prices.`);
+    throw new Error(
+      `Unknown job "${name ?? ''}". Expected rollup, retention, prices or directory-sync.`,
+    );
   }
 } finally {
   await pool.end();
+}
+
+/** The rollup and the directory sync write tables the API's login may only read. */
+function jobDatabase(job: string | undefined): JobDatabase {
+  if (job === JobName.Rollup) return JobDatabase.Rollup;
+  if (job === JobName.DirectorySync) return JobDatabase.Directory;
+  return JobDatabase.App;
 }
 
 function yesterdayUtc(): string {

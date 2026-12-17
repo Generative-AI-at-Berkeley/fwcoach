@@ -10,7 +10,13 @@ const config = loadConfig();
 const pool = createPool(config.databaseUrl, config.db);
 const metrics = createMetrics(pool);
 collectDefaultMetrics({ register: metrics.registry });
-const app = buildApp({ pool, authMode: config.authMode, metrics, limits: config.http });
+const app = buildApp({
+  pool,
+  authMode: config.authMode,
+  oidc: config.oidc,
+  metrics,
+  limits: config.http,
+});
 const metricsApp = buildMetricsApp(metrics.registry);
 
 handleShutdown({

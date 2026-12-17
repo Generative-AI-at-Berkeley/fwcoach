@@ -129,7 +129,8 @@ function priced(parts: Part[], reasonWhenMissing: UnpricedReason): PricedUsage {
   };
 }
 
-function costOf(quantity: Decimal, row: PriceRow): Decimal {
+/** The cost of `quantity` at one price row. Linear, so pricing a sum equals summing the prices, except GPU hours, which round. */
+export function costOf(quantity: Decimal, row: PriceRow): Decimal {
   const amount = multiply(quantity, parseDecimal(row.unitPriceUsd));
   switch (row.unit) {
     case PriceUnit.Per1mTokens:

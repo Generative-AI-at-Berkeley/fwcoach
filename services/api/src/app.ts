@@ -8,9 +8,12 @@ import {
   REQUEST_ID_HEADER,
 } from '@fwcoach/contracts';
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { JWTVerifyGetKey } from 'jose';
 import type pg from 'pg';
 
-import { HttpLimits, type ApiConfig } from './config.js';
+import { oidcIdentity } from './auth/oidc.js';
+import { localIdentity, type IdentityResolver } from './auth/principal.js';
+import { AuthMode, HttpLimits, type ApiConfig } from './config.js';
 import { createMetrics, observeRequests, type ApiMetrics } from './metrics.js';
 import { useProblemHandlers } from './problem.js';
 import { v1 } from './routes/v1.js';
@@ -18,6 +21,10 @@ import { v1 } from './routes/v1.js';
 export interface AppOptions {
   pool: pg.Pool;
   authMode: ApiConfig['authMode'];
+  /** Required when authMode is oidc. config.ts refuses to load without it. */
+  oidc?: ApiConfig['oidc'];
+  /** The IdP's signing keys. Defaults to fetching `oidc.jwksUrl`. Tests pass a local key set. */
+  oidcKeys?: JWTVerifyGetKey;
   logger?: boolean;
   /** Where log lines go. Defaults to stdout. Tests pass a capture stream. */
   logStream?: { write(line: string): void };
@@ -30,6 +37,8 @@ export interface AppOptions {
 export function buildApp({
   pool,
   authMode,
+  oidc,
+  oidcKeys,
   logger = true,
   logStream,
   metrics = createMetrics(pool),
@@ -77,8 +86,26 @@ export function buildApp({
     }
   });
 
-  void app.register(v1({ authMode, limits, pool }), { prefix: '/v1' });
+  const identity = identityResolver(pool, authMode, oidc, oidcKeys);
+  void app.register(v1({ pool, identity, limits }), { prefix: '/v1' });
   return app;
+}
+
+function identityResolver(
+  pool: pg.Pool,
+  authMode: AuthMode,
+  oidc: ApiConfig['oidc'],
+  oidcKeys: JWTVerifyGetKey | undefined,
+): IdentityResolver {
+  switch (authMode) {
+    case AuthMode.Local:
+      return localIdentity;
+    case AuthMode.Oidc:
+      if (oidc === undefined) {
+        throw new Error('OIDC auth has no settings. Check API_OIDC_* variables.');
+      }
+      return oidcIdentity(oidc, pool, oidcKeys);
+  }
 }
 
 function serverLimits(limits: HttpLimits) {

@@ -4,6 +4,13 @@ import { loadConfig } from './config.js';
 
 const db = 'postgres://u:p@localhost:5432/db';
 const base = { APP_DATABASE_URL: db };
+const oidc: Record<string, string> = {
+  API_AUTH_MODE: 'oidc',
+  API_OIDC_ISSUER: 'https://idp.example.com',
+  API_OIDC_AUDIENCE: 'fwcoach-api',
+  API_OIDC_JWKS_URL: 'https://idp.example.com/jwks',
+  API_OIDC_ADMIN_GROUP: 'fwcoach-admins',
+};
 
 describe('loadConfig', () => {
   it('defaults to local auth in development', () => {
@@ -30,7 +37,37 @@ describe('loadConfig', () => {
   });
 
   it('starts in production with oidc', () => {
-    expect(loadConfig({ ...base, API_AUTH_MODE: 'oidc' }).nodeEnv).toBe('production');
+    const config = loadConfig({ ...base, ...oidc });
+    expect(config.nodeEnv).toBe('production');
+    expect(config.oidc).toEqual({
+      issuer: 'https://idp.example.com',
+      audience: 'fwcoach-api',
+      jwksUrl: 'https://idp.example.com/jwks',
+      adminGroup: 'fwcoach-admins',
+      groupsClaim: 'groups',
+    });
+  });
+
+  it('refuses oidc with no identity provider settings', () => {
+    expect(() => loadConfig({ ...base, API_AUTH_MODE: 'oidc' })).toThrow(/API_OIDC_ISSUER/);
+  });
+
+  it.each(['API_OIDC_ISSUER', 'API_OIDC_AUDIENCE', 'API_OIDC_JWKS_URL', 'API_OIDC_ADMIN_GROUP'])(
+    'refuses oidc when %s is missing',
+    (name) => {
+      const { [name]: _dropped, ...rest } = oidc;
+      expect(() => loadConfig({ ...base, ...rest })).toThrow(/Invalid API config/);
+    },
+  );
+
+  it('refuses a JWKS URL that is not http or https', () => {
+    expect(() => loadConfig({ ...base, ...oidc, API_OIDC_JWKS_URL: 'file:///etc/keys' })).toThrow(
+      /Invalid API config/,
+    );
+  });
+
+  it('needs no identity provider settings in local mode', () => {
+    expect(loadConfig({ ...base, NODE_ENV: 'test' }).oidc).toBeUndefined();
   });
 
   it('reads limits and timeouts, with defaults', () => {

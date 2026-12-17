@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -8,10 +7,10 @@ import type { EventType, Harness } from '@fwcoach/contracts';
 import pg from 'pg';
 
 /**
- * A throwaway database for the report route tests. The routes need the read
- * grants in db/enable-*-reads.sql, and installing those in the shared test
- * database would change what every other integration file sees. So these
- * tests migrate their own database and drop it afterwards.
+ * A throwaway database for the report route tests. They seed a whole org
+ * with fixed IDs and count everyone in it, so they need a directory no other
+ * integration file writes to. They migrate their own database and drop it
+ * afterwards.
  */
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -44,13 +43,6 @@ export async function createReportDb(adminUrl: string, appUrl: string): Promise<
   });
   const owner = new pg.Pool({ connectionString: ownerUrl });
   const worker = new pg.Pool({ connectionString: ownerUrl, options: '-c role=fwcoach_rollup' });
-  for (const file of [
-    'enable-usage-report-reads.sql',
-    'enable-skill-adoption-reads.sql',
-    'enable-practice-health-reads.sql',
-  ]) {
-    await owner.query(await readFile(new URL(`db/${file}`, `file://${repoRoot}`), 'utf8'));
-  }
   return {
     owner,
     worker,

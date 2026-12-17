@@ -13,14 +13,35 @@ marked `x-status: draft`.
 
 | Mode    | How the caller is identified                                               | Where                                                                                                                                            |
 | ------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `oidc`  | Bearer token from the corporate IdP. `sub` maps to `engineer.sso_subject`. | Anywhere real. TODO(BE-2).                                                                                                                       |
+| `oidc`  | Bearer token from the corporate IdP. `sub` maps to `engineer.sso_subject`. | Anywhere real.                                                                                                                                   |
 | `local` | `X-Dev-Engineer: <employee id>`, optional `X-Dev-Roles: platform_admin`    | Only when `NODE_ENV` is `development` or `test`, or with `API_ALLOW_HEADER_AUTH=true` (the compose demo, bound to localhost). Refused otherwise. |
 
 An unset `NODE_ENV` counts as `production`. `local` is refused in production
 whatever `API_ALLOW_HEADER_AUTH` says, and the API exits at startup with the reason.
 
-Roles: `engineer` (everyone), `manager` (derived from `manager_edge` on the
-date viewed, never assigned and never claimable by header), `platform_admin`.
+In `oidc` mode the API verifies the token's signature against the IdP's
+JWKS, and checks issuer, audience and expiry (`src/auth/oidc.ts`). Only
+asymmetric algorithms are accepted. Settings, all required, or the API exits
+at startup:
+
+| Variable                | Meaning                                                  |
+| ----------------------- | -------------------------------------------------------- |
+| `API_OIDC_ISSUER`       | Must equal the token's `iss`.                            |
+| `API_OIDC_AUDIENCE`     | This API's identifier at the IdP. Must be in `aud`.      |
+| `API_OIDC_JWKS_URL`     | Where the IdP publishes its signing keys.                |
+| `API_OIDC_ADMIN_GROUP`  | Members of this group are platform admins.               |
+| `API_OIDC_GROUPS_CLAIM` | The claim that lists groups. Optional, default `groups`. |
+
+A person whose directory row has no `sso_subject` is matched by the token's
+`email` claim against `work_email`. A valid token for someone who is not in
+the directory, or who has left, gets 401. Dev headers are ignored in this mode.
+
+Roles: `engineer` (everyone), `manager` (has a direct report in
+`manager_edge` today, never assigned and never claimable by header or
+token), `platform_admin` (the IdP group above, or `X-Dev-Roles` in local
+mode). `manager` is a label for the dashboard. Whether a caller may see a
+person is decided by `app.can_view` on the date viewed
+([data-model.md](data-model.md#access-control-in-the-database)).
 
 Routes live in an encapsulated Fastify plugin under the `/v1` prefix. Its
 auth hook runs for every route the router matches there and sets
@@ -62,6 +83,16 @@ Data reads go through `withCaller` in `src/db.ts`.
   `costUsd` is `null` when nothing could be priced.
 - Any route that returns a cost accepts `?explain=true`, which adds the
   `price_book` rows used and the usage each one priced. Line items sum to the total.
+  Each cost then carries `explain`, a list of `api.CostLine` sorted by price
+  id: the price row, the `quantity` it priced and the `costUsd` that came to.
+  Both are exact decimal strings, and the lines' `costUsd` add up exactly to
+  the total's `costUsd`. A price row used by two harnesses is one line in a
+  total across harnesses.
+- Coverage on a cost is the request-weighted share of usage that had a
+  price (ADR 0005). A row the rollup job has not priced yet counts as
+  unpriced. Costs come from the rollup rows as last priced, so changing a
+  price changes these totals once the rollup job has run, and raw events are
+  never touched.
 - Every total carries its coverage: how much of the underlying data was
   actually measured, so a gap never reads as zero.
 - No endpoint returns people ordered by volume. Distributions, not rankings.
@@ -77,11 +108,10 @@ the department tree. Use
 for the same range across the requested leader's subtree. The depth controls
 which management levels appear in the team breakdown.
 
-After BE-2 installs its access helpers, apply
-[`db/enable-usage-report-reads.sql`](../db/enable-usage-report-reads.sql)
-with the database migration role. Until the policies and read grants are
-available, these routes return 503. Named direct reports remain disabled
-pending the access decision. BE-4 supplies pricing.
+The API reads the rollups under `app.protect()`
+(`db/migrations/20261217000000_protect_rollups.sql`). If the policies or read
+grants are missing, these routes return 503. Named direct reports remain
+disabled pending the access decision. BE-4 supplies pricing.
 
 Synthetic organization response:
 
@@ -147,8 +177,7 @@ Managers see their reports as of each day, admins everyone. Rules come from
   (docs/tickets.md, Practice findings). Until then the route answers 503,
   because every count would be a zero that means "not evaluated".
 - Nothing writes `antipattern_finding` yet. That job comes with the catalog.
-- Enable reads after the BE-2 policies are available by applying
-  [`db/enable-practice-health-reads.sql`](../db/enable-practice-health-reads.sql).
+- Findings are read under the same access rule as the other rollups.
 
 ### Skill adoption
 
@@ -158,8 +187,7 @@ installed. Historical invocation counts include people who uninstalled.
 A partial inventory can add evidence of an install. Only an explicitly
 complete snapshot for the same scope clears a prior install.
 
-Enable reads after the BE-2 policies are available by applying
-[`db/enable-skill-adoption-reads.sql`](../db/enable-skill-adoption-reads.sql).
+The same migration protects the skill facts and grants the API read access.
 The per-skill inventory and completeness fields must be passed through
 by the collector and ingest contract before use with live data.
 
@@ -195,3 +223,26 @@ Synthetic skill response after one engineer uninstalled:
 ```
 
 TODO(BE-2, BE-4): add request and response examples for each route as it lands.
+
+### Fleet health
+
+`GET /v1/fleet/health?from=&to=` is for platform admins. Anyone else gets 403.
+With no range it covers the last seven UTC days, today included. It returns
+`api.FleetHealth`.
+
+- The fleet is every device with at least one row in `ingest_batch` whose
+  owner has not left. A device no engineer is mapped to is counted in
+  `devices.unassigned` and never listed, because a list row needs an owner.
+- `devices.silent` and `silentDevices` are devices with no upload for more
+  than 24 hours. `devices.quiet` and `quietDevices` are the ones past 72
+  hours. Both lists are sorted by owner name.
+- `agentVersions` comes from each device's latest upload, newest version first.
+- `uploads` and `rejections` are counted from `ingest_batch` and
+  `ingest_rejection` over the range. `dataThrough` is the last finished UTC
+  day with an upload.
+- `harnesses` counts devices per harness from events in the range. The
+  collector's own events are left out.
+- `bufferEvictions` sums `buffer.evicted` over the `daemon_heartbeat` events
+  in the range. It is `null` when no heartbeat arrived.
+- `credentialsExpiring` counts devices whose newest unrevoked credential has
+  expired or expires within 7 days.

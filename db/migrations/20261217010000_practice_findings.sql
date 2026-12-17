@@ -28,8 +28,8 @@ create table app.antipattern_finding (
 create index antipattern_finding_engineer_idx on app.antipattern_finding (engineer_id, day);
 
 -- The catalog names no one, so the API reads it directly. Findings are per
--- engineer: the API reads them only through db/enable-practice-health-reads.sql,
--- which adds the same row-level policy as the other per-engineer rollups.
+-- engineer: the API reads them under the BE-2 access rule, like the other
+-- rollups (20261217000000_protect_rollups.sql).
 revoke all on app.practice_rule, app.antipattern_finding from fwcoach_app;
 grant select on app.practice_rule to fwcoach_app, fwcoach_rollup;
 grant select, insert, delete on app.antipattern_finding to fwcoach_rollup;
@@ -37,6 +37,8 @@ alter table app.antipattern_finding enable row level security;
 alter table app.antipattern_finding force row level security;
 create policy rollup_worker on app.antipattern_finding
   to fwcoach_rollup using (true) with check (true);
+select app.protect('app.antipattern_finding', 'engineer_id', 'day');
+grant select on app.antipattern_finding to fwcoach_app;
 
 -- migrate:down
 drop table app.antipattern_finding;

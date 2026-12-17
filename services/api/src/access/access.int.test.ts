@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { Role, type Principal } from '../auth/principal.js';
 import { createPool, withCaller } from '../db.js';
+import { sqlAccessPolicy } from './policy.js';
 
 /**
  * The access rule from docs/data-model.md, as a table of cases. Seeds a
@@ -264,7 +265,107 @@ describe('access control', () => {
     });
   });
 
-  it.todo('BE-2: AccessPolicy.canViewEngineer agrees with app.reports_to on every case');
-  it.todo('BE-2: AccessPolicy.recordView writes access_log in the same transaction');
-  it.todo('BE-2: manager role is derived from manager_edge, never from X-Dev-Roles');
+  describe.runIf(ready)('AccessPolicy (BE-2)', () => {
+    const owner = new pg.Client({ connectionString: ownerUrl });
+    const pool = createPool(appUrl ?? '');
+    let rows: OrgRows;
+    const admin = { engineerId: 'acx-admin', roles: [Role.Engineer, Role.PlatformAdmin] };
+    const logged = async (subject: string) => {
+      const result = await owner.query<{ viewer_id: string; route: string }>(
+        'select viewer_id, route from app.access_log where subject_id = $1',
+        [subject],
+      );
+      return result.rows;
+    };
+
+    beforeAll(async () => {
+      await owner.connect();
+      rows = await seedOrg(owner, ORG);
+    });
+    afterAll(async () => {
+      await unseedOrg(owner, rows);
+      await owner.end();
+      await pool.end();
+    });
+
+    it.each(SUBTREE_CASES)('canViewEngineer: $name', async (c) => {
+      const allowed = await withCaller(pool, principal(c.viewer), (client) =>
+        sqlAccessPolicy.canViewEngineer(client, principal(c.viewer), c.subject, new Date(c.asOf)),
+      );
+      expect(allowed).toBe(c.reportsTo);
+    });
+
+    it('canViewEngineer allows yourself and a platform admin', async () => {
+      const day = new Date(AFTER);
+      const self = principal('acx-a1');
+      expect(
+        await withCaller(pool, self, (c) =>
+          sqlAccessPolicy.canViewEngineer(c, self, 'acx-a1', day),
+        ),
+      ).toBe(true);
+      expect(
+        await withCaller(pool, admin, (c) =>
+          sqlAccessPolicy.canViewEngineer(c, admin, 'acx-a1', day),
+        ),
+      ).toBe(true);
+    });
+
+    it('recordView commits with the transaction and rolls back with it', async () => {
+      const viewer = principal('acx-ma');
+      await withCaller(pool, viewer, (client) =>
+        sqlAccessPolicy.recordView(client, viewer, 'acx-commit', '/v1/engineers/{engineerId}'),
+      );
+      expect(await logged('acx-commit')).toEqual([
+        { viewer_id: 'acx-ma', route: '/v1/engineers/{engineerId}' },
+      ]);
+
+      await expect(
+        withCaller(pool, viewer, async (client) => {
+          await sqlAccessPolicy.recordView(
+            client,
+            viewer,
+            'acx-rollback',
+            '/v1/engineers/{engineerId}',
+          );
+          throw new Error('the read failed');
+        }),
+      ).rejects.toThrow('the read failed');
+      expect(await logged('acx-rollback')).toEqual([]);
+    });
+
+    it('cannot record a view as someone else', async () => {
+      const viewer = principal('acx-ma');
+      await expect(
+        withCaller(pool, viewer, (client) =>
+          sqlAccessPolicy.recordView(
+            client,
+            principal('acx-mb'),
+            'acx-a1',
+            '/v1/engineers/{engineerId}',
+          ),
+        ),
+      ).rejects.toThrow(/row-level security/);
+    });
+
+    it('lets only a platform admin read access_log', async () => {
+      const count = (who: Principal) =>
+        withCaller(pool, who, async (client) => {
+          const result = await client.query(
+            "select from app.access_log where subject_id = 'acx-commit'",
+          );
+          return result.rowCount;
+        });
+      expect(await count(principal('acx-ma'))).toBe(0);
+      expect(await count(admin)).toBe(1);
+    });
+
+    it('keeps access_log append-only for the service user', async () => {
+      await expect(
+        withCaller(pool, admin, (client) => client.query('delete from app.access_log')),
+      ).rejects.toThrow(/permission denied/);
+      await expect(
+        withCaller(pool, admin, (client) => client.query("update app.access_log set route = 'x'")),
+      ).rejects.toThrow(/permission denied/);
+    });
+  });
 });

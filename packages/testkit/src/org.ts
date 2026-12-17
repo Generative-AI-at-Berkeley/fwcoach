@@ -100,6 +100,30 @@ export function generateOrg(options: SyntheticOrgOptions): SyntheticPerson[] {
   return people;
 }
 
+/**
+ * The org as a roster CSV, in the columns services/api's CSV directory source
+ * reads. For feeding the directory-sync job the way an operator would.
+ */
+export function rosterCsv(people: readonly SyntheticPerson[]): string {
+  const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
+  const lines = people.map((p) =>
+    [
+      p.employeeId,
+      p.ssoSubject ?? '',
+      p.workEmail,
+      p.displayName,
+      p.departmentId,
+      p.managerId ?? '',
+      p.effectiveFrom.toISOString().slice(0, 10),
+    ]
+      .map(quote)
+      .join(','),
+  );
+  const header =
+    'employee_id,sso_subject,work_email,display_name,department_id,manager_id,effective_from';
+  return `${[header, ...lines].join('\n')}\n`;
+}
+
 function departmentId(seed: number, n: number): string {
   return `syn-${String(seed)}-dept-${String(n)}`;
 }

@@ -211,6 +211,13 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
       );
     }
     await insertEvents(db.owner, events);
+    // One sourced credit rate, so Kiro's 5 credits are priced and the
+    // token-total-only rows stay unpriced.
+    await db.owner.query(
+      `insert into app.price_book (kind, key, token_class, unit_price_usd, unit, source, effective_from)
+       values ($1, $2, null, 0.04, $3, 'synthetic price list', $4)`,
+      [api.PriceKind.Credit, Harness.Kiro, api.PriceUnit.PerCredit, daysAgo(30)],
+    );
     await rollupDay(db.worker, before);
     await rollupDay(db.worker, after);
     pool = createPool(db.appUrl);
@@ -248,7 +255,11 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
       expect.objectContaining({ managerId: m2, engineers: 2, activeEngineers: 2, sessions: 2 }),
     ]);
     expect(body.teams.reduce((n, team) => n + team.sessions, 0)).toBe(body.total.sessions);
-    expect(body.total.cost).toEqual({ costUsd: null, costCoverage: 0 });
+    // Only c's Kiro credits have a price: 5 credits at $0.04.
+    expect(body.total.cost.costUsd).toBe(0.2);
+    expect(body.total.cost.costCoverage).toBeGreaterThan(0);
+    expect(body.total.cost.costCoverage).toBeLessThan(1);
+    expect(body.total.cost).not.toHaveProperty('explain');
   });
 
   it('a manager sees their own team as it was each day and nobody sideways or above', async () => {
@@ -289,6 +300,45 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
     );
     expect(platform.engineers).toBe(2);
     expect(platform.harnesses.map((row) => row.harness)).toEqual([claude, Harness.Cursor]);
+  });
+
+  it('explains every cost total with ?explain=true, and the lines add up to it', async () => {
+    // What each line priced, without the price row's id and dates.
+    const lines = (cost: api.Cost) =>
+      (cost.explain ?? []).map((line) => [
+        line.price.kind,
+        line.price.key,
+        line.price.unitPriceUsd,
+        line.quantity,
+        line.costUsd,
+      ]);
+    const kiroLine = [api.PriceKind.Credit, Harness.Kiro, '0.04', '5', '0.2'];
+
+    const org = api.OrgOverview.parse(
+      (await get(`/v1/org/ou-eng/overview?${range}&explain=true`, lead, true)).json(),
+    );
+    expect(org.cost.costUsd).toBe(0.2);
+    expect(lines(org.cost)).toEqual([kiroLine]);
+    for (const harness of org.harnesses) {
+      const kiro = harness.harness === Harness.Kiro;
+      expect(harness.cost.explain, harness.harness).toBeDefined();
+      expect(lines(harness.cost), harness.harness).toEqual(kiro ? [kiroLine] : []);
+      expect(harness.cost.costUsd).toBe(kiro ? 0.2 : null);
+    }
+    expect(org.harnesses.find((h) => h.harness === Harness.Kiro)?.cost.costCoverage).toBe(1);
+
+    const leader = api.LeaderRollup.parse(
+      (await get(`/v1/leaders/${lead}/rollup?${range}&depth=1&explain=true`, lead)).json(),
+    );
+    expect(lines(leader.total.cost)).toEqual([kiroLine]);
+    expect(leader.teams.map((team) => [team.managerId, lines(team.cost)])).toEqual([
+      [m1, []],
+      [m2, [kiroLine]],
+    ]);
+
+    const bad = await get(`/v1/org/ou-eng/overview?${range}&explain=maybe`, lead, true);
+    expect(bad.statusCode).toBe(400);
+    parseProblem(bad);
   });
 
   it('org overview shows a manager only the days an engineer reported to them', async () => {

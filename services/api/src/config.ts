@@ -41,6 +41,27 @@ export const DbTimeouts = z.object({
 });
 export type DbTimeouts = z.infer<typeof DbTimeouts>;
 
+/**
+ * The corporate identity provider. All four are required when
+ * API_AUTH_MODE=oidc, so a half-configured deploy fails at startup.
+ */
+export const OidcConfig = z.object({
+  /** Must equal the token's `iss` exactly. */
+  issuer: z.url(),
+  /** This API's identifier at the IdP. Must be in the token's `aud`. */
+  audience: z.string().min(1),
+  /** Where the IdP publishes its signing keys. */
+  jwksUrl: z.url({ protocol: /^https?$/ }),
+  /** Members of this IdP group are platform admins. */
+  adminGroup: z.string().min(1),
+  /** The claim that lists the caller's groups. */
+  groupsClaim: z.string().min(1).default('groups'),
+});
+export type OidcConfig = z.infer<typeof OidcConfig>;
+
+const OIDC_VARIABLES =
+  'API_OIDC_ISSUER, API_OIDC_AUDIENCE, API_OIDC_JWKS_URL and API_OIDC_ADMIN_GROUP';
+
 export const ApiConfig = z
   .object({
     databaseUrl: z.string().startsWith('postgres'),
@@ -51,6 +72,8 @@ export const ApiConfig = z
     nodeEnv: z.string().default('production'),
     /** Opt-in for header auth outside development and test, for the compose demo. Never honoured in production. */
     allowHeaderAuth: z.stringbool().default(false),
+    /** Unset in local mode. Checked below for oidc. */
+    oidc: OidcConfig.optional(),
     /**
      * /metrics has its own listener. Localhost by default so it is never on
      * the public port or interface. Compose sets 0.0.0.0 and does not publish
@@ -71,7 +94,16 @@ export const ApiConfig = z
   // opt-in outside production. An unknown or misspelled NODE_ENV does not
   // count as safe.
   .superRefine((c, ctx) => {
-    if (c.authMode !== AuthMode.Local) return;
+    if (c.authMode === AuthMode.Oidc) {
+      if (c.oidc === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['oidc'],
+          message: `API_AUTH_MODE=oidc needs ${OIDC_VARIABLES}.`,
+        });
+      }
+      return;
+    }
     if (c.nodeEnv === 'production') {
       ctx.addIssue({
         code: 'custom',
@@ -97,6 +129,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     authMode: env['API_AUTH_MODE'],
     nodeEnv: env['NODE_ENV'],
     allowHeaderAuth: env['API_ALLOW_HEADER_AUTH'],
+    oidc: oidcEnv(env),
     metricsHost: env['API_METRICS_HOST'],
     metricsPort: env['API_METRICS_PORT'],
     jobMetricsDir: env['JOB_METRICS_DIR'],
@@ -125,8 +158,20 @@ function readDbTimeouts(env: NodeJS.ProcessEnv) {
   };
 }
 
-export function loadJobConfig(rollup: boolean, env: NodeJS.ProcessEnv = process.env) {
-  const key = rollup ? 'ROLLUP_DATABASE_URL' : 'APP_DATABASE_URL';
+/**
+ * The variable holding the login a job connects with. Jobs that write tables
+ * the API may only read get their own login, so the API's never can.
+ */
+export const JobDatabase = {
+  App: 'APP_DATABASE_URL',
+  /** A member of fwcoach_rollup. */
+  Rollup: 'ROLLUP_DATABASE_URL',
+  /** May write engineer, org_unit and manager_edge. */
+  Directory: 'DIRECTORY_DATABASE_URL',
+} as const;
+export type JobDatabase = (typeof JobDatabase)[keyof typeof JobDatabase];
+
+export function loadJobConfig(key: JobDatabase, env: NodeJS.ProcessEnv = process.env) {
   const databaseUrl = z.string().startsWith('postgres').safeParse(env[key]);
   if (!databaseUrl.success) throw new Error(`Set ${key} to the database login for this job.`);
   return {
@@ -134,4 +179,16 @@ export function loadJobConfig(rollup: boolean, env: NodeJS.ProcessEnv = process.
     db: DbTimeouts.parse(readDbTimeouts(env)),
     jobMetricsDir: z.string().min(1).optional().parse(env['JOB_METRICS_DIR']),
   };
+}
+
+/** Undefined when no API_OIDC_* variable is set, so local mode needs none of them. */
+function oidcEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> | undefined {
+  const oidc = {
+    issuer: env['API_OIDC_ISSUER'],
+    audience: env['API_OIDC_AUDIENCE'],
+    jwksUrl: env['API_OIDC_JWKS_URL'],
+    adminGroup: env['API_OIDC_ADMIN_GROUP'],
+    groupsClaim: env['API_OIDC_GROUPS_CLAIM'],
+  };
+  return Object.values(oidc).every((value) => value === undefined) ? undefined : oidc;
 }

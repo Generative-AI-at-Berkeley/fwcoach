@@ -18,6 +18,8 @@ coverage/
 *.xlsx
 *.vscdb
 roster*.csv
+# Hand-written and synthetic: the roster loader's test fixture.
+!services/api/src/directory/fixtures/roster.synthetic.csv
 
 # Database backups (scripts/db/backup.sh). They hold every row.
 *.dump
