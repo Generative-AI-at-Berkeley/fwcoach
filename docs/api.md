@@ -199,3 +199,26 @@ Synthetic skill response after one engineer uninstalled:
 ```
 
 TODO(BE-2, BE-4): add request and response examples for each route as it lands.
+
+### Fleet health
+
+`GET /v1/fleet/health?from=&to=` is for platform admins. Anyone else gets 403.
+With no range it covers the last seven UTC days, today included. It returns
+`api.FleetHealth`.
+
+- The fleet is every device with at least one row in `ingest_batch` whose
+  owner has not left. A device no engineer is mapped to is counted in
+  `devices.unassigned` and never listed, because a list row needs an owner.
+- `devices.silent` and `silentDevices` are devices with no upload for more
+  than 24 hours. `devices.quiet` and `quietDevices` are the ones past 72
+  hours. Both lists are sorted by owner name.
+- `agentVersions` comes from each device's latest upload, newest version first.
+- `uploads` and `rejections` are counted from `ingest_batch` and
+  `ingest_rejection` over the range. `dataThrough` is the last finished UTC
+  day with an upload.
+- `harnesses` counts devices per harness from events in the range. The
+  collector's own events are left out.
+- `bufferEvictions` sums `buffer.evicted` over the `daemon_heartbeat` events
+  in the range. It is `null` when no heartbeat arrived.
+- `credentialsExpiring` counts devices whose newest unrevoked credential has
+  expired or expires within 7 days.

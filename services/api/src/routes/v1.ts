@@ -6,6 +6,7 @@ import type { IdentityResolver, Principal } from '../auth/principal.js';
 import { resolvePrincipal } from '../auth/principal.js';
 import type { HttpLimits } from '../config.js';
 import { problem } from '../problem.js';
+import { registerFleetHealth } from './fleet-health.js';
 import { registerSkillAdoption } from './skill-adoption.js';
 import { registerUsageReports } from './usage-reports.js';
 
@@ -28,7 +29,6 @@ const routes = [
   { url: '/me/data', ticket: 'BE-2' },
   { url: '/engineers/:engineerId', ticket: 'BE-2' },
   { url: '/admin/access-log', ticket: 'BE-2' },
-  { url: '/fleet/health', ticket: 'BE-4' },
 ] as const;
 
 /**
@@ -69,5 +69,6 @@ export function v1(config: V1Options) {
     }
     registerUsageReports(app, config.pool);
     registerSkillAdoption(app, config.pool);
+    registerFleetHealth(app, config.pool);
   };
 }
