@@ -207,7 +207,11 @@ export class ClaudeSkillScanner implements SkillScanner {
         // Several cached versions: the most recently written one is in use.
         const current = versions.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0];
         const dir = join(current?.path ?? plugin.path, 'skills');
+        const before = out.length;
         await this.skillFolders(walk, dir, cache, SkillScope.Plugin, plugin.name, out);
+        if (current !== undefined) {
+          for (const skill of out.slice(before)) skill.version = current.name;
+        }
       }
     }
   }
@@ -448,7 +452,7 @@ async function enabledPlugins(walk: Walk, settingsFile: string): Promise<Set<str
 }
 
 /** The error's code (ENOENT, EACCES) or class name. Never its message, which can hold a path. */
-function errorCode(error: unknown): string {
+export function errorCode(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const value: unknown = error.code;
     if (typeof value === 'string') return value;
