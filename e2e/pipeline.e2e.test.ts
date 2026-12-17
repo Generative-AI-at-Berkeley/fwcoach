@@ -189,8 +189,8 @@ function freshEvents(count: number): TelemetryEvent[] {
   }));
 }
 
-// Until AG-1's runner, BE-1's blocks register a device of their own, as a
-// collector does on first run.
+// BE-1's blocks send hand-built batches, so they register a device of their
+// own, as a collector does on first run.
 async function registeredUpload(): Promise<(body: OtlpLogsRequest) => Promise<Response>> {
   const credential = await registerDevice();
   return (body) =>
