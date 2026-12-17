@@ -18,6 +18,7 @@
     "lint:migrations": "bash scripts/lint_migrations.sh",
     "lint:unused": "knip",
     "gen:openapi": "tsx --conditions=@fwcoach/source scripts/gen-openapi.ts",
+    "gen:contracts-schema": "tsx --conditions=@fwcoach/source scripts/gen-contracts-schema.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run --project unit --project dashboard",
