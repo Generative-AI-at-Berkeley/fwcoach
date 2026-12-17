@@ -125,8 +125,8 @@ export interface DeviceUpload {
  * HttpUploader with the device's token, as the daemon does. Throws if the
  * policy drops an event or a device's buffer does not drain.
  *
- * `traffic.oversized` is not sent. It is BE-1's check, and sending it here
- * would put its event_rejected replacement in every ticket's run.
+ * `traffic.oversized` is not sent here. replayOversized sends it on its own,
+ * so its event_rejected replacement stays out of the day's counts.
  */
 export async function replayDay(traffic: DayTraffic): Promise<DeviceUpload[]> {
   const uploads: DeviceUpload[] = [];
@@ -211,6 +211,31 @@ export async function replayShown(device: DeviceTraffic): Promise<ShownUpload> {
     );
   });
   return { deviceId, dryRun: printed, shown, uploaded, outcomes };
+}
+
+/** What the collector sent for an event too big to upload. */
+export interface OversizedUpload {
+  deviceId: string;
+  /** The event ingest answered 413 for, even alone. */
+  oversizedId: string;
+  /** IDs of the events ingest accepted. */
+  uploaded: string[];
+  outcomes: UploadOutcome[];
+}
+
+/**
+ * Buffers `traffic.oversized`, an event over ingest's body limit even alone,
+ * and flushes it as the daemon does. It goes straight into the buffer: its
+ * padding is in `ext`, which the content policy would strip, and the check is
+ * what the uploader does with an event that is still too big after policy.
+ */
+export async function replayOversized(device: DeviceTraffic): Promise<OversizedUpload> {
+  const [oversized] = device.events;
+  if (oversized === undefined) throw new Error('generateDay returned no oversized event.');
+  const { outcomes, uploaded, deviceId } = await replayDevice(device, (deps) =>
+    deps.buffer.append([oversized]),
+  );
+  return { deviceId, oversizedId: oversized.event_id, uploaded, outcomes };
 }
 
 /** An adapter that hands over `observations` on every pass. */
