@@ -83,6 +83,16 @@ Data reads go through `withCaller` in `src/db.ts`.
   `costUsd` is `null` when nothing could be priced.
 - Any route that returns a cost accepts `?explain=true`, which adds the
   `price_book` rows used and the usage each one priced. Line items sum to the total.
+  Each cost then carries `explain`, a list of `api.CostLine` sorted by price
+  id: the price row, the `quantity` it priced and the `costUsd` that came to.
+  Both are exact decimal strings, and the lines' `costUsd` add up exactly to
+  the total's `costUsd`. A price row used by two harnesses is one line in a
+  total across harnesses.
+- Coverage on a cost is the request-weighted share of usage that had a
+  price (ADR 0005). A row the rollup job has not priced yet counts as
+  unpriced. Costs come from the rollup rows as last priced, so changing a
+  price changes these totals once the rollup job has run, and raw events are
+  never touched.
 - Every total carries its coverage: how much of the underlying data was
   actually measured, so a gap never reads as zero.
 - No endpoint returns people ordered by volume. Distributions, not rankings.

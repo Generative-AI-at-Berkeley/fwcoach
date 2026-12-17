@@ -1,3 +1,5 @@
+import { api } from '@fwcoach/contracts';
+
 /**
  * Turns usage into cost without hiding where the number came from (ADR 0005).
  *
@@ -12,23 +14,14 @@
  * Money and quantities are decimal strings here, the way Postgres returns
  * `numeric`, so nothing passes through a float before it is stored.
  */
-export const TokenClass = {
-  Input: 'input',
-  Output: 'output',
-  CacheRead: 'cache_read',
-  CacheWrite: 'cache_write',
-} as const;
-export type TokenClass = (typeof TokenClass)[keyof typeof TokenClass];
-
-export const PriceKind = { Token: 'token', Credit: 'credit', Gpu: 'gpu' } as const;
-export type PriceKind = (typeof PriceKind)[keyof typeof PriceKind];
-
-export const PriceUnit = {
-  Per1mTokens: 'per_1m_tokens',
-  PerCredit: 'per_credit',
-  PerGpuHour: 'per_gpu_hour',
-} as const;
-export type PriceUnit = (typeof PriceUnit)[keyof typeof PriceUnit];
+// The kinds a price row has are part of the API contract (`?explain=true`
+// returns price rows), so they are defined there once.
+export const TokenClass = api.TokenClass;
+export type TokenClass = api.TokenClass;
+export const PriceKind = api.PriceKind;
+export type PriceKind = api.PriceKind;
+export const PriceUnit = api.PriceUnit;
+export type PriceUnit = api.PriceUnit;
 
 /** Why a slice of usage has no cost. */
 export const UnpricedReason = {

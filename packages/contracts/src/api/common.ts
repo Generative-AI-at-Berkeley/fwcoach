@@ -18,11 +18,65 @@ export const Coverage = z.number().min(0).max(1);
  */
 export const Measured = z.number().nonnegative().nullable();
 
-/** Every cost carries its coverage. `costUsd` is null when nothing could be priced. */
+/** What a `price_book` row prices (ADR 0005). */
+export const PriceKind = { Token: 'token', Credit: 'credit', Gpu: 'gpu' } as const;
+export type PriceKind = (typeof PriceKind)[keyof typeof PriceKind];
+
+export const PriceUnit = {
+  Per1mTokens: 'per_1m_tokens',
+  PerCredit: 'per_credit',
+  PerGpuHour: 'per_gpu_hour',
+} as const;
+export type PriceUnit = (typeof PriceUnit)[keyof typeof PriceUnit];
+
+export const TokenClass = {
+  Input: 'input',
+  Output: 'output',
+  CacheRead: 'cache_read',
+  CacheWrite: 'cache_write',
+} as const;
+export type TokenClass = (typeof TokenClass)[keyof typeof TokenClass];
+
+/** An exact decimal, as Postgres prints `numeric`. Money in a line item never passes through a float. */
+export const DecimalString = z.string().regex(/^\d+(\.\d+)?$/);
+
+/**
+ * One line of `?explain=true`: a `price_book` row and the usage it priced
+ * in the cost total it sits under. The lines' `costUsd` add up exactly to
+ * that total; the total's `costUsd` is the same sum as a JSON number.
+ */
+export const CostLine = z.strictObject({
+  price: z.strictObject({
+    id: z.string(),
+    kind: z.enum([PriceKind.Token, PriceKind.Credit, PriceKind.Gpu]),
+    /** A model ID for token, a provider for credit, a deployment for gpu. */
+    key: z.string(),
+    tokenClass: z
+      .enum([TokenClass.Input, TokenClass.Output, TokenClass.CacheRead, TokenClass.CacheWrite])
+      .nullable(),
+    unit: z.enum([PriceUnit.Per1mTokens, PriceUnit.PerCredit, PriceUnit.PerGpuHour]),
+    unitPriceUsd: DecimalString,
+    source: z.string(),
+    effectiveFrom: Day,
+    effectiveTo: Day.nullable(),
+  }),
+  /** Tokens, credits or GPU seconds, in the unit the price is quoted for. */
+  quantity: DecimalString,
+  costUsd: DecimalString,
+});
+export type CostLine = z.infer<typeof CostLine>;
+
+/**
+ * Every cost carries its coverage. `costUsd` is null when nothing could be
+ * priced. `explain` is present only when the request asked for
+ * `?explain=true`, sorted by price id.
+ */
 export const Cost = z.strictObject({
   costUsd: z.number().nonnegative().nullable(),
   costCoverage: Coverage,
+  explain: z.array(CostLine).optional(),
 });
+export type Cost = z.infer<typeof Cost>;
 
 /**
  * How a per-person metric is spread across a group. Routes return this
