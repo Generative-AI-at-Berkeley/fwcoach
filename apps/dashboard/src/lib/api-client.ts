@@ -9,6 +9,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The problem `type`, for the few problems a view handles on its own. */
+    readonly problemType?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -24,8 +26,8 @@ export function parseError(body: string, status: number, path: string): ApiError
   try {
     const problem = api.Problem.safeParse(JSON.parse(body));
     if (problem.success) {
-      const { detail, requestId } = problem.data;
-      return new ApiError(requestId ? `${detail} Request ID ${requestId}.` : detail, status);
+      const { detail, requestId, type } = problem.data;
+      return new ApiError(requestId ? `${detail} Request ID ${requestId}.` : detail, status, type);
     }
   } catch {
     // Not JSON. Fall through to a generic sentence.
@@ -74,8 +76,12 @@ export const apiClient = {
   session: () => request('/session', Session),
   skillAdoption: (range: DayRange) =>
     request(`/v1/skills/adoption${query({ ...range })}`, api.SkillAdoption),
+  /** With the price lines behind the total, which the view shows under it. */
   orgOverview: (orgUnitId: string, range: DayRange) =>
-    request(`/v1/org/${id(orgUnitId)}/overview${query({ ...range })}`, api.OrgOverview),
+    request(
+      `/v1/org/${id(orgUnitId)}/overview${query({ ...range, explain: 'true' })}`,
+      api.OrgOverview,
+    ),
   leaderRollup: (managerId: string, depth: number, range: DayRange) =>
     request(`/v1/leaders/${id(managerId)}/rollup${query({ depth, ...range })}`, api.LeaderRollup),
   engineer: (engineerId: string, range: DayRange) =>

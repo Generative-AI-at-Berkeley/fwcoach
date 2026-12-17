@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { seedOrg, unseedOrg, type OrgRows, type SyntheticPerson } from '@fwcoach/testkit';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -22,6 +24,9 @@ const ownerUrl = process.env['DATABASE_URL'];
 const appUrl = process.env['APP_DATABASE_URL'];
 
 const REORG = new Date('2026-06-01');
+// access_log is append-only, so each run records against its own subject and
+// a second run on the same database sees only its own row.
+const COMMITTED = `acx-commit-${randomUUID()}`;
 const BEFORE = '2026-03-01';
 const AFTER = '2026-09-01';
 
@@ -313,9 +318,9 @@ describe('access control', () => {
     it('recordView commits with the transaction and rolls back with it', async () => {
       const viewer = principal('acx-ma');
       await withCaller(pool, viewer, (client) =>
-        sqlAccessPolicy.recordView(client, viewer, 'acx-commit', '/v1/engineers/{engineerId}'),
+        sqlAccessPolicy.recordView(client, viewer, COMMITTED, '/v1/engineers/{engineerId}'),
       );
-      expect(await logged('acx-commit')).toEqual([
+      expect(await logged(COMMITTED)).toEqual([
         { viewer_id: 'acx-ma', route: '/v1/engineers/{engineerId}' },
       ]);
 
@@ -350,9 +355,9 @@ describe('access control', () => {
     it('lets only a platform admin read access_log', async () => {
       const count = (who: Principal) =>
         withCaller(pool, who, async (client) => {
-          const result = await client.query(
-            "select from app.access_log where subject_id = 'acx-commit'",
-          );
+          const result = await client.query('select from app.access_log where subject_id = $1', [
+            COMMITTED,
+          ]);
           return result.rowCount;
         });
       expect(await count(principal('acx-ma'))).toBe(0);

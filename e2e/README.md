@@ -53,3 +53,11 @@ A new page fails the coverage check until it gets a row in `dashboard/smoke.spec
 response the page fetched through the proxy and expects those numbers on
 screen, then nulls fields in that response and expects "Not measured" or
 "Not priced". A new number on a view gets a line there.
+
+The same checks run against the real API. Start the stack with `pnpm demo`,
+which puts its dashboard in api mode, then point the checks at it. The smoke
+test is left out, because it visits IDs from the mock org.
+
+```sh
+DASHBOARD_URL=http://localhost:3000 pnpm test:dashboard
+```

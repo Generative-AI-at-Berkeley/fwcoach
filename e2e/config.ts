@@ -21,6 +21,12 @@ export const E2eConfig = z.object({
    * runs on its memory store, and the Postgres checks are skipped.
    */
   appDatabaseUrl: z.string().startsWith('postgres').optional(),
+  /**
+   * A dashboard already running in api mode against the stack, such as the
+   * one `pnpm demo` starts. Set, the view checks run against it instead of
+   * booting the build in mock mode.
+   */
+  dashboardUrl: z.url().optional(),
 });
 export type E2eConfig = z.infer<typeof E2eConfig>;
 
@@ -30,10 +36,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): E2eConfig {
     apiUrl: env['API_URL'],
     databaseUrl: env['DATABASE_URL'],
     appDatabaseUrl: env['APP_DATABASE_URL'],
+    dashboardUrl: env['DASHBOARD_URL'],
   });
   if (!parsed.success) {
     throw new Error(
-      `Invalid e2e config. Check INGEST_URL, API_URL, DATABASE_URL and APP_DATABASE_URL.\n${z.prettifyError(parsed.error)}`,
+      `Invalid e2e config. Check INGEST_URL, API_URL, DATABASE_URL, APP_DATABASE_URL and DASHBOARD_URL.\n${z.prettifyError(parsed.error)}`,
     );
   }
   return parsed.data;

@@ -5,6 +5,8 @@ import { Tag } from '@freshworks/dew-components';
 import { ServerMode } from '@/config/enums';
 import { useSession } from '@/hooks/use-session';
 
+import styles from './session-note.module.css';
+
 /** Says which data you are looking at, so sample numbers are never mistaken for real ones. */
 export function SessionNote() {
   const session = useSession();
@@ -14,7 +16,10 @@ export function SessionNote() {
       <Tag variant="yellow">Sample data</Tag>
     </span>
   ) : (
-    <span title="Development identity from DASHBOARD_DEV_ENGINEER. Replaced by sign-in later.">
+    <span
+      className={styles.identity}
+      title="Development identity from DASHBOARD_DEV_ENGINEER. Replaced by sign-in later."
+    >
       <Tag variant="gray">{`Signed in as ${session.data.engineerId}`}</Tag>
     </span>
   );

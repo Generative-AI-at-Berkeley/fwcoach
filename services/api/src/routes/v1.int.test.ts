@@ -124,11 +124,8 @@ describe.runIf(url)('query API contract', () => {
     });
   });
 
-  // The live checks above pass on a 501. These need seeded rows, and each
-  // owner fills theirs in when the route lands.
-  it.todo('BE-2: /v1/me/data returns the caller and the raw rows behind their numbers');
-  it.todo('BE-2: /v1/engineers/{id} parses as api.EngineerDetail for a seeded engineer');
-  it.todo('BE-2: /v1/admin/access-log lists the view the previous test made, for an admin');
+  // BE-2's routes are checked against seeded rows in identity-routes.int.test.ts,
+  // and as every kind of caller in authz-matrix.int.test.ts.
   // BE-3's routes are checked on a seeded org in reports.int.test.ts.
   it.todo('BE-4: every cost total parses as api.Cost, with and without ?explain=true');
 });

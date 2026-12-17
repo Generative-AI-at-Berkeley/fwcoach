@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { problem, Problem } from './common.js';
+import { problem, Problem, ProblemType, typedProblem } from './common.js';
 
 describe('problem', () => {
   it('builds an RFC 9457 body that the Problem schema accepts', () => {
@@ -31,5 +31,19 @@ describe('problem', () => {
       status: 403,
       detail: 'No access.',
     });
+  });
+});
+
+describe('typedProblem', () => {
+  it('names its type and a title for the type, not the status', () => {
+    const body = typedProblem(ProblemType.RuleCatalogMissing, 503, 'No rules.', 'req-1');
+    expect(body).toEqual({
+      type: ProblemType.RuleCatalogMissing,
+      title: 'No practice rules installed',
+      status: 503,
+      detail: 'No rules.',
+      requestId: 'req-1',
+    });
+    expect(Problem.parse(body)).toEqual(body);
   });
 });

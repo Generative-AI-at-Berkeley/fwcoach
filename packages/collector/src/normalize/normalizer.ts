@@ -71,6 +71,7 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
     }),
     ...(obs.credits && { credits: obs.credits }),
     ...(obs.edit && { edit: obs.edit }),
+    ...(obs.skills && { skills: obs.skills }),
   };
 
   // Parse rather than cast: an adapter bug should fail here, on the machine,

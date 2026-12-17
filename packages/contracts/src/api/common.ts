@@ -144,3 +144,28 @@ export function problem(status: number, detail: string, requestId?: string): Pro
     ? { type: 'about:blank', title, status, detail }
     : { type: 'about:blank', title, status, detail, requestId };
 }
+
+/**
+ * Problems a client branches on, so it never has to match `detail` text.
+ * Every other problem is `about:blank`.
+ */
+export const ProblemType = {
+  /** `/v1/practice/health` has no rules to evaluate (docs/tickets.md, Practice findings). */
+  RuleCatalogMissing: 'urn:fwcoach:problem:rule-catalog-missing',
+} as const;
+export type ProblemType = (typeof ProblemType)[keyof typeof ProblemType];
+
+// RFC 9457 3.1.3: with a type of its own, the title names the type, not the status.
+const PROBLEM_TYPE_TITLES: Readonly<Record<ProblemType, string>> = {
+  [ProblemType.RuleCatalogMissing]: 'No practice rules installed',
+};
+
+/** `problem()` for one of the `ProblemType`s. */
+export function typedProblem(
+  type: ProblemType,
+  status: number,
+  detail: string,
+  requestId?: string,
+): Problem {
+  return { ...problem(status, detail, requestId), type, title: PROBLEM_TYPE_TITLES[type] };
+}

@@ -2,11 +2,20 @@ import { api } from '@fwcoach/contracts';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 
 /** `requestId` matches the X-Request-ID header and the log line, so a reported error can be found. */
-export function problem(reply: FastifyReply, status: number, detail: string) {
+export function problem(
+  reply: FastifyReply,
+  status: number,
+  detail: string,
+  type?: api.ProblemType,
+) {
   return reply
     .status(status)
     .type(api.PROBLEM_CONTENT_TYPE)
-    .send(api.problem(status, detail, reply.request.id));
+    .send(
+      type === undefined
+        ? api.problem(status, detail, reply.request.id)
+        : api.typedProblem(type, status, detail, reply.request.id),
+    );
 }
 
 /**

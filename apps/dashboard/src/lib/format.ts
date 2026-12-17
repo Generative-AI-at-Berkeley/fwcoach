@@ -31,6 +31,27 @@ export function formatUsd(value: number | null): string {
   return value === null ? NOT_PRICED : usd.format(value);
 }
 
+const cents = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+/**
+ * One `?explain=true` line, an exact decimal string, to the cent for display
+ * only. A priced amount under a cent reads "<$0.01", never "$0.00".
+ */
+export function formatUsdCents(decimal: string): string {
+  const value = Number(decimal);
+  return value > 0 && value < 0.005 ? '<$0.01' : cents.format(value);
+}
+
+/** A price book rate as written, without trailing zeros: "3.000000" reads "$3". */
+export function formatUnitPrice(decimal: string): string {
+  return `$${decimal.includes('.') ? decimal.replace(/\.?0+$/, '') : decimal}`;
+}
+
 /** "82% of usage priced". Shown next to every cost so a partial total is never read as the whole. */
 export function formatCoverage(coverage: number, what: string): string {
   return `${percent.format(coverage)} of ${what}`;

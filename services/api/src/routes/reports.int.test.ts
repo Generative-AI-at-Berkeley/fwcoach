@@ -404,7 +404,10 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
   it('practice health answers 503 while the rule catalog is empty', async () => {
     const res = await get(`/v1/practice/health?${range}`, lead, true);
     expect(res.statusCode).toBe(503);
-    expect(parseProblem(res).detail).toContain('No practice rules');
+    const body = parseProblem(res);
+    expect(body.detail).toContain('No practice rules');
+    // The dashboard branches on the type, never on the sentence.
+    expect(body.type).toBe(api.ProblemType.RuleCatalogMissing);
   });
 
   describe('practice health', () => {

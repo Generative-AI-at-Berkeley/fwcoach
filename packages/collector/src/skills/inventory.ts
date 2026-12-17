@@ -1,8 +1,7 @@
-import type { Harness } from '@fwcoach/contracts';
+import type { Harness, SkillScope } from '@fwcoach/contracts';
 
-/** Where a skill is installed. */
-export const SkillScope = { User: 'user', Workspace: 'workspace', Plugin: 'plugin' } as const;
-export type SkillScope = (typeof SkillScope)[keyof typeof SkillScope];
+/** Where a skill is installed. One definition, in contracts, because it goes on the wire. */
+export { SkillScope } from '@fwcoach/contracts';
 
 /**
  * One skill installed on this machine (spec 6.4, P0). The same shape feeds

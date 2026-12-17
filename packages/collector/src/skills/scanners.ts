@@ -414,6 +414,7 @@ export function frontMatter(text: string): FrontMatter {
 }
 
 async function enabledPlugins(walk: Walk, settingsFile: string): Promise<Set<string>> {
+  let failed: string;
   try {
     // One handle for the check and the read, so the file cannot change in between.
     const handle = await open(settingsFile, 'r');
@@ -436,10 +437,14 @@ async function enabledPlugins(walk: Walk, settingsFile: string): Promise<Set<str
     );
   } catch (error) {
     // No settings file means no plugins are enabled. Anything else (bad JSON,
-    // no permission) hides plugin skills, so it is worth a warning.
-    if (errorCode(error) !== 'ENOENT') walk.warn(`unreadable settings (${errorCode(error)})`);
-    return new Set();
+    // no permission) is warned and fails the scan, so the inventory sends
+    // nothing rather than a snapshot that silently drops every plugin skill.
+    if (errorCode(error) === 'ENOENT') return new Set();
+    failed = errorCode(error);
   }
+  // Thrown outside the catch and without a cause, so the JSON error never travels with it.
+  walk.warn(`unreadable settings (${failed})`);
+  throw new Error(`Claude settings.json unreadable (${failed}).`);
 }
 
 /** The error's code (ENOENT, EACCES) or class name. Never its message, which can hold a path. */
