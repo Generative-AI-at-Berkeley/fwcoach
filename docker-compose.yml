@@ -25,7 +25,7 @@ services:
       retries: 30
 
   migrate:
-    image: ghcr.io/amacneil/dbmate:2.38
+    image: ghcr.io/amacneil/dbmate:2.39
     command: --wait --no-dump-schema up
     environment:
       DBMATE_MIGRATIONS_DIR: /db/migrations
@@ -135,7 +135,7 @@ services:
   # host: Prometheus scrapes it over the compose network.
   prometheus:
     profiles: [observability]
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     volumes:
       - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./ops/alerts.yml:/etc/prometheus/alerts.yml:ro
