@@ -29,12 +29,12 @@ erDiagram
 
 ## Identity and org
 
-| Table          | Key columns                                                                                                                                        | Notes                                                                                                                                                                                                                                                                                                                                                                                                          |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `engineer`     | `employee_id` PK, `sso_subject`, `work_email`, `display_name`, `department_id`, `l2_consent_until`, `agent_version`, `last_seen_at`, `departed_at` | `sso_subject` maps OIDC `sub`. A directory export may lack it or a department ID. If so, `work_email` is the join key and a cost-center-like grouping stands in for department until confirmed.                                                                                                                                                                                                                |
-| `org_unit`     | `id` PK, `parent_id`, `name`, `type`                                                                                                               | Department tree.                                                                                                                                                                                                                                                                                                                                                                                               |
-| `manager_edge` | `engineer_id`, `manager_id`, `valid_from`, `valid_to` (null = current)                                                                             | Effective-dated. A reorg closes rows and opens new ones, never updates history. Exclusion constraint: no overlapping ranges per engineer. Leader rollups use a recursive CTE as of a date.                                                                                                                                                                                                                     |
-| `device`       | `device_id` PK, `engineer_id`, `registration_sha256`, `first_seen_at`, `last_seen_at`                                                              | One row per enrolled laptop, created by the device flow. `registration_sha256` (unique, 32 bytes, nullable) is the hash of the Jamf registration credential, so registering again finds the same device. The only source of an event's `engineer_id`. `engineer_id` is nullable until directory data maps the device; BE-2 adds its foreign key. Indexed by `engineer_id` and `last_seen_at` for fleet health. |
+| Table          | Key columns                                                                                                        | Notes                                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `engineer`     | `employee_id` PK, `sso_subject` (unique), `work_email` (unique), `display_name`, `department_id` FK, `departed_at` | `sso_subject` maps OIDC `sub`. A directory export may lack it or a department ID. If so, `work_email` is the join key and a cost-center-like grouping stands in for department until confirmed.                                                                                                                                                                                                                |
+| `org_unit`     | `id` PK, `parent_id`, `name`                                                                                       | Department tree.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `manager_edge` | `engineer_id` + `valid_from` PK, `manager_id`, `valid_to` (null = current, exclusive)                              | Effective-dated, in UTC days. A reorg closes rows and opens new ones, never updates history. Exclusion constraint `manager_edge_one_manager_per_day`: no overlapping ranges per engineer. Indexed by `manager_id` for walking down.                                                                                                                                                                            |
+| `device`       | `device_id` PK, `engineer_id`, `registration_sha256`, `first_seen_at`, `last_seen_at`                              | One row per enrolled laptop, created by the device flow. `registration_sha256` (unique, 32 bytes, nullable) is the hash of the Jamf registration credential, so registering again finds the same device. The only source of an event's `engineer_id`. `engineer_id` is nullable until directory data maps the device; BE-2 adds its foreign key. Indexed by `engineer_id` and `last_seen_at` for fleet health. |
 
 ## Ingestion
 
@@ -171,9 +171,9 @@ detail and uses the same date-scoped access policy.
 
 ## Audit
 
-| Table        | Notes                                                                                                                                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `access_log` | `viewer_id`, `subject_id`, `route`, `viewed_at`. Written in the same transaction as every individual-detail read. Readable by platform admins only. Not subject to the 13-month purge without a separate decision. |
+| Table        | Notes                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `access_log` | `id` PK, `viewer_id`, `subject_id`, `route`, `viewed_at`. Written in the same transaction as every individual-detail read. Append-only. Row-level security lets platform admins read it and lets a caller insert only rows where `viewer_id` is themselves. No foreign keys, so a row outlives a departed engineer. Not subject to the 13-month purge without a separate decision. |
 
 ### Rejection reasons today
 
@@ -193,17 +193,48 @@ response. Nothing writes `ingest_rejection` yet (BE-1).
 ## Access control in the database
 
 Row-level security on every table with per-engineer rows. The API sets
-`app.engineer_id` per transaction with `set local`. Policies allow a row when
-it belongs to the caller, to someone in the caller's subtree as of the row's
-date, or when the caller is a platform admin. The API role does not own the
-tables, so RLS applies to it.
+`app.engineer_id` and `app.roles` per transaction with `set local`
+(`withCaller`). A row is visible when it belongs to the caller, to someone in
+the caller's subtree as of the row's date, or when the caller is a platform
+admin. The API role does not own the tables, so RLS applies to it.
 
-The rule lives in one SQL function, `app.reports_to(viewer, subject, as_of)`,
-used by both the RLS policies and `AccessPolicy`. Tables opt in through a
-helper, `app.protect(table, engineer_column, date_column)`, which enables and
-forces RLS and attaches the standard policy. BE-2 ships both first. Every
-other ticket calls `app.protect()` on its per-engineer tables instead of
-writing its own policy.
+The rule is SQL, written once in
+`db/migrations/20261214030100_access_rule.sql`:
+
+| Function                                           | What it answers                                                                                                                                                       |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.reports_to(viewer, subject, as_of)`           | Is `viewer` strictly above `subject` in `manager_edge` on that day. A recursive walk up the chain. A cycle in bad data ends, it does not loop.                        |
+| `app.can_view(viewer, roles, subject, as_of)`      | The whole rule: self, or `platform_admin` in `roles`, or `reports_to`. An empty or null viewer is always refused. RLS policies and `AccessPolicy` both call this.     |
+| `app.protect(table, engineer_column, date_column)` | Enables and forces RLS on a table and adds the `individual_read` policy, which calls `app.can_view` with the row's engineer and date. Only migrations may execute it. |
+
+Every ticket with a per-engineer table calls `app.protect()` in the
+migration that creates it, instead of writing its own policy:
+
+```sql
+select app.protect('app.request_rollup_daily', 'engineer_id', 'day');
+```
+
+- The date column is a `date` or a `timestamptz` (read as a UTC day). Leave
+  it out for a table with no date, and the rule uses today.
+- The policy covers `select` only. With RLS on, a command with no policy is
+  refused, so a role that writes the table needs its own insert policy,
+  added on purpose in that table's migration.
+- A query with no caller set sees no rows.
+- `manager` in `app.roles` grants nothing. Only `manager_edge` does.
+
+`org_unit`, `engineer` and `manager_edge` are read-only for `fwcoach_app`,
+because they decide who sees whom. The directory sync writes them as a
+separate role.
+
+`app.event` and `app.device` are not under `app.protect()` yet. The ingest
+writer and the rollup job read and write them as `fwcoach_app` with no caller
+set, so they need their own policies first. Until then only the route check
+guards reads of those two tables.
+
+A differential test
+(`services/api/src/access/reference-model.int.test.ts`) builds 500 random
+org trees with reorgs and checks the SQL against a small TypeScript model of
+the rule for every viewer, subject and day.
 
 ### Cost on rollup rows
 
@@ -240,9 +271,8 @@ delete or truncate, so even the owner or a superuser gets an error instead of
 quietly rewriting history. Dropping a partition still works, which is how
 retention removes old data.
 
-`ingest_rejection` and `retention_run` are append-only (BE-1).
-TODO(BE-2): call `app.append_only()` on `access_log` in the migration that
-creates it. If a purge of one of these is ever decided, its migration
+`ingest_rejection` and `retention_run` (BE-1) and `access_log` (BE-2) are
+append-only. If a purge of one of these is ever decided, its migration
 drops the `append_only` trigger first, which makes the change visible in
 review.
 
