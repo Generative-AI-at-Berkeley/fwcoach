@@ -29,6 +29,13 @@ export { formatMessages, recordSent, SentLog } from './sent-log.js';
 export { normalize, NormalizeError, type NormalizeContext } from './normalize/normalizer.js';
 export { applyPolicy, ContentLevel, type KnownCatalog } from './policy/content-level.js';
 export type { CatalogEntry, CatalogProvider } from './skills/catalog.js';
+export {
+  CatalogHostError,
+  DirectorySource,
+  HttpSource,
+  MarketplaceCatalog,
+  updatesAvailable,
+} from './skills/catalog.js';
 export type { InstalledSkill, SkillScanner } from './skills/inventory.js';
 export { defaultScanners, scanAll } from './skills/scanners.js';
 export { InventoryAdapter } from './skills/snapshot.js';

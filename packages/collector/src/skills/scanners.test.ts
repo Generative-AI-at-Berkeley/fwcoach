@@ -147,6 +147,11 @@ describe('ClaudeSkillScanner', () => {
     }
   });
 
+  it('records the cached version folder as the plugin skill version', async () => {
+    const skills = await new ClaudeSkillScanner({ home }).scan([]);
+    expect(skills.find((s) => s.id === 'acme-plugin:lint')).toMatchObject({ version: '1.2.0' });
+  });
+
   it('lists only enabled plugins from the cache, never the marketplace catalogue', async () => {
     const skills = await new ClaudeSkillScanner({ home }).scan([]);
     const plugins = skills.filter((s) => s.scope === SkillScope.Plugin);
