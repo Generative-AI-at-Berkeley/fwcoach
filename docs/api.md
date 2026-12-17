@@ -107,11 +107,10 @@ and a distribution of session starts. Use
 for the same range across the requested leader's subtree. The depth controls
 which management levels appear in the team breakdown.
 
-After BE-2 installs its access helpers, apply
-[`db/enable-usage-report-reads.sql`](../db/enable-usage-report-reads.sql)
-with the database migration role. Until the policies and read grants are
-available, these routes return 503. Named direct reports remain disabled
-pending the access decision. BE-4 supplies pricing.
+The API reads the rollups under `app.protect()`
+(`db/migrations/20261217000000_protect_rollups.sql`). If the policies or read
+grants are missing, these routes return 503. Named direct reports remain
+disabled pending the access decision. BE-4 supplies pricing.
 
 Synthetic organization response:
 
@@ -172,8 +171,7 @@ installed. Historical invocation counts include people who uninstalled.
 A partial inventory can add evidence of an install. Only an explicitly
 complete snapshot for the same scope clears a prior install.
 
-Enable reads after the BE-2 policies are available by applying
-[`db/enable-skill-adoption-reads.sql`](../db/enable-skill-adoption-reads.sql).
+The same migration protects the skill facts and grants the API read access.
 The per-skill inventory and completeness fields must be passed through
 by the collector and ingest contract before use with live data.
 
