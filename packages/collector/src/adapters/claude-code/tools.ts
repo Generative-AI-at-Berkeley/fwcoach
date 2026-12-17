@@ -2,7 +2,8 @@ import { EventType } from '@fwcoach/contracts';
 
 import type { Observation } from '../types.js';
 import { type AgentLookup, type Base, isObject, type Json, type Pending, str } from './record.js';
-import { AGENT_TOOLS, ArtifactKind, FailureType, InvocationSource, SKILL_TOOL } from './values.js';
+import { ArtifactKind, InvocationSource } from '../invocation.js';
+import { AGENT_TOOLS, FailureType, SKILL_TOOL } from './values.js';
 
 // An interrupted session never sends some results. Bound what we carry.
 // Pending calls are also cleared at each process exit (parser.ts).

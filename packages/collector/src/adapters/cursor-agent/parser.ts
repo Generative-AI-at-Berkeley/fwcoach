@@ -1,6 +1,7 @@
 import { EventType } from '@fwcoach/contracts';
 
-import { ArtifactKind, InvocationSource, UNKNOWN } from '../cursor/values.js';
+import { UNKNOWN } from '../cursor/values.js';
+import { ArtifactKind, InvocationSource } from '../invocation.js';
 import type { Observation } from '../types.js';
 
 /**
