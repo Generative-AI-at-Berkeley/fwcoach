@@ -1,14 +1,17 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
+import { ClaudeCodeAdapter, normalize } from '@fwcoach/collector';
 import {
   DEVICE_REGISTER_PATH,
   DeviceRegistration,
   decodeBatch,
   encodeBatch,
+  EventType,
   Harness,
   OTLP_LOGS_PATH,
   REQUEST_ID_HEADER,
@@ -111,6 +114,35 @@ async function uploadAndRollUp(pool: pg.Pool, totals: number[]) {
   }
 }
 
+const CLAUDE_CODE_FIXTURES = join(
+  import.meta.dirname,
+  '..',
+  'packages',
+  'collector',
+  'fixtures',
+  'claude-code',
+);
+// Every case folder, like quality.test.ts, so a new case is uploaded too.
+const claudeCodeCases = readdirSync(CLAUDE_CODE_FIXTURES, { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .map((d) => d.name);
+
+/** Runs the Claude Code adapter over one synthetic fixture, as the daemon would. */
+async function claudeCodeEvents(caseName: string): Promise<TelemetryEvent[]> {
+  const root = join(CLAUDE_CODE_FIXTURES, caseName, 'claude');
+  const { observations } = await new ClaudeCodeAdapter({ root }).collect({
+    since: undefined,
+    signal: new AbortController().signal,
+  });
+  const ctx = {
+    harness: Harness.ClaudeCode,
+    harnessVersion: null,
+    agentVersion: '0.1.0',
+    deviceId: 'dev_E2E_AG2',
+  };
+  return observations.map((o) => normalize(o, ctx));
+}
+
 /**
  * The spec 7.7 acceptance run, automated. Assumes the compose stack is up:
  * `docker compose up -d --wait`. AG-1 owns the runner and the synthetic day
@@ -150,6 +182,11 @@ async function registeredUpload(): Promise<(body: OtlpLogsRequest) => Promise<Re
       headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
+}
+
+// AG-2's uploads, each from a device of its own, like BE-1's blocks.
+async function upload(events: TelemetryEvent[]): Promise<Response> {
+  return (await registeredUpload())(encodeBatch(events, { agentVersion: '0.1.0' }));
 }
 
 describe('end to end', () => {
@@ -241,7 +278,66 @@ describe('end to end', () => {
   });
 
   describe('harnesses', () => {
-    it.todo('AG-2: a Claude Code session with a subagent lands with the parent link set');
+    it('AG-2: a Claude Code session with a subagent lands with the parent link set', async () => {
+      const parent = '00000000-0000-4000-8000-0000000000c2';
+      const events = await claudeCodeEvents('subagent');
+      const sub = events.filter((e) => e.ext.fwcoach?.is_subagent === true);
+      expect(sub.length).toBeGreaterThan(0);
+      for (const event of sub) {
+        expect(event.session.session_id).toBe(parent);
+        expect(event.ext.fwcoach).toMatchObject({
+          parent_session_id: parent,
+          subagent_id: 'a0123456789abcdef',
+        });
+      }
+
+      const res = await upload(events);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({});
+    });
+
+    // ingest-mock runs the memory store in CI, so this needs a stack with
+    // Postgres behind it (/readyz says which store is live, see #41).
+    it.skipIf(!stored)('AG-2: subagent events are stored with the parent link', async () => {
+      const parent = '00000000-0000-4000-8000-0000000000c2';
+      const events = await claudeCodeEvents('subagent');
+      const sub = events.filter((e) => e.ext.fwcoach?.is_subagent === true);
+      // Uploading again is safe: ingestion de-duplicates on msg_id.
+      expect((await upload(events)).status).toBe(200);
+      const pool = new pg.Pool({ connectionString: dbUrl });
+      try {
+        const { rows } = await pool.query<{ session_id: string; payload: unknown }>(
+          'select session_id, payload from app.event where msg_id = any($1::uuid[])',
+          [sub.map((e) => e.event_id)],
+        );
+        expect(rows).toHaveLength(sub.length);
+        for (const row of rows) {
+          expect(row.session_id).toBe(parent);
+          expect(JSON.stringify(row.payload)).toContain(`"parent_session_id":"${parent}"`);
+        }
+      } finally {
+        await pool.end();
+      }
+    });
+
+    it('AG-2: every Claude Code fixture case passes ingest validation with nothing rejected', async () => {
+      expect(claudeCodeCases.length).toBeGreaterThan(0);
+      const events = (await Promise.all(claudeCodeCases.map(claudeCodeEvents))).flat();
+      expect(new Set(events.map((e) => e.event_type))).toEqual(
+        new Set([
+          EventType.SessionStart,
+          EventType.SessionEnd,
+          EventType.TokenUsage,
+          EventType.PostToolUse,
+          EventType.ToolFailed,
+          EventType.CommandInvoked,
+          EventType.AgentInvoked,
+        ]),
+      );
+      const res = await upload(events);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({});
+    });
     it.todo('AG-3: Cursor IDE and Cursor Agent sessions land as two separate harnesses');
     it.todo('AG-4: Kiro credits land as credits, with their source and spend time');
     it.todo('AG-4: an installed but never-invoked skill shows as installed with zero invocations');

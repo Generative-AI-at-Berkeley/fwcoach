@@ -1,0 +1,39 @@
+name: collector chaos
+
+# AG-1 acceptance criterion 1: 200 SIGKILLs during collect and flush, then
+# zero lost and zero duplicate events at the server. PRs run a 20-kill version
+# in the unit tests. Each run picks a new seed and prints it; pass it back in
+# through workflow_dispatch to replay the same kill schedule.
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed to replay. Empty picks a new one.
+        required: false
+  schedule:
+    # Every night, 05:00 UTC.
+    - cron: '0 5 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chaos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  chaos:
+    name: collector chaos test (200 kills)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fwcoach/collector test:chaos --kills 200 ${SEED:+--seed "$SEED"}
+        env:
+          SEED: ${{ inputs.seed }}
