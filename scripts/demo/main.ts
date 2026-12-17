@@ -88,6 +88,41 @@ function connectionCut(error: unknown): boolean {
   return code === 'EPIPE' || code === 'ECONNRESET';
 }
 
+/**
+ * Gives each registered device its engineer, as directory data would. Nothing
+ * maps devices yet, and an event takes its engineer_id from its device at
+ * upload, so without this every event is unattributed and the rollups are
+ * empty. Events from an earlier run of the demo are attributed too, since a
+ * replay is de-duplicated and never re-inserted. Values reach psql as a
+ * variable, never as SQL text.
+ */
+function mapDevices(owners: ReadonlyMap<string, string>): boolean {
+  const map = JSON.stringify([...owners].map(([device, engineer]) => ({ device, engineer })));
+  const sql = `
+    with m as (select * from json_to_recordset(:'map'::json) as m(device text, engineer text))
+    update app.device d set engineer_id = m.engineer from m
+    where d.device_id = m.device and d.engineer_id is distinct from m.engineer;
+    update app.event e set engineer_id = d.engineer_id from app.device d
+    where e.device_id = d.device_id and e.engineer_id is null and d.engineer_id is not null;`;
+  return compose(
+    [
+      'exec',
+      '-T',
+      'postgres',
+      'psql',
+      '-U',
+      'fwcoach',
+      '-d',
+      'fwcoach',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-v',
+      `map=${map}`,
+    ],
+    { quiet: true, input: sql },
+  ).ok;
+}
+
 function psql(sql: string): string | null {
   const result = compose(
     ['exec', '-T', 'postgres', 'psql', '-U', 'fwcoach', '-d', 'fwcoach', '-Atc', sql],
@@ -98,6 +133,13 @@ function psql(sql: string): string | null {
 
 /** The compose Postgres owner, as docker-compose.yml gives it to the migrate service. Local dev default. */
 const COMPOSE_OWNER_URL = 'postgres://fwcoach:fwcoach@postgres:5432/fwcoach?sslmode=disable';
+
+/**
+ * The rollup job refuses the API's login. Locally it runs as the owner
+ * switched to fwcoach_rollup, as the e2e pipeline check does, so it gets
+ * that role's grants and nothing more.
+ */
+const COMPOSE_ROLLUP_URL = `${COMPOSE_OWNER_URL}&options=-c%20role%3Dfwcoach_rollup`;
 
 function yesterdayUtc(): string {
   return new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
@@ -194,7 +236,7 @@ async function replayTraffic(
   const base = `http://localhost:${config.ingestPort}`;
   // Register as the collector does on first run, then upload with the
   // credential that comes back.
-  const register = async (device: DeviceTraffic): Promise<string> => {
+  const register = async (device: DeviceTraffic): Promise<DeviceRegistration> => {
     const registration = await fetch(`${base}${DEVICE_REGISTER_PATH}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${device.token}`, 'content-type': 'application/json' },
@@ -205,13 +247,24 @@ async function replayTraffic(
         `ingest-mock answered ${registration.status} to a device registration. Check docker compose -p ${PROJECT} logs ingest-mock.`,
       );
     }
-    return DeviceRegistration.parse(await registration.json()).credential;
+    return DeviceRegistration.parse(await registration.json());
   };
+  const credentials = new Map<DeviceTraffic, string>();
+  const owners = new Map<string, string>();
+  for (const device of traffic.devices) {
+    const registered = await register(device);
+    credentials.set(device, registered.credential);
+    owners.set(registered.device_id, device.employeeId);
+  }
+  if (!mapDevices(owners)) {
+    fail(`Could not map devices to engineers. Check docker compose -p ${PROJECT} logs postgres.`);
+  }
   const post = async (device: DeviceTraffic) =>
     fetch(`${base}${OTLP_LOGS_PATH}`, {
       method: 'POST',
       headers: {
-        authorization: `Bearer ${await register(device)}`,
+        // The oversized event registers on its own, after the real uploads, as before.
+        authorization: `Bearer ${credentials.get(device) ?? (await register(device)).credential}`,
         'content-type': 'application/json',
       },
       body: JSON.stringify(encodeBatch(device.events, { agentVersion: AGENT_VERSION })),
@@ -253,9 +306,20 @@ async function replayTraffic(
 function runRollup(): void {
   step('Daily rollup job');
   const day = yesterdayUtc();
-  const result = compose(['exec', '-T', 'api', 'node', 'dist/jobs/cli.js', 'rollup', day], {
-    quiet: true,
-  });
+  const result = compose(
+    [
+      'exec',
+      '-T',
+      '-e',
+      `ROLLUP_DATABASE_URL=${COMPOSE_ROLLUP_URL}`,
+      'api',
+      'node',
+      'dist/jobs/cli.js',
+      'rollup',
+      day,
+    ],
+    { quiet: true },
+  );
   if (result.ok) {
     say(`   rolled up ${day}`);
     return;

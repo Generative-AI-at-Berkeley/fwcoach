@@ -70,7 +70,9 @@ Data reads go through `withCaller` in `src/db.ts`.
   ([observability.md](observability.md#request-ids)).
   `detail` says what broke and what to do. Build bodies with `api.problem()`
   from `packages/contracts`. Unknown routes are a 404 problem. A 5xx never
-  carries the underlying error message; that goes to the log.
+  carries the underlying error message; that goes to the log. A problem a
+  client must tell apart from others carries a `type` from `api.ProblemType`,
+  built with `api.typedProblem()`. Clients branch on `type`, never on `detail`.
 - Limits (all in `src/config.ts`, `API_*` variables): 64 KiB bodies, 30s to
   receive a request, and 600 requests per caller per minute under `/v1` (429
   with `Retry-After`). The rate limit counts in memory, per instance. Move it
@@ -174,8 +176,9 @@ Managers see their reports as of each day, admins everyone. Rules come from
 `app.antipattern_finding`.
 
 - The rule catalog is empty until the rules and their wording are decided
-  (docs/tickets.md, Practice findings). Until then the route answers 503,
-  because every count would be a zero that means "not evaluated".
+  (docs/tickets.md, Practice findings). Until then the route answers 503
+  with `type` `ProblemType.RuleCatalogMissing`, because every count would be
+  a zero that means "not evaluated".
 - Nothing writes `antipattern_finding` yet. That job comes with the catalog.
 - Findings are read under the same access rule as the other rollups.
 

@@ -110,6 +110,7 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
             reply,
             503,
             'No practice rules are installed, so nothing has been evaluated. Add the rule catalog to app.practice_rule.',
+            api.ProblemType.RuleCatalogMissing,
           );
         }
         const through = await dataThrough(client, range);

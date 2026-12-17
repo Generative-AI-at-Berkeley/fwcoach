@@ -20,7 +20,52 @@ import {
  * so screenshots and tests are stable.
  */
 
-export function orgOverview(orgUnitId: string, range: DayRange): api.OrgOverview | null {
+/** Token rates as `db/seeds/price_book.json` has them, per 1M tokens. */
+const MOCK_RATES = [
+  { id: '29', key: 'claude-opus-5', tokenClass: 'input', rate: 5 },
+  { id: '30', key: 'claude-opus-5', tokenClass: 'output', rate: 25 },
+  { id: '53', key: 'claude-sonnet-5', tokenClass: 'input', rate: 2 },
+  { id: '54', key: 'claude-sonnet-5', tokenClass: 'output', rate: 10 },
+] as const;
+
+/** `tokens * rate / 1M` as an exact decimal string, the way Postgres prints `numeric`. */
+function priced(tokens: number, rate: number): string {
+  const micros = tokens * rate;
+  return `${String(Math.floor(micros / 1e6))}.${String(micros % 1e6).padStart(6, '0')}`;
+}
+
+/** `?explain=true` lines for the given tokens per rate above, and the total they add up to. */
+function mockCost(tokens: readonly number[], coverage: number, explain: boolean): api.Cost {
+  const lines: api.CostLine[] = MOCK_RATES.flatMap((price, i) => {
+    const quantity = tokens[i] ?? 0;
+    if (quantity === 0) return [];
+    return [
+      {
+        price: {
+          id: price.id,
+          kind: 'token',
+          key: price.key,
+          tokenClass: price.tokenClass,
+          unit: 'per_1m_tokens',
+          unitPriceUsd: String(price.rate),
+          source: 'db/seeds/price_book.json',
+          effectiveFrom: '2026-11-01',
+          effectiveTo: null,
+        },
+        quantity: String(quantity),
+        costUsd: priced(quantity, price.rate),
+      },
+    ];
+  });
+  const costUsd = lines.reduce((sum, line) => sum + Number(line.costUsd), 0);
+  return { costUsd, costCoverage: coverage, ...(explain && { explain: lines }) };
+}
+
+export function orgOverview(
+  orgUnitId: string,
+  range: DayRange,
+  explain: boolean,
+): api.OrgOverview | null {
   if (!isOrgUnitId(orgUnitId)) return null;
   const engineers =
     orgUnitId === 'org-eng'
@@ -28,6 +73,9 @@ export function orgOverview(orgUnitId: string, range: DayRange): api.OrgOverview
       : PEOPLE.filter((p) => p.orgUnitId === orgUnitId).length;
   const scale = engineers / PEOPLE.length;
   const n = (value: number) => Math.round(value * scale);
+  // Claude Code on Opus, Cursor IDE on Sonnet: input and output tokens per rate in MOCK_RATES.
+  const claudeTokens = [n(160_000_000), n(22_000_000), 0, 0];
+  const cursorTokens = [0, 0, n(44_000_000), n(7_000_000)];
   return {
     orgUnit: { id: orgUnitId, name: ORG_UNITS[orgUnitId] },
     range,
@@ -42,7 +90,7 @@ export function orgOverview(orgUnitId: string, range: DayRange): api.OrgOverview
         tokens: n(182_000_000),
         tokenCoverage: 0.97,
         credits: null,
-        cost: { costUsd: n(2_140), costCoverage: 0.97 },
+        cost: mockCost(claudeTokens, 0.97, explain),
       },
       {
         harness: 'cursor',
@@ -51,7 +99,7 @@ export function orgOverview(orgUnitId: string, range: DayRange): api.OrgOverview
         tokens: n(51_000_000),
         tokenCoverage: 0.62,
         credits: null,
-        cost: { costUsd: n(530), costCoverage: 0.62 },
+        cost: mockCost(cursorTokens, 0.62, explain),
       },
       {
         harness: 'cursor-agent',
@@ -73,7 +121,11 @@ export function orgOverview(orgUnitId: string, range: DayRange): api.OrgOverview
         cost: { costUsd: null, costCoverage: 0 },
       },
     ],
-    cost: { costUsd: n(2_670), costCoverage: 0.71 },
+    cost: mockCost(
+      claudeTokens.map((tokens, i) => tokens + (cursorTokens[i] ?? 0)),
+      0.71,
+      explain,
+    ),
     sessionsPerEngineer: {
       p50: 104,
       p90: 188,

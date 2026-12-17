@@ -1,11 +1,17 @@
 import { api } from '@fwcoach/contracts';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
+import { loadConfig } from '../config.js';
+
 /**
- * One check per view from spec 7.6, in mock mode. Each reads the response the
- * page itself received through the proxy and expects those numbers on screen,
- * so a view cannot drift from the API for the same range. A second pass nulls
- * fields in that response and expects "Not measured" or "Not priced".
+ * One check per view from spec 7.6. Each reads the response the page itself
+ * received through the proxy and expects those numbers on screen, so a view
+ * cannot drift from the API for the same range. A second pass nulls fields in
+ * that response and expects "Not measured" or "Not priced".
+ *
+ * In mock mode by default. With DASHBOARD_URL set they run against the real
+ * API behind that dashboard, so checks branch on what the response holds,
+ * never on which mode they are in, except where they say so.
  *
  * The formatters are written out here on purpose. Importing the dashboard's
  * would only prove it agrees with itself.
@@ -18,6 +24,8 @@ const usd = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,
 });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 0 });
+
+const ON_STACK = loadConfig().dashboardUrl !== undefined;
 
 const NOT_MEASURED = 'Not measured';
 const NOT_PRICED = 'Not priced';
@@ -32,6 +40,16 @@ const HARNESS_LABEL: Record<string, string> = {
 const share = (part: number, whole: number) =>
   whole === 0 ? NOT_MEASURED : percent.format(part / whole);
 const cost = (value: number | null) => (value === null ? NOT_PRICED : usd.format(value));
+const cents = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const centsOf = (decimal: string) =>
+  Number(decimal) > 0 && Number(decimal) < 0.005 ? '<$0.01' : cents.format(Number(decimal));
+const band = (from: number, to: number) =>
+  from === to ? integer.format(from) : `${integer.format(from)} to ${integer.format(to)}`;
 
 interface Ranged {
   range: { to: string };
@@ -91,15 +109,34 @@ function row(page: Page, name: string): Locator {
   return page.getByRole('row').filter({ hasText: name });
 }
 
+/** leader-view.tsx shows teams eight to a page, in name order. */
+const TEAMS_PER_PAGE = 8;
+function firstPage<T extends { managerName: string }>(teams: readonly T[]): T[] {
+  return [...teams]
+    .sort((a, b) => a.managerName.localeCompare(b.managerName))
+    .slice(0, TEAMS_PER_PAGE);
+}
+
 const SKILLS = /^\/api\/v1\/skills\/adoption$/;
 const ORG = /^\/api\/v1\/org\/[^/]+\/overview$/;
 const LEADER = /^\/api\/v1\/leaders\/[^/]+\/rollup$/;
 const PRACTICE = /^\/api\/v1\/practice\/health$/;
 
+test('the dashboard is in the mode these checks expect', async ({ request }) => {
+  const session = (await (await request.get('/api/session')).json()) as { mode: string };
+  expect(session.mode).toBe(ON_STACK ? 'api' : 'mock');
+});
+
 test.describe('numbers match the API', () => {
   test('skill adoption', async ({ page }) => {
     const data = await open(page, '/skills', SKILLS, (body) => api.SkillAdoption.parse(body));
     const t = data.totals;
+    if (data.skills.length === 0) {
+      // Nothing installed is an empty state, not a row of zeros.
+      await expect(page.getByText('No shared skills yet')).toBeVisible();
+      await expect(kpi(page, 'Engineers using skills')).toHaveCount(0);
+      return;
+    }
 
     const using = kpi(page, 'Engineers using skills');
     await expect(using).toContainText(share(t.engineersUsingSkills, t.engineersInScope));
@@ -166,15 +203,28 @@ test.describe('numbers match the API', () => {
         await expect(line).toContainText(NOT_MEASURED);
       }
     }
-    // The mock org has tools with no token counts and no price. Neither may read as zero.
-    expect(data.harnesses.some((h) => h.tokens === null && h.credits === null)).toBe(true);
-    expect(data.harnesses.some((h) => h.cost.costUsd === null)).toBe(true);
+    if (!ON_STACK) {
+      // The mock org has tools with no token counts and no price. Neither may read as zero.
+      expect(data.harnesses.some((h) => h.tokens === null && h.credits === null)).toBe(true);
+      expect(data.harnesses.some((h) => h.cost.costUsd === null)).toBe(true);
+      // And priced usage, so the breakdown below has lines to check.
+      expect(data.cost.explain?.length).toBeGreaterThan(0);
+    }
     await expect(page.getByText('$0', { exact: true })).toHaveCount(0);
+
+    // The page asks for ?explain=true. Each price line is on screen; none when nothing is priced.
+    const lines = data.cost.explain ?? [];
+    const breakdown = page.locator('.fw-card').filter({ hasText: 'How the cost is priced' });
+    await expect(breakdown).toHaveCount(lines.length === 0 ? 0 : 1);
+    for (const line of lines) {
+      const priced = breakdown.getByRole('row').filter({ hasText: line.price.key });
+      await expect(priced.filter({ hasText: centsOf(line.costUsd) }).first()).toBeVisible();
+    }
 
     for (const bucket of data.sessionsPerEngineer.buckets) {
       await expect(
         page.getByTitle(
-          `${integer.format(bucket.engineers)} engineers had ${integer.format(bucket.from)} to ${integer.format(bucket.to)} sessions`,
+          `${integer.format(bucket.engineers)} engineers had ${band(bucket.from, bucket.to)} sessions`,
         ),
       ).toBeVisible();
     }
@@ -195,7 +245,7 @@ test.describe('numbers match the API', () => {
 
     const teams = page.locator('.fw-card').filter({ hasText: `Teams under ${data.manager.name}` });
     expect(data.teams.length).toBeGreaterThan(0);
-    for (const team of data.teams) {
+    for (const team of firstPage(data.teams)) {
       const line = teams.getByRole('row').filter({ hasText: team.managerName });
       await expect(line).toContainText(
         `${integer.format(team.activeEngineers)} of ${integer.format(team.engineers)}`,
@@ -206,7 +256,10 @@ test.describe('numbers match the API', () => {
     }
 
     // People and teams are listed by name, never by a usage metric (spec 8).
-    for (const title of [`Teams under ${data.manager.name}`, `Reporting to ${data.manager.name}`]) {
+    const cards = [`Teams under ${data.manager.name}`];
+    // The card for named reports shows only when the API sends some (#82 sends none).
+    if (data.directReports.length > 0) cards.push(`Reporting to ${data.manager.name}`);
+    for (const title of cards) {
       const card = page.locator('.fw-card').filter({ hasText: title });
       const names = await card.locator('tbody tr td:first-child').allInnerTexts();
       const shown = names.map((name) => name.split('\n').at(-1)?.trim() ?? '');
@@ -226,7 +279,7 @@ test.describe('numbers match the API', () => {
 
     expect(data.teams.length).toBeGreaterThan(first.teams.length);
     const teams = page.locator('.fw-card').filter({ hasText: `Teams under ${data.manager.name}` });
-    for (const team of data.teams) {
+    for (const team of firstPage(data.teams)) {
       await expect(teams.getByRole('row').filter({ hasText: team.managerName })).toContainText(
         integer.format(team.sessions),
       );
@@ -234,7 +287,25 @@ test.describe('numbers match the API', () => {
   });
 
   test('practice health', async ({ page }) => {
-    const data = await open(page, '/practice', PRACTICE, (body) => api.PracticeHealth.parse(body));
+    const answered = page.waitForResponse((response) =>
+      PRACTICE.test(new URL(response.url()).pathname),
+    );
+    const data = await open(page, '/practice', PRACTICE, (body) =>
+      api.PracticeHealth.parse(body),
+    ).catch(() => null);
+    if (data === null) {
+      // The API has no rule catalog yet and says so with a typed 503. The page
+      // says what is missing and shows no counts, so nothing reads as zero.
+      const response = await answered;
+      expect(response.status()).toBe(503);
+      expect(api.Problem.parse(await response.json()).type).toBe(
+        api.ProblemType.RuleCatalogMissing,
+      );
+      await expect(page.getByText('No practice rules yet')).toBeVisible();
+      await expect(page.getByText('The practice rule catalog has not been decided')).toBeVisible();
+      await expect(kpi(page, 'Engineers with findings')).toHaveCount(0);
+      return;
+    }
     const t = data.totals;
 
     const withFindings = kpi(page, 'Engineers with findings');
@@ -268,6 +339,7 @@ test.describe('numbers match the API', () => {
 
 test.describe('a null never reads as zero', () => {
   test('skill adoption', async ({ page }) => {
+    test.skip(ON_STACK, 'Needs skill rows, and the synthetic traffic installs no skills.');
     await rewrite(page, SKILLS, (body) => {
       const data = api.SkillAdoption.parse(body);
       data.totals.engineersInScope = 0;
@@ -311,6 +383,7 @@ test.describe('a null never reads as zero', () => {
   });
 
   test('practice health', async ({ page }) => {
+    test.skip(ON_STACK, 'The real route answers 503 until the rule catalog exists.');
     await rewrite(page, PRACTICE, (body) => {
       const data = api.PracticeHealth.parse(body);
       // Nobody ran a session, so a share of active engineers has no denominator.
@@ -338,4 +411,23 @@ test('a 403 from the API shows its sentence, not a blank page', async ({ page })
   );
   await page.goto('/engineers/e-111');
   await expect(page.getByText(detail)).toBeVisible();
+});
+
+test('practice health with no rule catalog says what is missing', async ({ page }) => {
+  await page.route(
+    (url) => PRACTICE.test(url.pathname),
+    (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: api.PROBLEM_CONTENT_TYPE,
+        json: api.typedProblem(
+          api.ProblemType.RuleCatalogMissing,
+          503,
+          'No practice rules are installed, so nothing has been evaluated.',
+        ),
+      }),
+  );
+  await page.goto('/practice');
+  await expect(page.getByText('No practice rules yet')).toBeVisible();
+  await expect(kpi(page, 'Findings')).toHaveCount(0);
 });

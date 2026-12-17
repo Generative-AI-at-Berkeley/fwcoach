@@ -25,7 +25,7 @@ export function mockResponseFor(path: readonly string[], search: URLSearchParams
   if (resource === 'skills' && id === 'adoption' && path.length === 2)
     return found(skillAdoption(range));
   if (resource === 'org' && id && action === 'overview' && path.length === 3)
-    return found(orgOverview(id, range));
+    return found(orgOverview(id, range, search.get('explain') === 'true'));
   if (resource === 'leaders' && id && action === 'rollup' && path.length === 3) {
     const depth = Number(search.get('depth') ?? '1');
     if (!Number.isInteger(depth) || depth < 1)
