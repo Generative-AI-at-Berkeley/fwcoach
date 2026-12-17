@@ -19,8 +19,7 @@
   },
   // Ticket seams: interfaces that exist so a ticket has something to implement.
   // Drop each line when its ticket lands and something imports the file.
-  "ignore": [
-  ],
+  "ignore": [],
   // macOS system tools, not npm packages. The Claude Code perf test calls
   // purge to drop the page cache before a timed cold read.
   "ignoreBinaries": ["purge"],
