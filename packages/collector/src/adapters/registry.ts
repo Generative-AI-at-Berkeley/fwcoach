@@ -12,6 +12,6 @@ export function defaultAdapters(options: { logger?: Logger } = {}): HarnessAdapt
     new ClaudeCodeAdapter(options),
     new CursorAdapter(options),
     new CursorAgentAdapter(options),
-    new KiroAdapter(),
+    new KiroAdapter(options),
   ];
 }

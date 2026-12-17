@@ -6,7 +6,7 @@ import { EventType, Harness } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import type { Logger } from '../../logger.js';
-import { CHUNK_BYTES, fingerprint, readCompleteLines } from '../claude-code/lines.js';
+import { CHUNK_BYTES, fingerprint, readCompleteLines } from '../lines.js';
 import type {
   CollectContext,
   CollectResult,
