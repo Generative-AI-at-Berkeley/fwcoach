@@ -1,0 +1,6 @@
+/* On a phone the tag runs under the avatar. The profile menu still says who you are. */
+@media (max-width: 640px) {
+  .identity {
+    display: none;
+  }
+}
