@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { withCaller } from '../db.js';
 import { findPerson } from '../directory/people.js';
 import { DETAIL_RETENTION_MONTHS } from '../jobs/retention.js';
+import { costTotal } from '../pricing/cost-totals.js';
 import { problem } from '../problem.js';
 import {
   CURSOR_PROBLEM,
@@ -110,15 +111,16 @@ async function myData(
     harness: string;
     tokens: number | null;
     credits: number | null;
-    cost_usd: number | null;
-    cost_coverage: number;
+    cost_usd: string | null;
+    requests: number;
+    priced_requests: number;
   }>(
     `select harness,
             sum(tokens_total)::float8 as tokens,
             sum(credits)::float8 as credits,
-            sum(cost_usd)::float8 as cost_usd,
-            coalesce(sum(requests * coalesce(cost_coverage, 0))::float8
-              / nullif(sum(requests), 0), 0) as cost_coverage
+            sum(cost_usd)::text as cost_usd,
+            sum(requests)::float8 as requests,
+            sum(requests * coalesce(cost_coverage, 0))::float8 as priced_requests
        from app.request_rollup_daily
       where engineer_id = $1 and day >= $2::date and day < $3::date
         and harness = any($4::text[])
@@ -164,7 +166,17 @@ async function myData(
         sessions: row.sessions,
         tokens: rollup?.tokens ?? null,
         credits: rollup?.credits ?? null,
-        cost: { costUsd: rollup?.cost_usd ?? null, costCoverage: rollup?.cost_coverage ?? 0 },
+        cost: costTotal(
+          rollup === undefined
+            ? []
+            : [
+                {
+                  costUsd: rollup.cost_usd,
+                  requests: rollup.requests,
+                  pricedRequests: rollup.priced_requests,
+                },
+              ],
+        ),
       };
     }),
     events: page.map(({ key_at: _at, key_id: _id, ...event }) => event),
