@@ -260,9 +260,17 @@ function RulesTable({
   );
 }
 
-/** The API has no practice route until a backend ticket owns it (docs/tickets.md). */
+/** An API without the practice route at all. */
 function notServed(error: Error | null): boolean {
   return error instanceof ApiError && (error.status === 404 || error.status === 501);
+}
+
+/**
+ * The route is there but has no rules to evaluate, so every count would be a
+ * zero that means "not checked" (docs/tickets.md, Practice findings).
+ */
+function noRuleCatalog(error: Error | null): boolean {
+  return error instanceof ApiError && error.problemType === api.ProblemType.RuleCatalogMissing;
 }
 
 /**
@@ -278,6 +286,16 @@ export function PracticeView() {
         <EmptyState
           title="Practice findings are not available yet"
           description="The API does not serve /v1/practice/health yet. This page fills in once that route lands. Run without API_BASE_URL to see it on sample data."
+        />
+      </Page>
+    );
+  }
+  if (noRuleCatalog(current.error)) {
+    return (
+      <Page title="Practice health">
+        <EmptyState
+          title="No practice rules yet"
+          description="The practice rule catalog has not been decided, so no habit has been checked and there are no findings to show. This page fills in once the rules are installed in app.practice_rule and the findings job has run."
         />
       </Page>
     );
