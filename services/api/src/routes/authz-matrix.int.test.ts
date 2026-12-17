@@ -19,6 +19,7 @@ const ownerUrl = process.env['DATABASE_URL'];
 const appUrl = process.env['APP_DATABASE_URL'];
 
 const REORG = new Date('2026-06-01T00:00:00Z');
+const PRACTICE_RULE = 'amx-rule';
 /** A range that ends before the reorg. */
 const BEFORE_REORG = 'from=2026-03-01&to=2026-04-01';
 /** A range after the reorg. The rollup reports require one. */
@@ -166,6 +167,13 @@ const MATRIX: Row[] = [
     expect: { ...everyone(200), [Caller.Self]: 403, [Caller.Peer]: 403 },
   },
   {
+    name: 'practice health',
+    route: '/v1/practice/health',
+    path: `/v1/practice/health?${AFTER_REORG}`,
+    schema: api.PracticeHealth,
+    expect: { ...everyone(200), [Caller.Self]: 403, [Caller.Peer]: 403 },
+  },
+  {
     name: 'fleet health',
     route: '/v1/fleet/health',
     path: '/v1/fleet/health',
@@ -196,10 +204,18 @@ describe.runIf(ownerUrl && appUrl)('authorization matrix', () => {
   beforeAll(async () => {
     await owner.connect();
     rows = await seedOrg(owner, ORG);
+    // Practice health answers 503 to everyone while the catalog is empty.
+    await owner.query(
+      `insert into app.practice_rule (rule_id, name, description, guidance, severity)
+       values ($1, 'Matrix rule', 'A synthetic rule.', 'Nothing to do.', $2)
+       on conflict (rule_id) do nothing`,
+      [PRACTICE_RULE, api.FindingSeverity.Info],
+    );
     await app.ready();
   });
   afterAll(async () => {
     await app.close();
+    await owner.query('delete from app.practice_rule where rule_id = $1', [PRACTICE_RULE]);
     await unseedOrg(owner, rows);
     await owner.end();
     await pool.end();
