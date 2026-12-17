@@ -201,4 +201,3 @@ With no range it covers the last seven UTC days, today included. It returns
   in the range. It is `null` when no heartbeat arrived.
 - `credentialsExpiring` counts devices whose newest unrevoked credential has
   expired or expires within 7 days.
-- It returns 503 until the directory tables (`app.engineer`) are migrated in.

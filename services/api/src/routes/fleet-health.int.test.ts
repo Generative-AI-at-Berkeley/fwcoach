@@ -62,49 +62,7 @@ const devices = [
   { device: id('dev-5'), owner: null, name: null, silentHours: 30, version: null },
 ];
 
-// The directory tables (app.engineer) arrive with BE-2. Without them the
-// route answers 503 and nothing below can be seeded.
-async function directoryInstalled(): Promise<boolean> {
-  if (!adminUrl) return false;
-  const probe = new pg.Client({ connectionString: adminUrl });
-  await probe.connect();
-  try {
-    const { rows } = await probe.query<{ ready: boolean }>(
-      "select to_regclass('app.engineer') is not null as ready",
-    );
-    return rows[0]?.ready === true;
-  } finally {
-    await probe.end();
-  }
-}
-const directory = await directoryInstalled();
-
-describe.runIf(adminUrl && apiUrl && !directory)('fleet health without a directory', () => {
-  const pool = createPool(apiUrl ?? '');
-  const app = buildApp({ pool, authMode: 'local', logger: false });
-  beforeAll(() => app.ready());
-  afterAll(async () => {
-    await app.close();
-    await pool.end();
-  });
-
-  it('answers an admin with a 503 problem and a non-admin with 403', async () => {
-    const asAdmin = await app.inject({
-      url: '/v1/fleet/health',
-      headers: { 'x-dev-engineer': admin.engineerId, 'x-dev-roles': 'platform_admin' },
-    });
-    expect(asAdmin.statusCode).toBe(503);
-    parseProblem(asAdmin);
-    const asEngineer = await app.inject({
-      url: '/v1/fleet/health',
-      headers: { 'x-dev-engineer': admin.engineerId },
-    });
-    expect(asEngineer.statusCode).toBe(403);
-    parseProblem(asEngineer);
-  });
-});
-
-describe.runIf(adminUrl && apiUrl && directory)('fleet health', () => {
+describe.runIf(adminUrl && apiUrl)('fleet health', () => {
   const owner = new pg.Pool({ connectionString: adminUrl });
   const pool = createPool(apiUrl ?? '');
   const app = buildApp({ pool, authMode: 'local', logger: false });

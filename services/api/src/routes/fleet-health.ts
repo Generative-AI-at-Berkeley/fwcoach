@@ -214,21 +214,8 @@ export function registerFleetHealth(app: FastifyInstance, pool: pg.Pool) {
         ? defaultRange(asOf)
         : reportRange(query);
     if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range, or neither.');
-    return withCaller(
-      pool,
-      caller,
-      async (client) => {
-        // Owners come from the directory tables. Until those are migrated in,
-        // say so instead of failing on a missing table.
-        const { rows } = await client.query<{ ready: boolean }>(
-          "select to_regclass('app.engineer') is not null as ready",
-        );
-        if (rows[0]?.ready !== true) {
-          return problem(reply, 503, 'Directory tables are not installed. Run the migrations.');
-        }
-        return readFleetHealth(client, range, asOf);
-      },
-      { snapshot: true },
-    );
+    return withCaller(pool, caller, (client) => readFleetHealth(client, range, asOf), {
+      snapshot: true,
+    });
   });
 }
