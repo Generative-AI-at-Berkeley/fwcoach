@@ -21,6 +21,8 @@ const appUrl = process.env['APP_DATABASE_URL'];
 const REORG = new Date('2026-06-01T00:00:00Z');
 /** A range that ends before the reorg. */
 const BEFORE_REORG = 'from=2026-03-01&to=2026-04-01';
+/** A range after the reorg. The rollup reports require one. */
+const AFTER_REORG = 'from=2026-07-01&to=2026-08-01';
 
 const at = (
   employeeId: string,
@@ -73,8 +75,7 @@ interface Row {
   route: string;
   path: string;
   schema: z.ZodType;
-  /** Null for a route another ticket owns: its owner fills the row in when the route lands. */
-  expect: Record<Caller, number> | null;
+  expect: Record<Caller, number>;
 }
 
 const everyone = (status: number): Record<Caller, number> => ({
@@ -135,33 +136,41 @@ const MATRIX: Row[] = [
     schema: api.AccessLog,
     expect: { ...everyone(403), [Caller.Admin]: 200 },
   },
+  // The rollup reports open to anyone with someone in the scope reporting to
+  // them during the range. amx-ma keeps amx-a1 after the reorg, so the former
+  // manager of amx-a2 still manages in amx-dept.
   {
-    name: 'org overview (BE-3)',
+    name: 'org overview',
     route: '/v1/org/:orgUnitId/overview',
-    path: '/v1/org/amx-dept/overview',
+    path: `/v1/org/amx-dept/overview?${AFTER_REORG}`,
     schema: api.OrgOverview,
-    expect: null,
+    expect: { ...everyone(200), [Caller.Self]: 403, [Caller.Peer]: 403 },
   },
   {
-    name: 'leader rollup (BE-3)',
+    name: 'leader rollup of the current manager',
     route: '/v1/leaders/:managerId/rollup',
-    path: '/v1/leaders/amx-mb/rollup',
+    path: `/v1/leaders/amx-mb/rollup?${AFTER_REORG}`,
     schema: api.LeaderRollup,
-    expect: null,
+    expect: {
+      ...everyone(403),
+      [Caller.Manager]: 200,
+      [Caller.SkipLevel]: 200,
+      [Caller.Admin]: 200,
+    },
   },
   {
-    name: 'skill adoption (BE-3)',
+    name: 'skill adoption',
     route: '/v1/skills/adoption',
-    path: '/v1/skills/adoption',
+    path: `/v1/skills/adoption?${AFTER_REORG}`,
     schema: api.SkillAdoption,
-    expect: null,
+    expect: { ...everyone(200), [Caller.Self]: 403, [Caller.Peer]: 403 },
   },
   {
-    name: 'fleet health (BE-4)',
+    name: 'fleet health',
     route: '/v1/fleet/health',
     path: '/v1/fleet/health',
     schema: api.FleetHealth,
-    expect: null,
+    expect: { ...everyone(403), [Caller.Admin]: 200 },
   },
 ];
 
@@ -170,8 +179,7 @@ const CASES = MATRIX.flatMap((row) =>
     row,
     caller,
     title: `${row.name} as ${caller}`,
-    // Whoever owns the route, nobody gets in without an identity.
-    status: row.expect?.[caller] ?? (caller === Caller.Anonymous ? 401 : null),
+    status: row.expect[caller],
   })),
 );
 
@@ -201,13 +209,10 @@ describe.runIf(ownerUrl && appUrl)('authorization matrix', () => {
     expect([...registered].sort()).toEqual([...new Set(MATRIX.map((row) => row.route))].sort());
   });
 
-  it.each(CASES.filter((c) => c.status !== null))(
-    '$title: $status',
-    async ({ row, caller, status }) => {
-      const res = await app.inject({ url: row.path, headers: HEADERS[caller] });
-      expect(res.statusCode).toBe(status);
-      // A 2xx must be the contract, anything else a problem body.
-      parseAny(row.schema, res, row.path);
-    },
-  );
+  it.each(CASES)('$title: $status', async ({ row, caller, status }) => {
+    const res = await app.inject({ url: row.path, headers: HEADERS[caller] });
+    expect(res.statusCode).toBe(status);
+    // A 2xx must be the contract, anything else a problem body.
+    parseAny(row.schema, res, row.path);
+  });
 });

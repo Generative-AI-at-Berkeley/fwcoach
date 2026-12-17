@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { withCaller } from '../db.js';
 import { findPerson } from '../directory/people.js';
+import { DETAIL_RETENTION_MONTHS } from '../jobs/retention.js';
 import { problem } from '../problem.js';
 import {
   CURSOR_PROBLEM,
@@ -15,10 +16,9 @@ import {
   RANGE_PROBLEM,
   type DayRange,
 } from './query.js';
+import { dataThrough } from './report-scope.js';
 
 const PAGE_SIZE = 100;
-/** ADR 0006. */
-const RETENTION_MONTHS = 13;
 /** `event.harness` is free text so ingest never fails on a new one. The contract only names these. */
 const KNOWN_HARNESSES = HarnessSchema.options;
 
@@ -104,6 +104,29 @@ async function myData(
     scope,
   );
 
+  // The same rollup rows managers see summed, read under row-level security.
+  // A sum over rows that all lack a value stays null: not measured, not zero.
+  const rollups = await client.query<{
+    harness: string;
+    tokens: number | null;
+    credits: number | null;
+    cost_usd: number | null;
+    cost_coverage: number;
+  }>(
+    `select harness,
+            sum(tokens_total)::float8 as tokens,
+            sum(credits)::float8 as credits,
+            sum(cost_usd)::float8 as cost_usd,
+            coalesce(sum(requests * coalesce(cost_coverage, 0))::float8
+              / nullif(sum(requests), 0), 0) as cost_coverage
+       from app.request_rollup_daily
+      where engineer_id = $1 and day >= $2::date and day < $3::date
+        and harness = any($4::text[])
+      group by harness`,
+    scope,
+  );
+  const totals = new Map(rollups.rows.map((row) => [row.harness, row]));
+
   const total = await client.query<{ n: number }>(
     `select count(*)::int as n from app.event where ${inRange}`,
     scope,
@@ -131,25 +154,25 @@ async function myData(
   return {
     engineer,
     range,
-    // Rollup freshness. Null until the daily rollup (BE-3) records it.
-    dataThrough: null,
+    dataThrough: await dataThrough(client, range),
     devices: devices.rows,
-    harnesses: harnesses.rows.map((row) => ({
-      harness: row.harness,
-      activeDays: row.active_days,
-      sessions: row.sessions,
-      // Raw events carry no totals. These come from the rollups (BE-3) and
-      // the price book (BE-4). Null means not measured, never zero.
-      tokens: null,
-      credits: null,
-      cost: { costUsd: null, costCoverage: 0 },
-    })),
+    harnesses: harnesses.rows.map((row) => {
+      const rollup = totals.get(row.harness);
+      return {
+        harness: row.harness,
+        activeDays: row.active_days,
+        sessions: row.sessions,
+        tokens: rollup?.tokens ?? null,
+        credits: rollup?.credits ?? null,
+        cost: { costUsd: rollup?.cost_usd ?? null, costCoverage: rollup?.cost_coverage ?? 0 },
+      };
+    }),
     events: page.map(({ key_at: _at, key_id: _id, ...event }) => event),
     totalEvents: total.rows[0]?.n ?? 0,
     nextCursor:
       events.rows.length > PAGE_SIZE && last !== undefined
         ? encodeCursor([last.key_at, last.key_id])
         : null,
-    retentionMonths: RETENTION_MONTHS,
+    retentionMonths: DETAIL_RETENTION_MONTHS,
   };
 }

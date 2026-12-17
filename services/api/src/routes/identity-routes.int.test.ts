@@ -102,6 +102,10 @@ describe.runIf(ownerUrl && appUrl)('BE-2 routes', () => {
     );
   };
   const clean = async () => {
+    await owner.query("delete from app.request_rollup_daily where engineer_id like 'idr-%'");
+    await owner.query("delete from app.skill_install_daily where engineer_id like 'idr-%'");
+    await owner.query("delete from app.skill_usage_fact where engineer_id like 'idr-%'");
+    await owner.query("delete from app.skill_dim where skill_id like 'idr-%'");
     await owner.query("delete from app.event where device_id like 'idr-device-%'");
     await owner.query("delete from app.device where device_id like 'idr-device-%'");
   };
@@ -118,6 +122,29 @@ describe.runIf(ownerUrl && appUrl)('BE-2 routes', () => {
        values ('idr-device-idr-a2', 'idr-a2', '2026-03-10T09:00:00Z', '2026-09-02T09:00:00Z')`,
     );
     await insertEvents('idr-a2', EVENTS);
+    // Rollups as BE-3's job writes them. Kiro records credits and no tokens,
+    // and nothing on its row could be priced.
+    await owner.query(
+      `insert into app.request_rollup_daily
+         (day, engineer_id, harness, requests, requests_with_tokens, requests_with_total,
+          tokens_total, credits, cost_usd, cost_coverage)
+       values ('2026-09-01', 'idr-a2', 'claude-code', 2, 2, 2, 100, null, 0.5, 1),
+              ('2026-09-02', 'idr-a2', 'kiro', 1, 0, 0, null, 3, null, 0)`,
+    );
+    // One skill installed before the reorg and after, used once after.
+    await owner.query(
+      `insert into app.skill_dim (harness, skill_id, name, last_seen)
+       values ('claude-code', 'idr-skill', 'idr skill', '2026-09-02T00:00:00Z')`,
+    );
+    await owner.query(
+      `insert into app.skill_install_daily (day, engineer_id, harness, skill_id)
+       values ('2026-03-10', 'idr-a2', 'claude-code', 'idr-skill'),
+              ('2026-09-02', 'idr-a2', 'claude-code', 'idr-skill')`,
+    );
+    await owner.query(
+      `insert into app.skill_usage_fact (day, engineer_id, harness, skill_id, invocations)
+       values ('2026-09-01', 'idr-a2', 'claude-code', 'idr-skill', 4)`,
+    );
     await app.ready();
   });
   afterAll(async () => {
@@ -151,16 +178,16 @@ describe.runIf(ownerUrl && appUrl)('BE-2 routes', () => {
           harness: 'claude-code',
           activeDays: 2,
           sessions: 2,
-          tokens: null,
+          tokens: 100,
           credits: null,
-          cost: { costUsd: null, costCoverage: 0 },
+          cost: { costUsd: 0.5, costCoverage: 1 },
         },
         {
           harness: 'kiro',
           activeDays: 1,
           sessions: 1,
           tokens: null,
-          credits: null,
+          credits: 3,
           cost: { costUsd: null, costCoverage: 0 },
         },
       ]);
@@ -275,6 +302,16 @@ describe.runIf(ownerUrl && appUrl)('BE-2 routes', () => {
       expect((await get(`/v1/engineers/idr-a2?${BEFORE_REORG}`, as('idr-mb'))).statusCode).toBe(
         403,
       );
+    });
+
+    it('lists installed skills from the days the caller may see', async () => {
+      expect((await detail(YEAR, as('idr-mb'))).skillsInstalled).toEqual([
+        { skillId: 'idr-skill', name: 'idr skill', invocations: 4 },
+      ]);
+      // The old manager sees the March snapshot and none of the later use.
+      expect((await detail(BEFORE_REORG, as('idr-ma'))).skillsInstalled).toEqual([
+        { skillId: 'idr-skill', name: 'idr skill', invocations: 0 },
+      ]);
     });
 
     it('writes exactly one access_log row for each successful call', async () => {

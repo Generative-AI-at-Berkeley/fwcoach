@@ -103,14 +103,37 @@ async function engineerDetail(
     ],
   );
 
+  // Under row-level security: only days the caller may see for this person.
+  // Installed means on the last such day in the range that has a snapshot.
+  const skills = await client.query<api.EngineerDetail['skillsInstalled'][number]>(
+    `with latest as (
+       select max(day) as day from app.skill_install_daily
+        where engineer_id = $1 and day >= $2::date and day < $3::date
+     ), used as (
+       select harness, skill_id, sum(invocations) as invocations
+         from app.skill_usage_fact
+        where engineer_id = $1 and day >= $2::date and day < $3::date
+        group by harness, skill_id
+     )
+     select i.skill_id as "skillId", dim.name, coalesce(used.invocations, 0)::int as invocations
+       from app.skill_install_daily i
+       join latest on i.day = latest.day
+       join app.skill_dim dim using (harness, skill_id)
+       left join used using (harness, skill_id)
+      where i.engineer_id = $1
+      order by dim.name, i.skill_id`,
+    [engineerId, range.from, range.to],
+  );
+
   return {
     engineer,
     chain: await managementChain(client, engineerId, lastDay(range).toISOString().slice(0, 10)),
     range,
     harnesses: harnesses.rows,
-    // Skill facts are built by the BE-3 rollups. Until those tables exist
-    // there is nothing to read, and an empty list is what the page expects.
-    skillsInstalled: [],
+    skillsInstalled: skills.rows,
+    // TODO(BE-3): the department's share per skill. Row-level security lets a
+    // manager read only their own subtree, so the share needs a department
+    // aggregate that does not expose the rows behind it.
     suggestedSkills: [],
   };
 }
