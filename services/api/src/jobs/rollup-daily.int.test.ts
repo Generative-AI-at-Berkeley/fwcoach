@@ -277,9 +277,9 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
       const before = await read(dayAt(0));
       await rollupDay(worker, dayAt(0));
       expect(await read(dayAt(0))).toEqual(before);
-      await expect(api.query('select * from app.request_rollup_daily')).rejects.toMatchObject({
-        code: '42501',
-      });
+      // The API role reads rollups only under app.protect(): with no caller
+      // set, it sees nothing.
+      expect((await api.query('select * from app.request_rollup_daily')).rows).toEqual([]);
     } finally {
       await owner.query('delete from app.event where device_id = $1', [device]);
       await worker.query('delete from app.request_rollup_daily where engineer_id = $1', [engineer]);

@@ -132,7 +132,9 @@ by row while still expiring. Every run is recorded in `retention_run`.
 The daily token job writes `request_rollup_daily` at engineer, UTC day,
 harness and model grain. `rollup_day` records successfully completed days,
 including empty days. The worker reads raw events under the
-`fwcoach_rollup` role. HTTP access requires the BE-2 caller policies.
+`fwcoach_rollup` role. The API reads the per-engineer facts and rollups
+under `app.protect()` (`20261217000000_protect_rollups.sql`), so a report
+query returns only rows the caller may see on each row's day.
 
 `session_activity_daily` keeps the retained observations behind the
 `session_fact` view. Refreshing one day leaves the other observations for
@@ -225,6 +227,10 @@ select app.protect('app.request_rollup_daily', 'engineer_id', 'day');
 `org_unit`, `engineer` and `manager_edge` are read-only for `fwcoach_app`,
 because they decide who sees whom. The directory sync writes them as a
 separate role.
+
+`protected-tables.int.test.ts` fails when a table the API role can read has
+an `engineer_id` column and no `individual_read` policy, unless it is listed
+there with a reason.
 
 `app.event` and `app.device` are not under `app.protect()` yet. The ingest
 writer and the rollup job read and write them as `fwcoach_app` with no caller
