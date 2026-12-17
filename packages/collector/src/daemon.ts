@@ -14,7 +14,7 @@ import { collectorEvent } from './collector-events.js';
 import type { CollectorConfig } from './config.js';
 import type { CursorStore } from './cursors.js';
 import type { Logger } from './logger.js';
-import { normalize } from './normalize/normalizer.js';
+import { normalize, NormalizeError } from './normalize/normalizer.js';
 import { applyPolicy } from './policy/content-level.js';
 import type { Uploader, UploadOutcome } from './upload/uploader.js';
 
@@ -199,13 +199,16 @@ function toSendable(
     );
     if (result.action === 'send') return result.event;
     logLimited(deps, state, 'warn', `policy:${adapter.harness}`, fields, result.reason);
-  } catch {
+  } catch (error) {
+    // NormalizeError paths are schema locations like data.tool.name, never
+    // values, so they are safe to log and say which mapping to fix.
+    const paths = error instanceof NormalizeError ? { paths: error.paths } : {};
     logLimited(
       deps,
       state,
       'warn',
       `invalid:${adapter.harness}`,
-      fields,
+      { ...fields, ...paths },
       'observation failed validation',
     );
   }

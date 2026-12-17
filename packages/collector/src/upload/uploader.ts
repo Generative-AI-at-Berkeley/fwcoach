@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { CredentialProvider } from '../auth/credential-provider.js';
 import { endpoint } from './endpoint.js';
+import { post, type PostResponse } from './post.js';
 
 /**
  * What happened to one upload. Every outcome says what to do with the batch,
@@ -22,14 +23,16 @@ export type UploadOutcome =
   | { kind: 'accepted' }
   /**
    * 2xx with partialSuccess. OTLP reports only a count and free text, not
-   * which records, so ack the whole batch and log the message. Resending
-   * would be rejected the same way.
+   * which records, so ack the whole batch. Resending would be rejected the
+   * same way. The daemon logs the count, never `errorMessage`, which may echo
+   * record values.
    */
   | { kind: 'partial'; rejectedCount: number; errorMessage: string }
   /**
-   * 400 or 422. Ack it and log it with the reason. The server records what it
-   * refuses, so the heartbeat's `dropped` does not count it. A collector bug,
-   * not a retry case. `reason` is the server's detail, or `HTTP <status>`.
+   * 400 or 422. Ack it. The server records what it refuses, so the heartbeat's
+   * `dropped` does not count it. A collector bug, not a retry case. `reason`
+   * is the server's detail, or `HTTP <status>`. The daemon logs the count and kind
+   * only, because the detail may echo record values.
    */
   | { kind: 'rejected_request'; reason: string }
   /**
@@ -69,8 +72,17 @@ const REQUEST_TIMEOUT_MS = 60_000;
  */
 const RESET_MEANS_TOO_LARGE_BYTES = 64 * 1024;
 
-/** Codes for a connection the server cut while the request was being sent. */
-const RESET_CODES: ReadonlySet<string> = new Set(['ECONNRESET', 'EPIPE']);
+/**
+ * A connection the server cut while the request was being sent: a socket read
+ * or write that failed with ECONNRESET or EPIPE. node:http also says
+ * ECONNRESET, with no syscall, for "socket hang up": a close without a
+ * response after the server read the whole request. That says nothing about
+ * the body's size (fetch called it UND_ERR_SOCKET), so it stays retryable.
+ */
+function cutWhileSending(error: unknown): boolean {
+  const { code, syscall } = error as { code?: unknown; syscall?: unknown };
+  return (code === 'ECONNRESET' || code === 'EPIPE') && (syscall === 'read' || syscall === 'write');
+}
 
 /**
  * Sends one OTLP batch (see `encodeBatch` in contracts) to `${ingestUrl}/v1/logs`
@@ -79,8 +91,9 @@ const RESET_CODES: ReadonlySet<string> = new Set(['ECONNRESET', 'EPIPE']);
  * every outcome. The same events always encode to the same body, so a retry
  * reuses their IDs.
  *
- * Nothing from the request or the response body reaches a log line or an
- * outcome, except the server's own error detail on a 400.
+ * Nothing from the request or the response body reaches a log line. Only the
+ * server's own error detail on a 400 and the partialSuccess message reach an
+ * outcome, and the daemon does not log either.
  */
 export class HttpUploader implements Uploader {
   constructor(
@@ -92,21 +105,20 @@ export class HttpUploader implements Uploader {
 
   async upload(events: readonly TelemetryEvent[]): Promise<UploadOutcome> {
     const body = JSON.stringify(encodeBatch(events, { agentVersion: this.agentVersion }));
-    let response = await this.post(body);
-    if (response instanceof Response && response.status === 401) {
-      await response.body?.cancel();
+    let response = await this.send(body);
+    if ('status' in response && response.status === 401) {
       try {
         await this.credentials.invalidate();
       } catch (error) {
         return { kind: 'retryable', reason: `credential refresh failed: ${failureCode(error)}` };
       }
-      response = await this.post(body);
+      response = await this.send(body);
     }
-    if (!(response instanceof Response)) return response;
+    if (!('status' in response)) return response;
     return toOutcome(response);
   }
 
-  private async post(body: string): Promise<Response | UploadOutcome> {
+  private async send(body: string): Promise<PostResponse | UploadOutcome> {
     let token: string;
     try {
       ({ token } = await this.credentials.current());
@@ -114,38 +126,46 @@ export class HttpUploader implements Uploader {
       return { kind: 'retryable', reason: `credential unavailable: ${failureCode(error)}` };
     }
     try {
-      return await fetch(endpoint(this.ingestUrl, OTLP_LOGS_PATH), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      return await post(
+        endpoint(this.ingestUrl, OTLP_LOGS_PATH),
+        { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body,
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
+        this.timeoutMs,
+      );
     } catch (error) {
-      const code = failureCode(error);
-      if (RESET_CODES.has(code) && Buffer.byteLength(body) > RESET_MEANS_TOO_LARGE_BYTES) {
+      if (cutWhileSending(error) && Buffer.byteLength(body) > RESET_MEANS_TOO_LARGE_BYTES) {
         return { kind: 'too_large' };
       }
-      return { kind: 'retryable', reason: code };
+      return { kind: 'retryable', reason: failureCode(error) };
     }
   }
 }
 
 /**
- * A short code for a failure, safe to log: the `cause.code` (fetch puts
- * ECONNREFUSED there, not in the message) or the error's name. Never the
- * message, which a credential provider could fill with anything.
+ * A short code for a failure, safe to log: the system error code, such as
+ * ECONNREFUSED, or the error's name. Never the message, which a credential
+ * provider could fill with anything.
  */
 function failureCode(error: unknown): string {
-  const cause = (error as { cause?: { code?: unknown } }).cause?.code;
-  if (typeof cause === 'string') return cause;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string') return code;
   return error instanceof Error ? error.name : 'unknown';
 }
 
-async function toOutcome(response: Response): Promise<UploadOutcome> {
+/** The body as JSON, or `{}` when it is empty or not JSON. */
+function jsonBody(response: PostResponse): unknown {
+  try {
+    return JSON.parse(response.body);
+  } catch {
+    return {};
+  }
+}
+
+function toOutcome(response: PostResponse): UploadOutcome {
   const { status } = response;
   if (status >= 200 && status < 300) {
     // An empty or non-JSON body still means the server took the batch.
-    const parsed = OtlpExportResponse.safeParse(await response.json().catch(() => ({})));
+    const parsed = OtlpExportResponse.safeParse(jsonBody(response));
     const partial = parsed.success ? parsed.data.partialSuccess : undefined;
     if (partial !== undefined && partial.rejectedLogRecords > 0) {
       return {
@@ -157,11 +177,9 @@ async function toOutcome(response: Response): Promise<UploadOutcome> {
     return { kind: 'accepted' };
   }
   if (status === 400 || status === 422) {
-    const detail = ProblemDetail.safeParse(await response.json().catch(() => ({})));
+    const detail = ProblemDetail.safeParse(jsonBody(response));
     return { kind: 'rejected_request', reason: detail.data?.detail ?? `HTTP ${String(status)}` };
   }
-  // Release the keep-alive socket now rather than at garbage collection.
-  await response.body?.cancel();
   switch (status) {
     case 401:
       return { kind: 'unauthorized' };
@@ -170,10 +188,10 @@ async function toOutcome(response: Response): Promise<UploadOutcome> {
     case 429:
       return {
         kind: 'rate_limited',
-        retryAfterMs: retryAfterMs(response.headers.get('retry-after')),
+        retryAfterMs: retryAfterMs(response.headers['retry-after'] ?? null),
       };
     default: {
-      const wait = retryAfterMs(response.headers.get('retry-after'));
+      const wait = retryAfterMs(response.headers['retry-after'] ?? null);
       return {
         kind: 'retryable',
         reason: `HTTP ${String(status)}`,

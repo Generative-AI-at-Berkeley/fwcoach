@@ -203,6 +203,15 @@ describe('HttpUploader', () => {
     });
   });
 
+  it('reports a close without a response after a large body as retryable', async () => {
+    // The server read the whole body, so the close says nothing about its size.
+    const { url } = await stub(drop);
+    expect(await uploader(url).upload(largeBatch)).toEqual({
+      kind: 'retryable',
+      reason: 'ECONNRESET',
+    });
+  });
+
   it('reports a refused connection as retryable even for a large body', async () => {
     const { url } = await stub(reply(200));
     await Promise.all(closers.splice(0).map((close) => close()));

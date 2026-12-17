@@ -385,6 +385,7 @@ describe('CursorAdapter incremental reads', () => {
     expect(again.observations).toEqual(first.observations);
   });
 
+  // More than ten passes over the table. CI runners take over the 5 s default.
   it('catches up a large table over several passes with the same result', async () => {
     for (let s = 0; s < 6; s += 1) {
       const session = fakeId(100 + s);
@@ -417,7 +418,7 @@ describe('CursorAdapter incremental reads', () => {
     expect(pieces.every((o) => o.type !== EventType.PostToolUse || o.edit !== undefined)).toBe(
       true,
     );
-  });
+  }, 30_000);
 
   it('stops at an abort and picks up from there', async () => {
     writeSession();

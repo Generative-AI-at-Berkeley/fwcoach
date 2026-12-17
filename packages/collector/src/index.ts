@@ -8,6 +8,7 @@ export type {
   HarnessAdapter,
   Observation,
 } from './adapters/types.js';
+export { ClaudeCodeAdapter, type ClaudeCodeOptions } from './adapters/claude-code/index.js';
 export { defaultAdapters } from './adapters/registry.js';
 export type { EventBuffer, BufferStats } from './buffer/types.js';
 export { DiskBuffer } from './buffer/disk-buffer.js';
@@ -24,7 +25,7 @@ export { createLogger, type Logger } from './logger.js';
 export { collectOnce, flushOnce, runDaemon, type CollectStats, type DaemonDeps } from './daemon.js';
 export { dryRun } from './dry-run.js';
 export { formatMessages, recordSent, SentLog } from './sent-log.js';
-export { normalize, type NormalizeContext } from './normalize/normalizer.js';
+export { normalize, NormalizeError, type NormalizeContext } from './normalize/normalizer.js';
 export { applyPolicy, ContentLevel } from './policy/content-level.js';
 export type { CatalogEntry, CatalogProvider } from './skills/catalog.js';
 export type { InstalledSkill, SkillScanner } from './skills/inventory.js';

@@ -10,11 +10,13 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./fixtures/*": "./fixtures/*"
+    "./fixtures/*": "./fixtures/*",
+    "./schema/*": "./schema/*"
   },
   "files": [
     "dist",
-    "fixtures"
+    "fixtures",
+    "schema"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -23,5 +25,9 @@
   "dependencies": {
     "uuid": "14.0.3",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
   }
 }
