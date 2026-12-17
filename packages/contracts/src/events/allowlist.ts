@@ -383,6 +383,8 @@ export const BUILTIN_TOOLS: Record<Harness, readonly string[]> = {
     'grep_search',
     'introspect',
     'invokeSubAgent',
+    // What Kiro IDE 1.6.8 writes as sub_agent_start.toolName (docs/formats/kiro.md).
+    'invoke_sub_agent',
     'kiroPowers',
     'knowledge',
     'listDirectory',

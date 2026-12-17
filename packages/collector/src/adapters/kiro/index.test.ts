@@ -15,6 +15,7 @@ import { EventType, GenerationStatus, Harness } from '@fwcoach/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { normalize } from '../../normalize/normalizer.js';
+import { ContentLevel, applyPolicy } from '../../policy/content-level.js';
 import type { Cursor, Observation } from '../types.js';
 import { KIRO_DIR_FORMAT, KiroAdapter } from './index.js';
 import { CREDIT_UNIT, TURN_CREDIT_SOURCE } from './parser.js';
@@ -418,6 +419,14 @@ describe('KiroAdapter sub-executions', () => {
     expect(second).toEqual(first);
     expect(new Set(first.map((e) => e.event_id)).size).toBe(first.length);
     expect(JSON.stringify(first)).not.toContain('CANARY');
+  });
+
+  it('keeps the subagent tool name at L1, since it is a Kiro built-in', async () => {
+    const { observations } = await collect(root('subagent'));
+    const [agent] = ofType(observations, EventType.AgentInvoked);
+    const result = applyPolicy(normalize(agent!, ctx), ContentLevel.L1);
+    expect(result.action).not.toBe('drop');
+    expect(JSON.stringify(result)).toContain('"invoke_sub_agent"');
   });
 
   it('counts a finished subagent with no file as drift and keeps going', async () => {
