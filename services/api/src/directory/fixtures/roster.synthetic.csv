@@ -1,0 +1,9 @@
+employee_id,work_email,display_name,cost_center,manager_id,effective_from,location
+csv-001,Csv.Lead@example.com,"Sample, Alder",csv-cc-100,,2026-01-01,Nowhere
+csv-002,csv.manager.a@example.com,Briar Fixture,csv-cc-100,csv-001,2026-01-01,Nowhere
+csv-003,csv.manager.b@example.com,Cedar Mockford,csv-cc-200,csv-001,2026-01-01,Nowhere
+csv-004,csv.engineer.one@example.com,Dune Testwell,csv-cc-100,csv-002,2026-01-01,Nowhere
+csv-005,csv.engineer.two@example.com,"Ember ""Em"" Placeholder",csv-cc-100,csv-002,2026-01-01,Nowhere
+
+csv-005,csv.engineer.two@example.com,"Ember ""Em"" Placeholder",csv-cc-200,csv-003,2026-06-01,Nowhere
+csv-006,csv.engineer.three@example.com,Fern Example,csv-cc-200,csv-003,2026-01-01,Nowhere
