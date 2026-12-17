@@ -9,6 +9,7 @@
     "test:dashboard": "playwright test"
   },
   "dependencies": {
+    "@fwcoach/collector": "workspace:*",
     "@fwcoach/contracts": "workspace:*",
     "@fwcoach/testkit": "workspace:*",
     "pg": "8.23.1"
