@@ -20,6 +20,7 @@ import {
 import { dryRun } from './dry-run.js';
 import { createLogger } from './logger.js';
 import { formatMessages, parseDuration, recordSent, SentLog } from './sent-log.js';
+import { skillsCommand } from './skills/command.js';
 import { HttpUploader } from './upload/uploader.js';
 
 const { version } = JSON.parse(
@@ -49,6 +50,10 @@ Usage:
   fwcoach show --last 24h  Prints what was sent in that time (m, h or d, up to 7d),
                            one message per line, in the same form as --dry-run.
   fwcoach status           Show which harnesses were found and any warnings.
+  fwcoach skills [--repo <path>]...
+                           Installed skills, the ones you use most and the ones
+                           you never use. Offline: reads only this machine. The
+                           current folder counts as a repo; add more with --repo.
   fwcoach --version
 `;
 
@@ -62,6 +67,7 @@ async function main(argv: string[]): Promise<number> {
       last: { type: 'string', default: '24h' },
       version: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
+      repo: { type: 'string', multiple: true },
     },
   });
 
@@ -77,6 +83,14 @@ async function main(argv: string[]): Promise<number> {
       print(`${adapter.harness}: ${found} ${result.warnings.join('; ')}`.trimEnd());
     }
     return 0;
+  }
+
+  if (command === 'skills') {
+    const controller = new AbortController();
+    const roots = [process.cwd(), ...(values.repo ?? [])];
+    // Offline and run by hand, so no config is loaded. Warnings go to stderr.
+    const logger = createLogger();
+    return print(await skillsCommand({ workspaceRoots: roots, signal: controller.signal, logger }));
   }
 
   if (command !== 'run' && command !== 'show') {

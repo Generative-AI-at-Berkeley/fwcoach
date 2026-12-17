@@ -9,6 +9,7 @@ export type {
   Observation,
 } from './adapters/types.js';
 export { ClaudeCodeAdapter, type ClaudeCodeOptions } from './adapters/claude-code/index.js';
+export { KiroAdapter, type KiroOptions } from './adapters/kiro/index.js';
 export { defaultAdapters } from './adapters/registry.js';
 export type { EventBuffer, BufferStats } from './buffer/types.js';
 export { DiskBuffer } from './buffer/disk-buffer.js';
@@ -29,5 +30,8 @@ export { normalize, NormalizeError, type NormalizeContext } from './normalize/no
 export { applyPolicy, ContentLevel, type KnownCatalog } from './policy/content-level.js';
 export type { CatalogEntry, CatalogProvider } from './skills/catalog.js';
 export type { InstalledSkill, SkillScanner } from './skills/inventory.js';
+export { defaultScanners, scanAll } from './skills/scanners.js';
+export { InventoryAdapter } from './skills/snapshot.js';
+export { skillsCommand } from './skills/command.js';
 export type { Uploader, UploadOutcome } from './upload/uploader.js';
 export { HttpUploader } from './upload/uploader.js';
