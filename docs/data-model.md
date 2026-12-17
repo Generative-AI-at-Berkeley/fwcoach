@@ -181,13 +181,13 @@ daily install and invocation summaries remain available. A per-skill
 first-observed day preserves activation latency without device or event
 detail and uses the same date-scoped access policy.
 
-| Table                  | Grain                            | Notes                                                                                                                                                                                                    |
-| ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_fact`         | one session                      | engineer, harness, repo name, start, end, request count, token totals, credit totals, `cost_usd` (nullable), `cost_source`, end reason, `parent_session_id`, `is_subagent`, `is_orphan`. Kept 13 months. |
-| `request_rollup_daily` | engineer x day x harness x model | Counts, tokens by class, credits, cost and cost coverage, subagent share broken out. Kept indefinitely.                                                                                                  |
-| `skill_usage_fact`     | engineer x skill x day           | Invocation count, `installed` flag so adoption is distinct from availability. Kept indefinitely.                                                                                                         |
-| `antipattern_finding`  | engineer x rule x day            | Severity and count.                                                                                                                                                                                      |
-| `rollup_dirty_day`     | day                              | Days that need rebuilding: late events (BE-1 marks them) or a price change (BE-4). The nightly job drains it first.                                                                                      |
+| Table                  | Grain                            | Notes                                                                                                                                                                                                                            |
+| ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_fact`         | one session                      | engineer, harness, repo name, start, end, request count, token totals, credit totals, `cost_usd` (nullable), `cost_source`, end reason, `parent_session_id`, `is_subagent`, `is_orphan`. Kept 13 months.                         |
+| `request_rollup_daily` | engineer x day x harness x model | Counts, tokens by class, credits, cost and cost coverage, subagent share broken out. Kept indefinitely.                                                                                                                          |
+| `skill_usage_fact`     | engineer x skill x day           | Invocation count, `installed` flag so adoption is distinct from availability. Kept indefinitely.                                                                                                                                 |
+| `antipattern_finding`  | engineer x rule x day            | Count of findings, more than 0. Severity is fixed per rule in `practice_rule` (id, name, description, guidance, severity), which is empty until the catalog is decided. Same row-level policy as the other per-engineer rollups. |
+| `rollup_dirty_day`     | day                              | Days that need rebuilding: late events (BE-1 marks them) or a price change (BE-4). The nightly job drains it first.                                                                                                              |
 
 ## Dimensions and reference data
 

@@ -7,6 +7,7 @@ import { resolvePrincipal } from '../auth/principal.js';
 import type { HttpLimits } from '../config.js';
 import { problem } from '../problem.js';
 import { registerFleetHealth } from './fleet-health.js';
+import { registerPracticeHealth } from './practice-health.js';
 import { registerSkillAdoption } from './skill-adoption.js';
 import { registerUsageReports } from './usage-reports.js';
 
@@ -69,6 +70,7 @@ export function v1(config: V1Options) {
     }
     registerUsageReports(app, config.pool);
     registerSkillAdoption(app, config.pool);
+    registerPracticeHealth(app, config.pool);
     registerFleetHealth(app, config.pool);
   };
 }

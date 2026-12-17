@@ -169,15 +169,16 @@ partitions by age, so it cannot remove one person's rows.
 ### Practice findings (proposed)
 
 The practice health view (X-3) reads `GET /v1/practice/health`. The response
-shape is a draft in `packages/contracts/src/api/practice.ts`. Nothing fills
-`antipattern_finding` or serves the route yet, so the view runs on the
-synthetic org only.
+shape is in `packages/contracts/src/api/practice.ts`. BE-3 serves the route
+from `practice_rule` and `antipattern_finding`. Both are empty: the route
+answers 503 until the catalog exists, so the view runs on the synthetic org
+only.
 
-- What: a rule catalog (id, name, severity, what it detects, what to try), a
-  job that writes `antipattern_finding` from `session_fact` and the rollups,
-  and the route. Rules use metadata only, never prompt or file content.
-- Open questions: which rules ship first and who signs off their wording,
-  and whether severity is fixed per rule or set per finding.
-- Likely owner: BE-3 (rollups). Needs a decision.
+- What is left: the rule catalog rows (id, name, severity, what it detects,
+  what to try) and a job that writes `antipattern_finding` from
+  `session_fact` and the rollups. Rules use metadata only, never prompt or file content.
+- Open question: which rules ship first, and who signs off their wording.
+  The tables fix severity per rule, as the contract does.
+- Owner: BE-3 (rollups) once the catalog is decided.
 - Done: the route answers with the contract for a seeded org, per-rule counts
   match `antipattern_finding` for the range, and no response names a person.

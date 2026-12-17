@@ -59,7 +59,7 @@ Data reads go through `withCaller` in `src/db.ts`.
 | `GET /v1/admin/access-log`                  | Admins                                                                 | BE-2   |
 | `GET /v1/skills/adoption`                   | Managers (scoped to subtree), admins                                   | BE-3   |
 | `GET /v1/fleet/health`                      | Admins                                                                 | BE-4   |
-| `GET /v1/practice/health`                   | Managers (scoped to subtree), admins. Counts per rule, never people.   | none   |
+| `GET /v1/practice/health`                   | Managers (scoped to subtree), admins. Counts per rule, never people.   | BE-3   |
 | `GET /healthz`, `GET /readyz`               | Anyone. Liveness, and readiness including Postgres.                    | done   |
 
 ## Conventions
@@ -102,7 +102,8 @@ Data reads go through `withCaller` in `src/db.ts`.
 
 Example: `GET /v1/org/synthetic-unit/overview?from=2026-12-01&to=2026-12-08`.
 The response includes per-harness sessions, tokens and token coverage,
-and a distribution of session starts. Use
+and a distribution of session starts. A unit covers its whole subtree of
+the department tree. Use
 `GET /v1/leaders/synthetic-lead/rollup?from=2026-12-01&to=2026-12-08&depth=2`
 for the same range across the requested leader's subtree. The depth controls
 which management levels appear in the team breakdown.
@@ -162,6 +163,21 @@ Synthetic leader response:
   "directReports": []
 }
 ```
+
+### Practice health
+
+`GET /v1/practice/health?from=2026-12-01&to=2026-12-08` returns
+`api.PracticeHealth`: per practice rule, how many engineers in the caller's
+scope had a finding, by day and by department. It never names anyone.
+Managers see their reports as of each day, admins everyone. Rules come from
+`app.practice_rule`, sorted by name, and findings from
+`app.antipattern_finding`.
+
+- The rule catalog is empty until the rules and their wording are decided
+  (docs/tickets.md, Practice findings). Until then the route answers 503,
+  because every count would be a zero that means "not evaluated".
+- Nothing writes `antipattern_finding` yet. That job comes with the catalog.
+- Findings are read under the same access rule as the other rollups.
 
 ### Skill adoption
 
