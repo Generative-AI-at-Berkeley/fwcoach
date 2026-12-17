@@ -124,6 +124,29 @@ describe('ClaudeSkillScanner', () => {
     });
   });
 
+  it('fails the scan when settings.json is unreadable, rather than dropping plugin skills', async () => {
+    const other = mkdtempSync(join(tmpdir(), 'fwcoach-settings-'));
+    try {
+      put(join(other, '.claude/settings.json'), '{"enabledPlugins": {"acme');
+      await expect(new ClaudeSkillScanner({ home: other }).scan([])).rejects.toThrow(
+        'settings.json unreadable (SyntaxError)',
+      );
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it('treats a missing settings.json as no enabled plugins', async () => {
+    const other = mkdtempSync(join(tmpdir(), 'fwcoach-settings-'));
+    try {
+      put(join(other, '.claude/skills/solo/SKILL.md'), '---\nname: solo\n---\nBody\n');
+      const skills = await new ClaudeSkillScanner({ home: other }).scan([]);
+      expect(ids(skills)).toEqual(['solo']);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
   it('lists only enabled plugins from the cache, never the marketplace catalogue', async () => {
     const skills = await new ClaudeSkillScanner({ home }).scan([]);
     const plugins = skills.filter((s) => s.scope === SkillScope.Plugin);
@@ -209,12 +232,13 @@ describe('inventory', () => {
     await expect(scanAll(defaultScanners({ home: join(base, 'empty') }), [])).resolves.toEqual([]);
   });
 
-  it('warns, without the file content, when settings.json is not JSON', async () => {
+  it('warns and fails, without the file content, when settings.json is not JSON', async () => {
     const badHome = join(base, 'bad-settings');
     mkdirSync(join(badHome, '.claude'), { recursive: true });
     writeFileSync(join(badHome, '.claude', 'settings.json'), '{ CANARY');
     warnings.length = 0;
-    await expect(new ClaudeSkillScanner({ home: badHome, logger }).scan([])).resolves.toEqual([]);
+    const scan = new ClaudeSkillScanner({ home: badHome, logger }).scan([]);
+    await expect(scan).rejects.not.toThrow('CANARY');
     expect(warnings).toEqual([
       { harness: Harness.ClaudeCode, reason: 'unreadable settings (SyntaxError)' },
     ]);
