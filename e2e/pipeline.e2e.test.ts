@@ -114,18 +114,6 @@ async function uploadAndRollUp(pool: pg.Pool, totals: number[]) {
   }
 }
 
-const dbUrl = process.env['APP_DATABASE_URL'];
-
-async function storesInPostgres(): Promise<boolean> {
-  const res = await fetch(`${ingestUrl}/readyz`).catch(() => null);
-  if (!res?.ok) return false;
-  return ((await res.json()) as { store?: string }).store === 'postgres';
-}
-
-// Decided once, before the suite is collected, so a skipped Postgres check
-// shows up as skipped in the report instead of passing silently.
-const postgres = dbUrl !== undefined && (await storesInPostgres());
-
 const CLAUDE_CODE_FIXTURES = join(
   import.meta.dirname,
   '..',
@@ -140,8 +128,8 @@ const claudeCodeCases = readdirSync(CLAUDE_CODE_FIXTURES, { withFileTypes: true 
   .map((d) => d.name);
 
 /** Runs the Claude Code adapter over one synthetic fixture, as the daemon would. */
-async function claudeCodeEvents(fixture: string): Promise<TelemetryEvent[]> {
-  const root = join(CLAUDE_CODE_FIXTURES, fixture, 'claude');
+async function claudeCodeEvents(caseName: string): Promise<TelemetryEvent[]> {
+  const root = join(CLAUDE_CODE_FIXTURES, caseName, 'claude');
   const { observations } = await new ClaudeCodeAdapter({ root }).collect({
     since: undefined,
     signal: new AbortController().signal,
@@ -153,16 +141,6 @@ async function claudeCodeEvents(fixture: string): Promise<TelemetryEvent[]> {
     deviceId: 'dev_E2E_AG2',
   };
   return observations.map((o) => normalize(o, ctx));
-}
-
-// A device of its own per upload, registered through the device flow (BE-1).
-async function upload(events: TelemetryEvent[]): Promise<Response> {
-  const credential = await registerDevice();
-  return fetch(`${ingestUrl}${OTLP_LOGS_PATH}`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
-    body: JSON.stringify(encodeBatch(events, { agentVersion: '0.1.0' })),
-  });
 }
 
 /**
@@ -204,6 +182,11 @@ async function registeredUpload(): Promise<(body: OtlpLogsRequest) => Promise<Re
       headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
+}
+
+// AG-2's uploads, each from a device of its own, like BE-1's blocks.
+async function upload(events: TelemetryEvent[]): Promise<Response> {
+  return (await registeredUpload())(encodeBatch(events, { agentVersion: '0.1.0' }));
 }
 
 describe('end to end', () => {
@@ -315,7 +298,7 @@ describe('end to end', () => {
 
     // ingest-mock runs the memory store in CI, so this needs a stack with
     // Postgres behind it (/readyz says which store is live, see #41).
-    it.skipIf(!postgres)('AG-2: subagent events are stored with the parent link', async () => {
+    it.skipIf(!stored)('AG-2: subagent events are stored with the parent link', async () => {
       const parent = '00000000-0000-4000-8000-0000000000c2';
       const events = await claudeCodeEvents('subagent');
       const sub = events.filter((e) => e.ext.fwcoach?.is_subagent === true);
