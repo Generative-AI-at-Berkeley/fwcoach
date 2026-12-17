@@ -95,7 +95,6 @@ async function main(argv: string[]): Promise<number> {
     );
   }
 
-  const adapters = defaultAdapters({ logger });
   const controller = new AbortController();
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.once(sig, () => {
@@ -108,13 +107,14 @@ async function main(argv: string[]): Promise<number> {
   if (values['dry-run']) {
     const registered =
       config.registrationCredentialPath === undefined ? null : readDeviceId(config.stateDir);
+    const device = localDevice(config.devToken, registered ?? undefined);
     const messages = await dryRun(
       {
         config,
-        adapters,
+        adapters: defaultAdapters({ logger, device }),
         logger,
         agentVersion: version,
-        device: localDevice(config.devToken, registered ?? undefined),
+        device,
       },
       controller.signal,
     );
@@ -133,9 +133,11 @@ async function main(argv: string[]): Promise<number> {
           logger,
         });
   const disk = DiskBuffer.open(config.stateDir, config.bufferMaxBytes, logger);
+  const device = jamf === null ? localDevice(config.devToken) : jamfDevice(jamf);
   const deps: DaemonDeps = {
     config,
-    adapters,
+    // The device goes to the inventory adapters too: their event IDs include its ID.
+    adapters: defaultAdapters({ logger, device }),
     buffer: disk,
     uploader: recordSent(
       new HttpUploader(config.ingestUrl, jamf ?? devCredentials(config.devToken), version),
@@ -144,7 +146,7 @@ async function main(argv: string[]): Promise<number> {
     ),
     logger,
     agentVersion: version,
-    device: jamf === null ? localDevice(config.devToken) : jamfDevice(jamf),
+    device,
     cursors: FileCursorStore.open(config.stateDir, logger),
   };
 
