@@ -53,6 +53,10 @@ export default defineConfig({
         test: {
           name: 'integration',
           include: ['**/src/**/*.int.test.ts'],
+          // One file at a time. The files share one database, and partition
+          // DDL in one (retention, ensure_*_partitions) deadlocks with inserts
+          // in another. Serial runs take no longer: the time is in Postgres.
+          fileParallelism: false,
           exclude: ['**/node_modules/**'],
         },
       },
