@@ -222,7 +222,66 @@ Synthetic skill response after one engineer uninstalled:
 }
 ```
 
-TODO(BE-2, BE-4): add request and response examples for each route as it lands.
+### Your own data
+
+`GET /v1/me/data?from=&to=&cursor=` answers "what do you hold about me" for
+the caller and nobody else. It has no engineer parameter. With no range it
+covers the last 30 UTC days, today included. A range is at most 366 days.
+
+- `devices`: the caller's enrolled devices. `agentVersion` is from the
+  device's latest upload.
+- `harnesses`: active days and sessions per harness, counted from the
+  caller's events. `tokens`, `credits` and `cost` are summed from the same
+  rollup rows managers see. A sum over rows that never recorded the value
+  is `null`.
+- `events`: the rows behind those numbers, newest first, 100 per page. Each
+  names the payload fields that were stored, never their values. Pass
+  `nextCursor` back as `cursor` for the next page.
+- A caller with no directory row gets 404.
+
+Viewing yourself here does not write `access_log`.
+
+### One engineer
+
+`GET /v1/engineers/{engineerId}?from=&to=` is allowed for the engineer,
+anyone above them in `manager_edge` on the last day of the range, and
+platform admins. Everyone else gets 403, whether or not the ID exists, so the
+route cannot be used to test for people. An admin asking for an unknown ID
+gets 404.
+
+- Rows inside the range are filtered by their own date with
+  `app.can_view`. After a reorg on day R, the new manager sees days from R on
+  and the old manager sees days before R, for any range they may open.
+- `chain` is the management chain on the last day of the range, top first.
+- `skillsInstalled` is from the last day in the range with an install
+  snapshot the caller may see. `invocations` sums the caller-visible days.
+- `suggestedSkills` is empty until a department aggregate exists (BE-3).
+- Every 200 writes exactly one `access_log` row in the same transaction as
+  the read, viewing yourself included. A 400, 403 or 404 writes none.
+
+### Access log
+
+`GET /v1/admin/access-log?from=&to=&subject=&cursor=` is for platform
+admins, checked in the route and again by the table's row-level security.
+Newest first, 100 per page. `subject` narrows to views of one engineer.
+`total` counts the whole range. Reading the log does not write the log.
+See [runbooks/access-log-review.md](runbooks/access-log-review.md).
+
+```json
+{
+  "range": { "from": "2026-12-01", "to": "2026-12-08" },
+  "entries": [
+    {
+      "viewedAt": "2026-12-03T15:04:05.000Z",
+      "viewer": { "id": "e-1002", "name": "Synthetic manager" },
+      "subject": { "id": "e-1007", "name": "Synthetic engineer" },
+      "route": "/v1/engineers/{engineerId}"
+    }
+  ],
+  "total": 1,
+  "nextCursor": null
+}
+```
 
 ### Fleet health
 
