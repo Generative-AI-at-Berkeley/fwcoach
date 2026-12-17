@@ -8,60 +8,14 @@ import type { EventType, Harness } from '@fwcoach/contracts';
 import pg from 'pg';
 
 /**
- * A throwaway database for the report route tests. The routes answer 503
- * until BE-2's identity tables and the read grants exist, and installing
- * those in the shared test database would change what every other
- * integration file sees. So these tests migrate their own database, add the
- * identity objects when the migrations do not have them yet, and drop it all
- * afterwards.
+ * A throwaway database for the report route tests. The routes need the read
+ * grants in db/enable-*-reads.sql, and installing those in the shared test
+ * database would change what every other integration file sees. So these
+ * tests migrate their own database and drop it afterwards.
  */
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 const run = promisify(execFile);
-
-/**
- * The parts of BE-2's schema the report queries read, with the names and
- * rules from docs/data-model.md and ADR 0010. Applied only while the
- * migrations do not create app.reports_to themselves.
- */
-const identityStandIn = `
-  create table app.org_unit (
-    id text primary key, parent_id text references app.org_unit (id), name text not null
-  );
-  create table app.engineer (
-    employee_id text primary key, work_email text not null unique,
-    display_name text not null, department_id text not null references app.org_unit (id)
-  );
-  create table app.manager_edge (
-    engineer_id text not null, manager_id text not null,
-    valid_from date not null, valid_to date, primary key (engineer_id, valid_from)
-  );
-  create function app.reports_to(viewer text, subject text, as_of date) returns boolean
-  language sql stable as $$
-    with recursive chain as (
-      select e.manager_id from app.manager_edge e
-       where e.engineer_id = subject and e.valid_from <= as_of
-         and (e.valid_to is null or e.valid_to > as_of)
-      union
-      select e.manager_id from app.manager_edge e join chain c on e.engineer_id = c.manager_id
-       where e.valid_from <= as_of and (e.valid_to is null or e.valid_to > as_of)
-    )
-    select exists (select from chain where manager_id = viewer)
-  $$;
-  create function app.protect(target regclass, engineer_column name, date_column name)
-  returns void language plpgsql as $$
-  begin
-    execute format('alter table %s enable row level security', target);
-    execute format('alter table %s force row level security', target);
-    execute format(
-      'create policy individual_read on %s for select using ('
-      '%I = current_setting(''app.engineer_id'', true)'
-      ' or ''platform_admin'' = any (string_to_array(coalesce(current_setting(''app.roles'', true), ''''), '',''))'
-      ' or app.reports_to(current_setting(''app.engineer_id'', true), %I, %I))',
-      target, engineer_column, engineer_column, date_column);
-  end
-  $$;
-`;
 
 export interface ReportDb {
   /** Migration owner. Seeds identity rows and raw events. */
@@ -90,11 +44,6 @@ export async function createReportDb(adminUrl: string, appUrl: string): Promise<
   });
   const owner = new pg.Pool({ connectionString: ownerUrl });
   const worker = new pg.Pool({ connectionString: ownerUrl, options: '-c role=fwcoach_rollup' });
-  const { rows } = await owner.query<{ present: boolean }>(
-    "select to_regprocedure('app.reports_to(text,text,date)') is not null as present",
-  );
-  if (!rows[0]?.present) await owner.query(identityStandIn);
-  await owner.query('grant select on app.org_unit, app.engineer, app.manager_edge to fwcoach_app');
   for (const file of [
     'enable-usage-report-reads.sql',
     'enable-skill-adoption-reads.sql',
