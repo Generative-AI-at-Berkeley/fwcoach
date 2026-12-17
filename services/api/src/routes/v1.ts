@@ -2,8 +2,9 @@ import rateLimit from '@fastify/rate-limit';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 
-import { resolvePrincipal, type Principal } from '../auth/principal.js';
-import type { ApiConfig, HttpLimits } from '../config.js';
+import type { IdentityResolver, Principal } from '../auth/principal.js';
+import { resolvePrincipal } from '../auth/principal.js';
+import type { HttpLimits } from '../config.js';
 import { problem } from '../problem.js';
 import { registerSkillAdoption } from './skill-adoption.js';
 import { registerUsageReports } from './usage-reports.js';
@@ -36,11 +37,17 @@ const routes = [
  * looked like. Never gate auth on `request.url` string checks: the router
  * decodes paths, the string check does not.
  */
-export function v1(config: Pick<ApiConfig, 'authMode'> & { limits: HttpLimits; pool: pg.Pool }) {
+export interface V1Options {
+  pool: pg.Pool;
+  identity: IdentityResolver;
+  limits: HttpLimits;
+}
+
+export function v1(config: V1Options) {
   return async function plugin(app: FastifyInstance): Promise<void> {
     app.decorateRequest('principal');
     app.addHook('onRequest', async (request, reply) => {
-      const principal = resolvePrincipal(config.authMode, request);
+      const principal = await resolvePrincipal(config.identity, config.pool, request);
       if (principal === null) {
         await problem(reply, 401, 'Not signed in.');
         return;
