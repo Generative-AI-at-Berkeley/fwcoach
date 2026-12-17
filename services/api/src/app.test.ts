@@ -37,7 +37,7 @@ describe('api', () => {
 
   it('registers every spec route, unimplemented for now', async () => {
     const app = buildApp({ pool: pool(true), authMode: 'local', logger: false });
-    const res = await app.inject({ url: '/v1/fleet/health', headers: { 'x-dev-engineer': 'E1' } });
+    const res = await app.inject({ url: '/v1/me/data', headers: { 'x-dev-engineer': 'E1' } });
     expect(res.statusCode).toBe(501);
   });
 
@@ -117,7 +117,7 @@ describe('api', () => {
     const limits = HttpLimits.parse({ rateLimitMax: 2 });
     const app = buildApp({ pool: pool(true), authMode: 'local', logger: false, limits });
     const as = (engineer: string) =>
-      app.inject({ url: '/v1/fleet/health', headers: { 'x-dev-engineer': engineer } });
+      app.inject({ url: '/v1/me/data', headers: { 'x-dev-engineer': engineer } });
 
     expect((await as('E1')).statusCode).toBe(501);
     expect((await as('E1')).statusCode).toBe(501);

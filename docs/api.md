@@ -13,14 +13,35 @@ marked `x-status: draft`.
 
 | Mode    | How the caller is identified                                               | Where                                                                                                                                            |
 | ------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `oidc`  | Bearer token from the corporate IdP. `sub` maps to `engineer.sso_subject`. | Anywhere real. TODO(BE-2).                                                                                                                       |
+| `oidc`  | Bearer token from the corporate IdP. `sub` maps to `engineer.sso_subject`. | Anywhere real.                                                                                                                                   |
 | `local` | `X-Dev-Engineer: <employee id>`, optional `X-Dev-Roles: platform_admin`    | Only when `NODE_ENV` is `development` or `test`, or with `API_ALLOW_HEADER_AUTH=true` (the compose demo, bound to localhost). Refused otherwise. |
 
 An unset `NODE_ENV` counts as `production`. `local` is refused in production
 whatever `API_ALLOW_HEADER_AUTH` says, and the API exits at startup with the reason.
 
-Roles: `engineer` (everyone), `manager` (derived from `manager_edge` on the
-date viewed, never assigned and never claimable by header), `platform_admin`.
+In `oidc` mode the API verifies the token's signature against the IdP's
+JWKS, and checks issuer, audience and expiry (`src/auth/oidc.ts`). Only
+asymmetric algorithms are accepted. Settings, all required, or the API exits
+at startup:
+
+| Variable                | Meaning                                                  |
+| ----------------------- | -------------------------------------------------------- |
+| `API_OIDC_ISSUER`       | Must equal the token's `iss`.                            |
+| `API_OIDC_AUDIENCE`     | This API's identifier at the IdP. Must be in `aud`.      |
+| `API_OIDC_JWKS_URL`     | Where the IdP publishes its signing keys.                |
+| `API_OIDC_ADMIN_GROUP`  | Members of this group are platform admins.               |
+| `API_OIDC_GROUPS_CLAIM` | The claim that lists groups. Optional, default `groups`. |
+
+A person whose directory row has no `sso_subject` is matched by the token's
+`email` claim against `work_email`. A valid token for someone who is not in
+the directory, or who has left, gets 401. Dev headers are ignored in this mode.
+
+Roles: `engineer` (everyone), `manager` (has a direct report in
+`manager_edge` today, never assigned and never claimable by header or
+token), `platform_admin` (the IdP group above, or `X-Dev-Roles` in local
+mode). `manager` is a label for the dashboard. Whether a caller may see a
+person is decided by `app.can_view` on the date viewed
+([data-model.md](data-model.md#access-control-in-the-database)).
 
 Routes live in an encapsulated Fastify plugin under the `/v1` prefix. Its
 auth hook runs for every route the router matches there and sets
@@ -178,3 +199,26 @@ Synthetic skill response after one engineer uninstalled:
 ```
 
 TODO(BE-2, BE-4): add request and response examples for each route as it lands.
+
+### Fleet health
+
+`GET /v1/fleet/health?from=&to=` is for platform admins. Anyone else gets 403.
+With no range it covers the last seven UTC days, today included. It returns
+`api.FleetHealth`.
+
+- The fleet is every device with at least one row in `ingest_batch` whose
+  owner has not left. A device no engineer is mapped to is counted in
+  `devices.unassigned` and never listed, because a list row needs an owner.
+- `devices.silent` and `silentDevices` are devices with no upload for more
+  than 24 hours. `devices.quiet` and `quietDevices` are the ones past 72
+  hours. Both lists are sorted by owner name.
+- `agentVersions` comes from each device's latest upload, newest version first.
+- `uploads` and `rejections` are counted from `ingest_batch` and
+  `ingest_rejection` over the range. `dataThrough` is the last finished UTC
+  day with an upload.
+- `harnesses` counts devices per harness from events in the range. The
+  collector's own events are left out.
+- `bufferEvictions` sums `buffer.evicted` over the `daemon_heartbeat` events
+  in the range. It is `null` when no heartbeat arrived.
+- `credentialsExpiring` counts devices whose newest unrevoked credential has
+  expired or expires within 7 days.

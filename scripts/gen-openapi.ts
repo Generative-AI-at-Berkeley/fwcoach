@@ -286,8 +286,7 @@ function document(): Record<string, unknown> {
         oidc: {
           type: 'http',
           scheme: 'bearer',
-          description:
-            'Bearer token from the corporate IdP. `sub` maps to engineer.sso_subject. Not implemented yet (BE-2).',
+          description: 'Bearer token from the corporate IdP. `sub` maps to engineer.sso_subject.',
         },
         devHeaders: {
           type: 'apiKey',

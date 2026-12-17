@@ -20,8 +20,6 @@
   // Ticket seams: interfaces that exist so a ticket has something to implement.
   // Drop each line when its ticket lands and something imports the file.
   "ignore": [
-    // TODO(BE-2): AccessPolicy, implemented with a recursive CTE over manager_edge.
-    "services/api/src/access/policy.ts",
     // TODO(BE-2): DirectorySource, with the CSV fallback and the testkit adapter.
     "services/api/src/directory/source.ts",
   ],
