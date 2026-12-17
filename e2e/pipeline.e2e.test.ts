@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 
 import { ClaudeCodeAdapter, formatMessages, normalize } from '@fwcoach/collector';
 import {
+  CollectorRejectReason,
   DEVICE_REGISTER_PATH,
   DeviceRegistration,
   decodeBatch,
@@ -30,12 +31,14 @@ import {
   query,
   replayContaminated,
   replayDay,
+  replayOversized,
   replayShown,
   SEED,
   syntheticOrg,
   waitForStack,
   type ContaminatedUpload,
   type DeviceUpload,
+  type OversizedUpload,
   type ShownUpload,
 } from './runner.js';
 
@@ -241,6 +244,7 @@ let traffic: DayTraffic;
 let uploads: DeviceUpload[];
 let contaminated: ContaminatedUpload;
 let shownUpload: ShownUpload;
+let oversizedUpload: OversizedUpload;
 
 beforeAll(async () => {
   await waitForStack();
@@ -252,6 +256,9 @@ beforeAll(async () => {
     throw new Error('generateDay returned no devices. Check syntheticOrg().');
   contaminated = await replayContaminated(first);
   shownUpload = await replayShown(first);
+  if (traffic.oversized === null)
+    throw new Error('generateDay returned no oversized event. Check syntheticOrg().');
+  oversizedUpload = await replayOversized(traffic.oversized);
 }, 180_000);
 afterAll(closeDb);
 
@@ -433,7 +440,32 @@ describe('end to end', () => {
         ]);
       });
     });
-    it.todo('AG-1: the collector sends an event too big to upload as event_rejected, never itself');
+    it('AG-1: the collector sends an event too big to upload as event_rejected, never itself', async () => {
+      const { deviceId, oversizedId, uploaded, outcomes } = oversizedUpload;
+      // The 413 for the event alone, then the replacement accepted.
+      expect(outcomes.map((o) => o.kind)).toEqual(['too_large', 'accepted']);
+      expect(uploaded).not.toContain(oversizedId);
+      const rows = await query<{
+        device_id: string;
+        event_type: string;
+        rejected_id: string | null;
+        reason: string | null;
+      }>(
+        `select device_id, event_type,
+                payload->'data'->'rejected'->>'event_id' as rejected_id,
+                payload->'data'->'rejected'->>'reason' as reason
+         from app.event where msg_id = any($1::uuid[])`,
+        [[...uploaded, oversizedId]],
+      );
+      expect(rows).toEqual([
+        {
+          device_id: deviceId,
+          event_type: EventType.EventRejected,
+          rejected_id: oversizedId,
+          reason: CollectorRejectReason.TooLarge,
+        },
+      ]);
+    });
   });
 
   describe('harnesses', () => {
