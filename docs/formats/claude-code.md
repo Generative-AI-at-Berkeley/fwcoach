@@ -295,6 +295,16 @@ malformed lines is logged once per file per pass. How names are bucketed and
 capped, and that counts are cumulative, is under [Record types](#record-types).
 The live run flagged `user.queueSkipAttachments`, new since this doc was first
 written. It is not read and stays counted until we know what it is.
+A later dry run on this install flagged two more `user` fields, both on tool
+result records. Only their shape was checked, never their values:
+
+- `user.sandboxViolations`: an array, empty in every sighting. Seen on failed
+  tool results, written by 2.1.337.
+- `user.executedInput`: an object `{sources: string[]}`. Seen on successful
+  tool results, written by 2.1.339. The strings may be tool input, so the
+  adapter must never read them.
+
+Neither is read. Both stay counted as drift until we know what they mean.
 
 **Reconciliation.** `tokens.test.ts` compares per-session totals, with
 subagents inside their parent, against `cost-state` or the hand-checked
@@ -378,3 +388,4 @@ requests did not, as expected.
   `claude -p` probe on 2.1.336 ran the subagent in the background
   (`isAsync: true`), even when asked to wait.
 - What `user.queueSkipAttachments` means. Counted as drift.
+- What `user.sandboxViolations` and `user.executedInput` mean. Counted as drift.
