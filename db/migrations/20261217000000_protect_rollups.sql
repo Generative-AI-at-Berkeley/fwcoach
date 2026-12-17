@@ -1,6 +1,8 @@
 -- migrate:up
 
--- BE-3's facts and rollups, readable by the API under the BE-2 rule. Each
+-- BE-3's facts and rollups, readable by the API under the BE-2 rule. This
+-- replaces db/enable-usage-report-reads.sql and enable-skill-adoption-reads.sql,
+-- which BE-3 left to apply by hand. Each
 -- per-engineer table gets the individual_read policy from app.protect(), so
 -- a caller sees a row only if app.can_view allows them that engineer on that
 -- row's day. The rollup worker keeps its own policy from BE-3.
