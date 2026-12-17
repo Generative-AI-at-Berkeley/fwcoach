@@ -157,8 +157,9 @@ export async function collectOnce(
       }
       if (!detected.installed) continue;
 
-      // TODO(AG-4): use the adapter's cursorKey once HarnessAdapter has one.
-      const cursorKey = `${adapter.harness}:events`;
+      // The session reader and the skill inventory share a harness, so each
+      // keeps its own key or one overwrites the other's cursor (#66).
+      const cursorKey = adapter.cursorKey ?? `${adapter.harness}:events`;
       const { observations, cursor } = await adapter.collect({
         since: deps.cursors.get(cursorKey),
         signal,

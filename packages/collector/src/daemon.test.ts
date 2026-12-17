@@ -751,6 +751,28 @@ describe('collectOnce cursors', () => {
     });
   });
 
+  it('keeps a second adapter for the same harness under its own cursorKey', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
+    const sessions = cursorAdapter();
+    const inventory = cursorAdapter();
+    const keyed = { ...inventory.adapter, cursorKey: 'claude-code:inventory' };
+    const run = () =>
+      collectOnce(
+        { ...deps([sessions.adapter, keyed]), cursors: FileCursorStore.open(stateDir, silent) },
+        live(),
+      );
+
+    await run();
+    await run();
+
+    expect(JSON.parse(readFileSync(join(stateDir, CURSOR_FILE), 'utf8'))).toEqual({
+      'claude-code:events': { offset: 2 },
+      'claude-code:inventory': { offset: 2 },
+    });
+    expect(sessions.since).toEqual([undefined, { offset: 1 }]);
+    expect(inventory.since).toEqual([undefined, { offset: 1 }]);
+  });
+
   it('writes the cursor file at 0600 over a leftover temp file from a crash', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
     writeFileSync(join(stateDir, `${CURSOR_FILE}.tmp`), '{}', { mode: 0o644 });
