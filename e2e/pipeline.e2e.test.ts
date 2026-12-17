@@ -1,6 +1,14 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -584,6 +592,52 @@ describe('end to end', () => {
       expect(await res.json()).toEqual({});
     });
 
+    it('AG-4: a Kiro session with a subagent lands with credits and the parent link set', async () => {
+      const parent = 'sess_00000000-0000-4000-8000-00000000a001';
+      const subagent = '40000000-0000-4000-8000-00000000000b';
+      const root = join(
+        import.meta.dirname,
+        '..',
+        'packages',
+        'collector',
+        'fixtures',
+        'kiro',
+        'subagent',
+        'kiro',
+      );
+      const { observations } = await new KiroAdapter({ root }).collect({
+        since: undefined,
+        signal: new AbortController().signal,
+      });
+      const ctx = {
+        harness: Harness.Kiro,
+        harnessVersion: null,
+        agentVersion: '0.1.0',
+        deviceId: 'dev_E2E_AG4',
+      };
+      const events = observations.map((o) => normalize(o, ctx));
+
+      // Credits once, on the parent turn.
+      const credited = events.filter((e) => e.ext.fwcoach?.credits !== undefined);
+      expect(credited.map((e) => [e.session.session_id, e.ext.fwcoach?.credits?.unit])).toEqual([
+        [parent, 'credit'],
+      ]);
+      // The subagent run is the parent's agent_invoked, and work inside it carries the link.
+      const agents = events.filter((e) => e.event_type === EventType.AgentInvoked);
+      expect(agents.length).toBeGreaterThan(0);
+      for (const agent of agents) expect(agent.session.session_id).toBe(parent);
+      const sub = events.filter((e) => e.ext.fwcoach?.is_subagent === true);
+      expect(sub.length).toBeGreaterThan(0);
+      for (const event of sub) {
+        expect(event.session.session_id).toBe(parent);
+        expect(event.ext.fwcoach).toMatchObject({ subagent_id: subagent });
+      }
+
+      const res = await upload(events);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({});
+    });
+
     it('AG-4: an installed but never-invoked skill shows as installed with zero invocations', async () => {
       const home = mkdtempSync(join(tmpdir(), 'fwcoach-e2e-ag4-'));
       try {
@@ -601,6 +655,14 @@ describe('end to end', () => {
         put(join(skills, 'review/SKILL.md'), '---\nname: review\n---\nReview.\n');
         put(join(skills, 'lint/SKILL.md'), '---\nname: lint\n---\nLint.\n');
         const session = await claudeCodeEvents('skill');
+        // The same session on disk in this home, so the local report can count it.
+        cpSync(
+          join(CLAUDE_CODE_FIXTURES, 'skill', 'claude', 'projects'),
+          join(claude, 'projects'),
+          {
+            recursive: true,
+          },
+        );
 
         // Installed: the inventory snapshot carries both skills.
         const [scanner] = defaultScanners({ home });
@@ -634,6 +696,9 @@ describe('end to end', () => {
           signal: new AbortController().signal,
         });
         expect(report).toContain('example-plugin:lint  (plugin)');
+        // The invoked one is listed as used, with its invocation count.
+        const used = report.slice(report.indexOf('Most used'), report.indexOf('Never used'));
+        expect(used).toMatch(/^ +[1-9]\d* {2}example-plugin:review$/m);
 
         const res = await upload(snapshot);
         expect(res.status).toBe(200);
