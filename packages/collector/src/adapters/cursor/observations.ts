@@ -1,15 +1,9 @@
 import { EventType, GenerationStatus } from '@fwcoach/contracts';
 
+import { ArtifactKind, InvocationSource } from '../invocation.js';
 import type { Observation } from '../types.js';
 import type { BubbleRecord, ComposerRecord, ToolCall, ToolResult } from './records.js';
-import {
-  ArtifactKind,
-  EDIT_TOOL,
-  InvocationSource,
-  SUBAGENT_TOOL,
-  ToolStatus,
-  UNKNOWN,
-} from './values.js';
+import { EDIT_TOOL, SUBAGENT_TOOL, ToolStatus, UNKNOWN } from './values.js';
 
 /** Which session a composer's events belong to. */
 export interface SessionRef {

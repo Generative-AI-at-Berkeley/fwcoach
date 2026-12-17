@@ -31,9 +31,5 @@ export const TOOL_RESULT_PART = 'tool-result';
 export const VERIFIED_COMPOSER_VERSIONS: ReadonlySet<number> = new Set([13, 16]);
 export const VERIFIED_BUBBLE_VERSIONS: ReadonlySet<number> = new Set([3]);
 
-export const ArtifactKind = { Agent: 'agents' } as const;
-
-export const InvocationSource = { Tool: 'tool' } as const;
-
 /** Sent in place of a name that is not a plain identifier. */
 export const UNKNOWN = 'unknown';
