@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "tsx watch --env-file-if-exists=../../.env --conditions=@fwcoach/source src/main.ts",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "bench": "tsx --env-file-if-exists=../../.env --conditions=@fwcoach/source bench/ingest.bench.ts"
   },
   "dependencies": {
     "@fwcoach/contracts": "workspace:*",
@@ -21,7 +22,9 @@
     "dist"
   ],
   "devDependencies": {
+    "@types/autocannon": "7.12.7",
     "@types/pg": "8.23.1",
+    "autocannon": "9.0.0",
     "fast-check": "4.11.0"
   }
 }

@@ -19,6 +19,7 @@ import {
   TelemetryEvent,
   type OtlpLogsRequest,
 } from '@fwcoach/contracts';
+import pg from 'pg';
 import { Pool } from 'undici';
 
 import { CountCheck, loadConfig, type LoadConfig } from './config.js';
@@ -111,8 +112,9 @@ async function registerDevices(
   runId: string,
   devices: number,
   concurrency: number,
-): Promise<string[]> {
+): Promise<{ credentials: string[]; deviceIds: string[] }> {
   const credentials: string[] = [];
+  const deviceIds: string[] = [];
   let next = 0;
   const worker = async () => {
     while (next < devices) {
@@ -130,11 +132,13 @@ async function registerDevices(
       if (res.statusCode !== 200) {
         throw new Error(`Registering device ${String(device)} answered ${String(res.statusCode)}.`);
       }
-      credentials[device] = DeviceRegistration.parse(JSON.parse(body)).credential;
+      const registered = DeviceRegistration.parse(JSON.parse(body));
+      credentials[device] = registered.credential;
+      deviceIds[device] = registered.device_id;
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, devices) }, worker));
-  return credentials;
+  return { credentials, deviceIds };
 }
 
 function check(planned: Planned, status: number, body: string): Outcome {
@@ -180,8 +184,14 @@ async function main(): Promise<void> {
   };
 
   let credentials: string[];
+  let deviceIds: string[];
   try {
-    credentials = await registerDevices(pool, runId, profile.devices, profile.maxInFlight);
+    ({ credentials, deviceIds } = await registerDevices(
+      pool,
+      runId,
+      profile.devices,
+      profile.maxInFlight,
+    ));
   } catch (error) {
     throw new Error(
       `Could not register devices at ${url.origin}: ${error instanceof Error ? error.message : String(error)} Start ingest with docker compose up -d --wait, or set INGEST_URL.`,
@@ -283,7 +293,12 @@ async function main(): Promise<void> {
   const elapsedS = (performance.now() - t0) / 1000;
   await pool.close();
 
-  const counted = config.countCheck === CountCheck.ComposeLogs ? composeCounts(startedAt) : null;
+  const counted =
+    config.countCheck === CountCheck.Postgres
+      ? await postgresCounts(config.databaseUrl, deviceIds)
+      : config.countCheck === CountCheck.ComposeLogs
+        ? composeCounts(startedAt)
+        : null;
 
   const validSent = sent[RequestKind.Valid] + sent[RequestKind.Replay];
   const validErrorRate = validSent === 0 ? 0 : validFailures / validSent;
@@ -307,7 +322,7 @@ async function main(): Promise<void> {
     for (const key of ['inserted', 'duplicates', 'rejected'] as const) {
       if (counted[key] !== expected[key])
         misses.push(
-          `ingest logged ${String(counted[key])} ${key}, expected ${String(expected[key])}`,
+          `ingest counted ${String(counted[key])} ${key}, expected ${String(expected[key])}`,
         );
     }
   }
@@ -365,9 +380,42 @@ async function main(): Promise<void> {
 }
 
 /**
+ * What this run's devices left in Postgres. Every device is new per run, so
+ * its rows are this run's. Stored is counted on app.event itself, so a
+ * replay stored twice shows up here even if the batch counts agree with it.
+ */
+async function postgresCounts(
+  databaseUrl: string | undefined,
+  deviceIds: readonly string[],
+): Promise<{ inserted: number; duplicates: number; rejected: number }> {
+  if (databaseUrl === undefined) {
+    throw new Error('LOAD_COUNT_CHECK=postgres needs APP_DATABASE_URL.');
+  }
+  const client = new pg.Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const { rows } = await client.query<{ inserted: string; duplicates: string; rejected: string }>(
+      `select (select count(*) from app.event where device_id = any($1))::text as inserted,
+              coalesce(sum(duplicates), 0)::text as duplicates,
+              coalesce(sum(rejected), 0)::text as rejected
+       from app.ingest_batch where device_id = any($1)`,
+      [deviceIds],
+    );
+    const row = rows[0];
+    return {
+      inserted: Number(row?.inserted ?? 0),
+      duplicates: Number(row?.duplicates ?? 0),
+      rejected: Number(row?.rejected ?? 0),
+    };
+  } finally {
+    await client.end();
+  }
+}
+
+/**
  * ingest-mock logs one `batch stored` line per request with what it stored.
- * Summing them is the only view of its in-memory store from outside.
- * TODO(BE-1): count app.ingest_msg and app.event rows instead, as e2e does.
+ * Summing them reads the store from outside, for a target whose database
+ * you cannot reach.
  */
 function composeCounts(since: Date): { inserted: number; duplicates: number; rejected: number } {
   const result = spawnSync(
