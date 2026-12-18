@@ -445,8 +445,24 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
     expect((await get(`/v1/skills/adoption?${range}`, outsider)).statusCode).toBe(403);
   });
 
-  // Runs before the practice rules below are seeded.
+  // Runs before the findings below are seeded.
+  it('practice health answers 200 with the migrated catalog and no findings', async () => {
+    const res = await get(`/v1/practice/health?${range}`, lead, true);
+    expect(res.statusCode).toBe(200);
+    const body = api.PracticeHealth.parse(res.json());
+    // Sorted by name.
+    expect(body.rules.map((rule) => [rule.ruleId, rule.severity, rule.engineers])).toEqual([
+      ['empty-session', api.FindingSeverity.Info, 0],
+      ['tool-failures', api.FindingSeverity.Critical, 0],
+      ['unlinked-subagent', api.FindingSeverity.Info, 0],
+      ['long-session', api.FindingSeverity.Warning, 0],
+    ]);
+    expect(body.totals.engineersWithFindings).toBe(0);
+  });
+
+  // The checks below seed their own rules, so they start from an empty catalog.
   it('practice health answers 503 while the rule catalog is empty', async () => {
+    await db.owner.query('delete from app.practice_rule');
     const res = await get(`/v1/practice/health?${range}`, lead, true);
     expect(res.statusCode).toBe(503);
     const body = parseProblem(res);
