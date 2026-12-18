@@ -11,6 +11,7 @@
  * the demo carries on without them. See docs/runbooks/demo.md.
  */
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 import {
   DEVICE_REGISTER_PATH,
@@ -303,6 +304,37 @@ async function replayTraffic(
   }
 }
 
+/**
+ * Loads the committed price book before the rollup, which prices each day as
+ * it writes it. Without it every cost is null. The job only adds rows, so
+ * re-running the demo is safe. The seed goes in on stdin because the image
+ * does not carry db/seeds.
+ */
+function loadPrices(): void {
+  step('Price book (prices job)');
+  const seed = readFileSync(new URL('../../db/seeds/price_book.json', import.meta.url), 'utf8');
+  const result = compose(
+    [
+      'exec',
+      '-T',
+      '-e',
+      `APP_DATABASE_URL=${COMPOSE_OWNER_URL}`,
+      'api',
+      'node',
+      'dist/jobs/cli.js',
+      'prices',
+      '/dev/stdin',
+    ],
+    { quiet: true, input: seed },
+  );
+  if (result.ok) {
+    say('   loaded db/seeds/price_book.json');
+    return;
+  }
+  const reason = /Error: (.*)/.exec(result.stderr)?.[1] ?? 'the job failed';
+  degrade('BE-4', reason);
+}
+
 function runRollup(): void {
   step('Daily rollup job');
   const day = yesterdayUtc();
@@ -422,6 +454,7 @@ async function up(config: DemoConfig): Promise<void> {
   const hasEvents = reportSchema();
   const people = seedOrg(config);
   await replayTraffic(config, people, hasEvents);
+  loadPrices();
   runRollup();
   const identity = pickIdentity(people);
   const apiServes = await probeApi(config, identity);
