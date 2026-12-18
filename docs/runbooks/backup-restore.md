@@ -17,12 +17,15 @@ proposals and say so.
   `public.schema_migrations`, which tells dbmate what is applied. Raw events
   past retention and `access_log` exist nowhere else.
 - **Not in the dump: roles.** Roles are cluster-wide, so `pg_dump` skips
-  `fwcoach_app`, `fwcoach_rollup`, the login users, their passwords and their role-level
+  `fwcoach_app`, `fwcoach_rollup`, `fwcoach_department_share`, the login users, their passwords and their role-level
   timeouts. On a new server, create them before restoring:
 
   ```sql
   create role fwcoach_app nologin nosuperuser nobypassrls;
   create role fwcoach_rollup nologin nosuperuser nobypassrls;
+  create role fwcoach_department_share nologin nosuperuser nobypassrls;
+  -- the restoring user hands it a function, without taking its reads
+  grant fwcoach_department_share to <restoring user> with inherit false, set true;
   -- then each service login user, with its password from the secret store
   grant fwcoach_app to <service user>;
   grant fwcoach_rollup to <rollup worker user>;
@@ -91,7 +94,9 @@ scripts/db/compare.sh
   table is the same or a little higher, never lower.
 - The restored database is owned by whoever ran the restore (`--no-owner`).
   Services stay non-owners through `fwcoach_app`, so row-level security still
-  applies to them.
+  applies to them. The one exception is `app.department_skill_share`, which
+  `restore.sh` gives back to `fwcoach_department_share`. It refuses to run
+  under any other owner.
 
 To recover a few rows (a partition dropped by mistake, see
 [retention.md](retention.md)), copy them from `fwcoach_restore` into the live

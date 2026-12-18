@@ -24,7 +24,7 @@ if [ "$(q "select count(*) from pg_namespace where nspname = 'app'")" != 0 ]; th
 fi
 
 # Roles are cluster-wide, so the dump refers to them without creating them.
-for role in fwcoach_app fwcoach_rollup; do
+for role in fwcoach_app fwcoach_rollup fwcoach_department_share; do
   if [ "$(q "select count(*) from pg_roles where rolname = '$role'")" = 0 ]; then
     echo "Role $role does not exist on the target server. Create it first (docs/runbooks/backup-restore.md)." >&2
     exit 1
@@ -36,5 +36,15 @@ done
 # every environment, whatever it is called there.
 pg_restore --no-password --no-owner --single-transaction --exit-on-error \
   --dbname="$DATABASE_URL" "$dump"
+
+# --no-owner hands every object to the restoring user. The department share
+# function must run as its own role (see its migration), and refuses to run
+# otherwise, so give it back. A dump from before that migration has no such
+# function.
+q "do \$\$ begin
+  if to_regprocedure('app.department_skill_share(text, date, date)') is not null then
+    alter function app.department_skill_share(text, date, date) owner to fwcoach_department_share;
+  end if;
+end \$\$"
 
 echo "Restored $dump. Compare it with scripts/db/compare.sh before relying on it."
