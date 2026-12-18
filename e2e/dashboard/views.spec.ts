@@ -119,6 +119,7 @@ function firstPage<T extends { managerName: string }>(teams: readonly T[]): T[] 
 
 const SKILLS = /^\/api\/v1\/skills\/adoption$/;
 const ORG = /^\/api\/v1\/org\/[^/]+\/overview$/;
+const ORG_TREND = /^\/api\/v1\/org\/[^/]+\/trend$/;
 const LEADER = /^\/api\/v1\/leaders\/[^/]+\/rollup$/;
 const PRACTICE = /^\/api\/v1\/practice\/health$/;
 
@@ -228,6 +229,24 @@ test.describe('numbers match the API', () => {
         ),
       ).toBeVisible();
     }
+  });
+
+  test('org usage trend', async ({ page }) => {
+    const data = await open(page, '/org', ORG_TREND, (body) => api.OrgTrend.parse(body));
+    const last = data.days.at(-1);
+    if (data.days.length < 2 || !last) {
+      await expect(page.getByText('Not enough days')).toBeVisible();
+      return;
+    }
+    // Each chart names its latest day's value for screen readers.
+    await expect(
+      page.getByRole('group', { name: /^Active engineers, daily from/ }),
+    ).toHaveAccessibleName(
+      new RegExp(`Latest ${integer.format(last.activeEngineers)} engineers\\.`),
+    );
+    await expect(page.getByRole('group', { name: /^Sessions, daily from/ })).toHaveAccessibleName(
+      new RegExp(`Latest ${integer.format(last.sessions)} sessions\\.`),
+    );
   });
 
   test('leader drill-down', async ({ page }) => {

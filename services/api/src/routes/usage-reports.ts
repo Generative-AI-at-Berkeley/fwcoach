@@ -106,6 +106,69 @@ const leaderMembership = `select e.employee_id as engineer_id, d.day
     and ($5 or $4 = $3 or app.reports_to($4, $3, d.day))
     and ($5 or app.reports_to($4, e.employee_id, d.day))`;
 
+type OrgScope =
+  | { ok: true; unit: { id: string; name: string }; roster: string[] }
+  | { ok: false; status: 403 | 404 | 503; detail: string };
+
+/**
+ * Who the org routes count, and whether the caller may see them. Params are
+ * `[from, to, orgUnitId, callerId, admin]`, as `orgMembership` reads them.
+ */
+async function orgScope(
+  client: pg.PoolClient,
+  params: unknown[],
+  admin: boolean,
+): Promise<OrgScope> {
+  if (!(await reportPolicyReady(client)))
+    return { ok: false, status: 503, detail: 'Rollup access is unavailable.' };
+  const roster = await client.query<{ engineer_id: string }>(
+    `select distinct engineer_id from (${orgMembership}) member`,
+    params,
+  );
+  if (!admin && roster.rows.length === 0)
+    return { ok: false, status: 403, detail: 'This org is outside your scope.' };
+  const unit = await client.query<{ id: string; name: string }>(
+    'select id, name from app.org_unit where id = $1',
+    [params[2]],
+  );
+  if (!unit.rows[0]) return { ok: false, status: 404, detail: 'Org unit was not found.' };
+  return { ok: true, unit: unit.rows[0], roster: roster.rows.map((row) => row.engineer_id) };
+}
+
+/**
+ * Org totals for each finished rollup day in the range. A day with no rollup
+ * yet has no row in `rollup_day`, so it is left out rather than sent as zero.
+ * Sessions count on the day they started, as the overview counts them.
+ */
+const orgTrend = `
+  with member as (${orgMembership}),
+  facts as (
+    select r.day, r.engineer_id, r.requests, r.tokens_total as tokens, r.credits,
+      0 as started, r.cost_usd, r.requests * coalesce(r.cost_coverage, 0) as priced
+    from app.request_rollup_daily r join member m using (day, engineer_id)
+    union all
+    select s.day, s.engineer_id, 0, null, null, (s.started_at is not null)::int, null, 0
+    from app.session_activity_daily s join member m using (day, engineer_id)
+  )
+  select d.day::text as day, count(distinct f.engineer_id)::int as active_engineers,
+    coalesce(sum(f.started), 0)::int as sessions, sum(f.tokens)::float8 as tokens,
+    sum(f.credits)::float8 as credits, coalesce(sum(f.requests), 0)::float8 as requests,
+    sum(f.cost_usd)::text as cost_usd, coalesce(sum(f.priced), 0)::float8 as priced_requests
+  from app.rollup_day d left join facts f on f.day = d.day
+  where d.day >= $1 and d.day < $2
+  group by d.day order by d.day`;
+
+type TrendRow = {
+  day: string;
+  active_engineers: number;
+  sessions: number;
+  tokens: number | null;
+  credits: number | null;
+  requests: number;
+  cost_usd: string | null;
+  priced_requests: number;
+};
+
 export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
   app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/overview', async (request, reply) => {
     const range = reportRange(request.query);
@@ -122,20 +185,10 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
       pool,
       caller,
       async (client) => {
-        if (!(await reportPolicyReady(client)))
-          return problem(reply, 503, 'Rollup access is unavailable.');
         const params = [range.from, range.to, request.params.orgUnitId, caller.engineerId, admin];
-        const roster = await client.query<{ engineer_id: string }>(
-          `select distinct engineer_id from (${orgMembership}) member`,
-          params,
-        );
-        if (!admin && roster.rows.length === 0)
-          return problem(reply, 403, 'This org is outside your scope.');
-        const unit = await client.query<{ id: string; name: string }>(
-          'select id, name from app.org_unit where id = $1',
-          [request.params.orgUnitId],
-        );
-        if (!unit.rows[0]) return problem(reply, 404, 'Org unit was not found.');
+        const scope = await orgScope(client, params, admin);
+        if (!scope.ok) return problem(reply, scope.status, scope.detail);
+        const { roster, unit } = scope;
         const { rows } = await client.query<Usage>(
           `with member as (${orgMembership}), ${measurements}`,
           params,
@@ -168,11 +221,11 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
         });
         const { engineers, activeEngineers, subagentShare, cost } = summary(
           rows,
-          roster.rows.length,
+          roster.length,
           explainFor(),
         );
         return api.OrgOverview.parse({
-          orgUnit: unit.rows[0],
+          orgUnit: unit,
           range,
           dataThrough: await dataThrough(client, range),
           engineers,
@@ -180,10 +233,44 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
           subagentShare,
           cost,
           harnesses,
-          sessionsPerEngineer: distribution(
-            roster.rows.map((row) => row.engineer_id),
-            rows,
-          ),
+          sessionsPerEngineer: distribution(roster, rows),
+        });
+      },
+      { snapshot: true },
+    );
+  });
+
+  app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/trend', async (request, reply) => {
+    const range = reportRange(request.query);
+    if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range.');
+    const caller = request.principal;
+    const admin = caller.roles.includes(Role.PlatformAdmin);
+    return withCaller(
+      pool,
+      caller,
+      async (client) => {
+        const params = [range.from, range.to, request.params.orgUnitId, caller.engineerId, admin];
+        const scope = await orgScope(client, params, admin);
+        if (!scope.ok) return problem(reply, scope.status, scope.detail);
+        const { rows } = await client.query<TrendRow>(orgTrend, params);
+        return api.OrgTrend.parse({
+          orgUnit: scope.unit,
+          range,
+          dataThrough: await dataThrough(client, range),
+          days: rows.map((row) => ({
+            day: row.day,
+            activeEngineers: row.active_engineers,
+            sessions: row.sessions,
+            tokens: row.tokens,
+            credits: row.credits,
+            cost: costTotal([
+              {
+                costUsd: row.cost_usd,
+                requests: row.requests,
+                pricedRequests: row.priced_requests,
+              },
+            ]),
+          })),
         });
       },
       { snapshot: true },

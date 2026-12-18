@@ -4,10 +4,10 @@ import { Table } from '@freshworks/dew-components';
 import type { api } from '@fwcoach/contracts';
 import { useQuery } from '@tanstack/react-query';
 
-import { Histogram, Meter } from '@/components/common/charts';
+import { Histogram, Meter, TrendChart } from '@/components/common/charts';
 import { Section } from '@/components/common/section';
 import { TableFrame } from '@/components/common/table-frame';
-import { QueryView } from '@/components/common/states';
+import { EmptyState, QueryView } from '@/components/common/states';
 import { Figure, Summary } from '@/components/common/summary';
 import { Secondary, Value } from '@/components/common/value';
 import { Page } from '@/components/layout/page';
@@ -98,12 +98,72 @@ function CostBreakdown({ cost }: { cost: api.Cost }) {
   );
 }
 
+const TREND_HEIGHT = 200;
+
+/**
+ * Org totals per day from `/v1/org/{id}/trend`. Totals only, so no person is
+ * named. The API lists only days with a finished rollup, so a day it has not
+ * reached is absent from the chart, never drawn as zero.
+ */
+function UsageTrend({ orgUnitId }: { orgUnitId: string }) {
+  const { range } = useRange();
+  const query = useQuery({
+    queryKey: queryKeys.orgTrend(orgUnitId, range),
+    queryFn: () => apiClient.orgTrend(orgUnitId, range),
+  });
+  return (
+    <QueryView query={query}>
+      {(data) => {
+        const days = data.days.map((d) => d.day);
+        if (days.length < 2) {
+          return (
+            <Section title="Usage by day">
+              <EmptyState
+                title="Not enough days"
+                description="Pick a longer period, or wait for the next daily rollup."
+              />
+            </Section>
+          );
+        }
+        return (
+          <div className={styles.twoCol}>
+            <Section title="Active engineers by day" info="Engineers with any usage each day.">
+              <TrendChart
+                days={days}
+                unit="engineers"
+                height={TREND_HEIGHT}
+                series={[
+                  {
+                    label: 'Active engineers',
+                    kind: 'primary',
+                    values: data.days.map((d) => d.activeEngineers),
+                  },
+                ]}
+              />
+            </Section>
+            <Section
+              title="Sessions by day"
+              info="Sessions started each day. One that runs past midnight counts on its first day."
+            >
+              <TrendChart
+                days={days}
+                unit="sessions"
+                height={TREND_HEIGHT}
+                series={[
+                  { label: 'Sessions', kind: 'primary', values: data.days.map((d) => d.sessions) },
+                ]}
+              />
+            </Section>
+          </div>
+        );
+      }}
+    </QueryView>
+  );
+}
+
 /**
  * Org overview for a department head (spec 7.6). Cursor IDE and Cursor Agent
  * are separate rows. Every cost carries its coverage.
- *
- * TODO(X-3): usage trend. The API has no trend shape for this route yet
- * (`api.OrgOverview` carries totals only); it needs one agreed with BE-3.
  */
 export function OrgView({ orgUnitId }: { orgUnitId: string }) {
   const { range } = useRange();
@@ -140,6 +200,8 @@ export function OrgView({ orgUnitId }: { orgUnitId: string }) {
                 value={<Value value={data.subagentShare} format={formatPercent} />}
               />
             </Summary>
+
+            <UsageTrend orgUnitId={orgUnitId} />
 
             <Section
               title="By tool"

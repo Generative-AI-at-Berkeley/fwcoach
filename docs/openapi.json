@@ -165,6 +165,68 @@
         }
       }
     },
+    "/v1/org/{orgUnitId}/trend": {
+      "get": {
+        "summary": "Managers of that unit, admins. Org totals per day.",
+        "description": "Draft. The response shape is the dashboard's proposal and BE-3 owns the final one. Returns 501 until BE-3 lands.",
+        "x-status": "draft",
+        "x-ticket": "BE-3",
+        "parameters": [
+          {
+            "name": "orgUnitId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "First UTC day of the range, inclusive.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "UTC day the range ends, exclusive.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgTrend"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. `detail` says what broke and what to do.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/leaders/{managerId}/rollup": {
       "get": {
         "summary": "That manager and their chain, admins.",
@@ -1609,6 +1671,74 @@
           "sessionsPerEngineer",
           "subagentShare"
         ],
+        "additionalProperties": false
+      },
+      "OrgTrend": {
+        "type": "object",
+        "properties": {
+          "orgUnit": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "additionalProperties": false
+          },
+          "range": {
+            "$ref": "#/components/schemas/Range"
+          },
+          "dataThrough": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Day"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgTrendDay"
+            }
+          }
+        },
+        "required": ["orgUnit", "range", "dataThrough", "days"],
+        "additionalProperties": false
+      },
+      "OrgTrendDay": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "$ref": "#/components/schemas/Day"
+          },
+          "activeEngineers": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "sessions": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/Measured"
+          },
+          "credits": {
+            "$ref": "#/components/schemas/Measured"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Cost"
+          }
+        },
+        "required": ["day", "activeEngineers", "sessions", "tokens", "credits", "cost"],
         "additionalProperties": false
       },
       "PersonRef": {

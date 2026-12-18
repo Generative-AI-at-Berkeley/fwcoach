@@ -33,3 +33,34 @@ export const OrgOverview = z.strictObject({
   subagentShare: Coverage.nullable(),
 });
 export type OrgOverview = z.infer<typeof OrgOverview>;
+
+/**
+ * `GET /v1/org/{orgUnitId}/trend`. Org totals per UTC day, for the usage
+ * trend on the org overview. Same access and scope as the overview. Totals
+ * only: nothing in it names or orders a person (spec 8).
+ */
+export const OrgTrendDay = z.strictObject({
+  day: Day,
+  /** Engineers with any usage or session that day. */
+  activeEngineers: z.number().int().nonnegative(),
+  /** Sessions started that day. A session that runs past midnight counts once, on its first day. */
+  sessions: z.number().int().nonnegative(),
+  tokens: Measured,
+  /** Kiro reports credits. Never converted to tokens (ADR 0005). */
+  credits: Measured,
+  cost: Cost,
+});
+export type OrgTrendDay = z.infer<typeof OrgTrendDay>;
+
+export const OrgTrend = z.strictObject({
+  orgUnit: z.strictObject({ id: z.string(), name: z.string() }),
+  range: Range,
+  /** Last day with a finished rollup. */
+  dataThrough: Day.nullable(),
+  /**
+   * Every day in the range with a finished rollup, oldest first. A day the
+   * rollup has not reached is left out, never sent as zeros.
+   */
+  days: z.array(OrgTrendDay),
+});
+export type OrgTrend = z.infer<typeof OrgTrend>;

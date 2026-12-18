@@ -352,6 +352,51 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
     expect((await get(`/v1/org/ou-sales/overview?${range}`, lead)).statusCode).toBe(403);
   });
 
+  it('org trend lists each rolled-up day, and its days add up to the overview', async () => {
+    const res = await get(`/v1/org/ou-eng/trend?${range}`, lead, true);
+    expect(res.statusCode).toBe(200);
+    const body = api.OrgTrend.parse(res.json());
+    expect(body.dataThrough).toBe(after);
+    // Only the two rolled-up days. The days around them are not sent as zeros.
+    expect(body.days).toEqual([
+      {
+        day: before,
+        activeEngineers: 2,
+        sessions: 2,
+        tokens: 150,
+        credits: null,
+        cost: { costUsd: null, costCoverage: 0 },
+      },
+      {
+        day: after,
+        activeEngineers: 3,
+        sessions: 3,
+        tokens: 200,
+        credits: 5,
+        cost: expect.objectContaining({ costUsd: 0.2 }) as unknown,
+      },
+    ]);
+    const overview = api.OrgOverview.parse(
+      (await get(`/v1/org/ou-eng/overview?${range}`, lead, true)).json(),
+    );
+    const sessions = overview.harnesses.reduce((n, row) => n + row.sessions, 0);
+    expect(body.days.reduce((n, day) => n + day.sessions, 0)).toBe(sessions);
+    expect(body.days.at(-1)?.cost.costCoverage).toBeGreaterThan(0);
+  });
+
+  it('org trend keeps the overview scope: days a person reported elsewhere are not counted', async () => {
+    const body = api.OrgTrend.parse((await get(`/v1/org/ou-eng/trend?${range}`, m2)).json());
+    // Before the reorg nobody in ou-eng reported to m2. After it, b and c did.
+    expect(body.days.map((day) => [day.day, day.activeEngineers, day.tokens])).toEqual([
+      [before, 0, null],
+      [after, 2, 70],
+    ]);
+    expect((await get(`/v1/org/ou-sales/trend?${range}`, lead)).statusCode).toBe(403);
+    expect((await get(`/v1/org/ou-eng/trend?from=${after}&to=${before}`, lead)).statusCode).toBe(
+      400,
+    );
+  });
+
   it('skill adoption separates installed from invoked and lists an unused skill', async () => {
     const res = await get(`/v1/skills/adoption?${range}`, lead, true);
     expect(res.statusCode).toBe(200);
@@ -487,6 +532,7 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
   it('no route returns individual engineers, so none can be ordered by usage', async () => {
     const paths = [
       `/v1/org/ou-eng/overview?${range}`,
+      `/v1/org/ou-eng/trend?${range}`,
       `/v1/leaders/${lead}/rollup?${range}&depth=2`,
       `/v1/skills/adoption?${range}`,
       `/v1/practice/health?${range}`,
@@ -497,7 +543,7 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
       for (const id of individuals) expect(res.body, path).not.toContain(id);
       expect(res.body, path).not.toContain('engineerId');
     }
-    const leader = api.LeaderRollup.parse((await get(paths[1] ?? '', lead, true)).json());
+    const leader = api.LeaderRollup.parse((await get(paths[2] ?? '', lead, true)).json());
     expect(leader.directReports).toEqual([]);
     // Teams are named, and come back by manager name, not by any total.
     const names = leader.teams.map((team) => team.managerName);
