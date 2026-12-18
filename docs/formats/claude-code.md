@@ -4,6 +4,7 @@
 - Last verified: 2026-12-04 by the AG-2 owner, against two interactive sessions and two `claude -p` probe sessions run for this doc. One probe called a subagent, the Skill tool and a failing Read. The other ran a plugin skill as a slash command.
 - Built and checked end to end on 2026-12-04: a fresh `claude -p` session with a subagent, a skill and tool calls went through `fwcoach run --dry-run` and into ingest-mock. All 304 events from the install passed the schemas, and a replay was stored as 304 duplicates.
 - Re-checked after review on 2026-12-05, in process only (ingest-mock was not running): the adapter read 8 local transcripts into 598 events, all valid against the schemas. A second pass from the saved cursor produced none. The two repeated exit records each became one `sessionEnd`. Drift flagged only `user.queueSkipAttachments`.
+- Field scan on 2026-12-18: every transcript on one install, 2.1.295 to 2.1.339, keys and value types only. It found the 10 record types and 109 fields under [Fields not read](#fields-not-read), now known to `drift.ts`.
 - Not yet observed: a nested subagent (`spawnDepth` above 1), an orphan subagent in the wild, an IDE entrypoint. See [Unknown](#unknown).
 
 Structure and field names only. Nothing here was copied from a real session.
@@ -34,18 +35,24 @@ decodes it. It reads `cwd` from the records instead.
 Every line is a JSON object with a `type`. Types seen, with what the adapter
 does with each:
 
-| `type`                                                                          | Read?        | What it is                                                                                                            |
-| ------------------------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `user`                                                                          | Yes          | A prompt (string `message.content`) or tool results (array of `tool_result` blocks).                                  |
-| `assistant`                                                                     | Yes          | One content block of one API response. See [Tokens](#tokens-and-credits).                                             |
-| `system`                                                                        | Counted only | `subtype` `turn_duration` (has `durationMs`, `messageCount`) or `away_summary`.                                       |
-| `cost-state`                                                                    | Yes          | A process exit record: per-model usage totals for one Claude Code process. See [Sessions](#sessions-and-subagents).   |
-| `attachment`                                                                    | No           | Context injected into the conversation (`attachment.type` has 20 values seen). Holds prompts, paths and tool schemas. |
-| `api-request`, `api-request-blob`, `api-request-shape`                          | No           | Request bookkeeping. Holds system prompts and tool inputs.                                                            |
-| `mode`, `permission-mode`, `session-owner`, `atis-latch`                        | No           | Session settings and account IDs.                                                                                     |
-| `last-prompt`, `ai-title`                                                       | No           | Prompt text and a generated title.                                                                                    |
-| `file-history-snapshot`, `file-history-delta`                                   | No           | Edit backups. Paths.                                                                                                  |
-| `data-flow-records`, `tools-used`, `pr-link`, `queue-operation`, `derived-from` | No           | Bookkeeping. `pr-link` names a repository.                                                                            |
+| `type`                                                                          | Read?        | What it is                                                                                                                                   |
+| ------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`                                                                          | Yes          | A prompt (string `message.content`) or tool results (array of `tool_result` blocks).                                                         |
+| `assistant`                                                                     | Yes          | One content block of one API response. See [Tokens](#tokens-and-credits).                                                                    |
+| `system`                                                                        | Counted only | `subtype` `turn_duration` (has `durationMs`, `messageCount`) or `away_summary`.                                                              |
+| `cost-state`                                                                    | Yes          | A process exit record: per-model usage totals for one Claude Code process. See [Sessions](#sessions-and-subagents).                          |
+| `attachment`                                                                    | No           | Context injected into the conversation (`attachment.type` has 20 values seen). Holds prompts, paths and tool schemas.                        |
+| `api-request`, `api-request-blob`, `api-request-shape`                          | No           | Request bookkeeping. Holds system prompts and tool inputs.                                                                                   |
+| `mode`, `permission-mode`, `session-owner`, `atis-latch`                        | No           | Session settings and account IDs.                                                                                                            |
+| `last-prompt`, `ai-title`                                                       | No           | Prompt text and a generated title.                                                                                                           |
+| `file-history-snapshot`, `file-history-delta`                                   | No           | Edit backups. Paths.                                                                                                                         |
+| `data-flow-records`, `tools-used`, `pr-link`, `queue-operation`, `derived-from` | No           | Bookkeeping. `pr-link` names a repository.                                                                                                   |
+| `agent-name`, `custom-title`                                                    | No           | A name or title for the session. Free text.                                                                                                  |
+| `api-request-route`                                                             | No           | `provider` and `credential` (strings): which backend and credential served requests.                                                         |
+| `continued-in`, `fork-context-ref`                                              | No           | Links to another session: `continuedInSessionId`, or `parentSessionId`, `parentLastUuid` and `contextLength` (number) for a forked subagent. |
+| `data-flow-incomplete`                                                          | No           | `codes` (number array), `v`, optional `agentId`.                                                                                             |
+| `isolation-latch`                                                               | No           | `side` (string).                                                                                                                             |
+| `frame-link`, `artifact-comment-monitor`, `artifact-autoreact-ledger`           | No           | Artifact bookkeeping: counts, titles, URLs, paths and account IDs.                                                                           |
 
 Not every type appears in every file: `cost-state` is missing from a session
 still running, and `system` appeared in one of four files. Anything not in
@@ -80,6 +87,7 @@ Only these. Everything else in a record is left alone.
 | `message.usage.*`                              | `token_usage` `tokens`           | On `assistant`                                 | See [Tokens](#tokens-and-credits).                                                                                                                                                                                                                                                                       |
 | `message.content[].type`, `.id`, `.name`       | tool call                        | On `tool_use` blocks                           | Name only. `input` holds commands, paths and file contents. Never read, except below.                                                                                                                                                                                                                    |
 | `message.content[].tool_use_id`, `.is_error`   | tool result, `tool_failed`       | On `tool_result` blocks                        | `is_error: true` is the only failure signal, for every tool. Never read `content`. See [Tool failures](#tool-failures).                                                                                                                                                                                  |
+| `interruptedBySendNow`                         | `tool_failed` `is_interrupt`     | Results the user cut short, since 2.1.328      | `true` on the `user` record of a failed result. Any tool. Read only when `true`.                                                                                                                                                                                                                         |
 | `toolUseResult.interrupted`                    | `tool_failed` `is_interrupt`     | Bash results that did not fail                 | A boolean only when `toolUseResult` is an object. On a failure it is a string, so this is missing exactly there.                                                                                                                                                                                         |
 | `toolUseResult.commandName`, `.success`        | skill invocation                 | Skill results                                  | `commandName` equals the skill ID the model passed.                                                                                                                                                                                                                                                      |
 | `toolUseResult.agentId`, `.status`, `.isAsync` | `agent_invoked`                  | Agent results                                  | Links to the subagent file. No token totals in 2.1.336.                                                                                                                                                                                                                                                  |
@@ -95,6 +103,124 @@ Never read: `message.content[].text`, `.thinking`, `.signature`, `.input`
 `gitBranch`, `wireToolInputs`, `wireIngestContext`, `serverClassifierContext`,
 `permissionDecision`, `lastPrompt`, `aiTitle`, any `attachment`, any
 `api-request*`, `session-owner` account IDs and `pr-link`.
+
+## Fields not read
+
+Fields first seen between 2.1.295 and 2.1.339, on the record types the
+adapter reads. Only key names and value types were collected. `drift.ts`
+knows all of them, so none is counted as drift. None is read, except
+`interruptedBySendNow` (see [Tool failures](#tool-failures)). The meaning
+column says only what the key and type make evident.
+
+**On `user`, `assistant` and `system`**
+
+| Field         | Type   | Meaning                                                                          |
+| ------------- | ------ | -------------------------------------------------------------------------------- |
+| `slug`        | string | A short generated name for the session. Free text.                               |
+| `sessionKind` | string | Kind of session. Only `bg` (background) seen.                                    |
+| `forkedFrom`  | object | `{sessionId, messageUuid}`: the session and record this one was forked from.     |
+| `toolLimits`  | object | `{tools: string[]}` or `{disallowedTools: string[]}`: tool names allowed or not. |
+
+**On `user`**: queued and scheduled prompts
+
+| Field                    | Type   | Meaning                                               |
+| ------------------------ | ------ | ----------------------------------------------------- |
+| `queuePriority`          | string | Priority of a queued prompt. Only `later` seen.       |
+| `queueSkipAttachments`   | bool   | The queued prompt was sent without attachments.       |
+| `queueSkipSlashCommands` | bool   | The queued prompt was not parsed for slash commands.  |
+| `queueTranscriptOnly`    | bool   | The queued prompt was written to the transcript only. |
+| `scheduledFireId`        | string | ID of one firing of a scheduled task.                 |
+| `scheduledTaskId`        | string | ID of the scheduled task that sent the prompt.        |
+| `wakeupSource`           | string | What woke the session. Only `loop_wakeup` seen.       |
+| `wakeupText`             | string | Text sent on wakeup. Free text.                       |
+
+**On `user`**: prompt bookkeeping
+
+| Field                       | Type         | Meaning                                                               |
+| --------------------------- | ------------ | --------------------------------------------------------------------- |
+| `brief`                     | string       | Not evident. Free text.                                               |
+| `classifierBoundary`        | bool         | Not evident.                                                          |
+| `holdsPersonsWords`         | bool         | The record holds text a person wrote.                                 |
+| `hookText`, `hookTextLead`  | bool, string | The prompt came from a hook, and its leading text. Free text.         |
+| `imagePasteIds`             | number array | IDs of pasted images.                                                 |
+| `interruptedByCancel`       | bool         | The prompt interrupted a turn by cancelling it. Seen on text prompts. |
+| `interruptedMessageId`      | string       | ID of the message the prompt interrupted.                             |
+| `isCompactSummary`          | bool         | The record is the summary written by a compaction.                    |
+| `isVisibleInTranscriptOnly` | bool         | Shown in the transcript view, not sent to the model.                  |
+| `joinedNoticeLengths`       | number array | Lengths of notices joined into the prompt.                            |
+| `joinedNoticeOwn`           | bool array   | Per joined notice, whether this session wrote it.                     |
+| `joinedNoticeRunIds`        | string array | Per joined notice, a run ID.                                          |
+| `noCommandRan`              | bool         | A typed command did not run.                                          |
+| `ownNote`                   | bool         | Not evident.                                                          |
+| `refusedMessageId`          | string       | ID of a reply the model refused.                                      |
+| `resultEndsInWaitingNote`   | bool         | Not evident.                                                          |
+| `retractedMessageUuids`     | string array | Records withdrawn from the conversation.                              |
+| `summarizedTurnPromptUuids` | string array | Prompt IDs of the turns a summary covers.                             |
+| `textAuthors`               | object array | `{author, block, from, to, sum}`: who wrote which span of the text.   |
+| `turnAttributionKey`        | string       | Not evident.                                                          |
+| `userFeedback`              | string       | Feedback text. Free text.                                             |
+
+**On `user`**: tool results
+
+| Field                  | Type   | Meaning                                                                                                                          |
+| ---------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `interruptedBySendNow` | bool   | The user cut the tool short by sending a message. Read: see [Tool failures](#tool-failures).                                     |
+| `toolDenialKind`       | string | Why a tool call was denied. `permission-rule`, `automode-blocked`, `user-rejected`, `automode-unavailable` and `cancelled` seen. |
+| `toolDenialBeforeRun`  | bool   | The denial came before the tool ran.                                                                                             |
+| `toolResultRemedy`     | object | `{kind, ...}`: a suggested next step after a failure. Its other keys vary by kind.                                               |
+| `toolCallEnded`        | string | Why a tool call ended early. Only `target_unavailable` seen.                                                                     |
+| `toolEndsTurn`         | bool   | The result ends the turn.                                                                                                        |
+| `sandboxViolations`    | array  | Sandbox violations of a failed call. Empty in every sighting.                                                                    |
+| `executedInput`        | object | `{sources: string[]}`. The strings may be tool input. Never read.                                                                |
+| `mcpCallNotReadOnly`   | string | Why an MCP call was treated as not read only. Only `no_hint` seen.                                                               |
+| `mcpMeta`              | object | The MCP server's `_meta` or `structuredContent`. Tool output. Never read.                                                        |
+
+**On `assistant`**
+
+| Field                                        | Type         | Meaning                                                                  |
+| -------------------------------------------- | ------------ | ------------------------------------------------------------------------ |
+| `attributionMcpServer`, `attributionMcpTool` | string       | The MCP server and tool the response is attributed to.                   |
+| `namesPlanFile`                              | string       | A plan file the response names. A path. Never read.                      |
+| `requestSessionId`                           | string       | The session the API request was sent for.                                |
+| `supersedesUuids`                            | string array | Records this one replaces.                                               |
+| `isApiErrorMessage`                          | bool         | The record is a `<synthetic>` reply written after an API error.          |
+| `error`                                      | string       | Error class, for example `rate_limit` or `server_error`.                 |
+| `apiError`, `apiErrorType`                   | string       | API error code and type, for example `rate_limit_error`.                 |
+| `apiErrorStatus`                             | number       | HTTP status of the failed request.                                       |
+| `apiErrorParams`                             | object       | Display lines and a `rate_limit_info` object like `quotaLimits`.         |
+| `quotaLimits`                                | object       | `{status, rateLimitType, resetsAt, isUsingOverage, overageStatus, ...}`. |
+| `failedResponseHadNoToolCall`                | bool         | The failed response contained no tool call.                              |
+| `isAbortedMidStream`, `truncatedAfterOutput` | bool         | The response stream stopped early, or was cut after some output.         |
+| `streamCutCause`                             | string       | Why the stream stopped, for example `watchdog`.                          |
+
+**On `system`**, by `subtype`. Several subtypes also add `level`
+(`info`, `notice`, `suggestion`, `warning`, `error`).
+
+| `subtype`                | Field                                                                        | Type                         | Meaning                                                                                  |
+| ------------------------ | ---------------------------------------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------- |
+| `turn_duration`          | `pendingBackgroundAgentCount`                                                | number                       | Background agents still running when the turn ended.                                     |
+| `stop_hook_summary`      | `hookCount`                                                                  | number                       | Stop hooks that ran.                                                                     |
+| `stop_hook_summary`      | `hookInfos`                                                                  | object array                 | `{command, durationMs?}` per hook. `command` is a command line. Never read.              |
+| `stop_hook_summary`      | `hookErrors`, `hookAdditionalContext`                                        | string array                 | Hook error text and context the hooks added. Free text.                                  |
+| `stop_hook_summary`      | `failedHookErrorIndexes`                                                     | number array                 | Indexes into `hookErrors` of hooks that failed.                                          |
+| `stop_hook_summary`      | `hasOutput`, `preventedContinuation`                                         | bool                         | A hook wrote output, or stopped the turn from continuing.                                |
+| `stop_hook_summary`      | `stopReason`, `toolUseID`                                                    | string                       | Why the turn stopped (free text), and the tool call it followed.                         |
+| `api_error`              | `error`                                                                      | object                       | `{status?, message, formatted, isNetworkDown, connection, ...}`. Error text. Never read. |
+| `api_error`              | `retryAttempt`, `maxRetries`, `retryInMs`                                    | number                       | Which retry this is, the limit, and the wait before it.                                  |
+| `api_error`              | `source`                                                                     | string                       | `request_retry` or `connection_retry`.                                                   |
+| `compact_boundary`       | `compactMetadata`                                                            | object                       | `{trigger, preTokens, postTokens, durationMs, ...}` plus record IDs and tool names.      |
+| `compact_boundary`       | `logicalParentUuid`                                                          | string                       | The record the conversation continues from across the compaction.                        |
+| `scheduled_task_fire`    | `cron`, `cronKind`, `taskId`, `taskKind`                                     | string                       | The schedule, its kind (`loop` seen) and the task.                                       |
+| `scheduled_task_fire`    | `prompt`                                                                     | string                       | The scheduled prompt. Free text.                                                         |
+| `scheduled_task_fire`    | `noOpStreak`, `streakStartedAt`, `foldedUuids`                               | number, string, string array | Consecutive firings that did nothing, since when, and the records folded into this one.  |
+| `model_refusal_fallback` | `apiRefusalCategory`, `apiRefusalExplanation`, `apiRefusalCyberVerification` | string, string, object       | Why the model refused. The explanation is free text.                                     |
+| `model_refusal_fallback` | `originalModel`, `fallbackModel`                                             | string                       | The model that refused and the one used instead.                                         |
+| `model_refusal_fallback` | `direction`, `scope`, `trigger`                                              | string                       | `retry`, `session` and `refusal` seen.                                                   |
+| `model_refusal_fallback` | `requestId`, `refusedUserMessageUuid`, `retractedMessageUuids`               | string, string, string array | The refused request, the prompt it answered, and records withdrawn.                      |
+| `informational`          | `tag`                                                                        | string                       | Kind of notice. Only `compacted_while_away` seen.                                        |
+| `local_command`          | `commandRun`                                                                 | object                       | `{command, args}` of a local slash command. Free text. Never read.                       |
+| `local_command`          | `contextUsage`                                                               | object                       | Context window use by category, tool, skill and memory file. Holds paths. Never read.    |
+| `local_command`          | `usageReport`                                                                | object                       | Rate limits and session totals, including a cost in USD. Never read (ADR 0005).          |
 
 ## Sessions and subagents
 
@@ -148,14 +274,20 @@ Checked against every tool result in the local transcripts (2.1.332 and
   failure `toolUseResult` is a string, so the field is missing exactly where
   it would matter. Non-Bash tools have no interrupt field at all.
 
+Since 2.1.328 a failed result the user cut short by sending a message
+carries `interruptedBySendNow: true` on its `user` record, for any tool. Seen
+once, with `is_error: true` and a string `toolUseResult`. A denied tool has
+`toolDenialKind` instead (see [Fields not read](#fields-not-read)), which is
+not an interrupt.
+
 So the adapter emits `tool_failed` when `is_error` is `true`, or when a Bash
 result has `interrupted: true`, and fills the two fields only from these
 fields:
 
-| Field          | Source                                                                                      | When there is none |
-| -------------- | ------------------------------------------------------------------------------------------- | ------------------ |
-| `is_interrupt` | `toolUseResult.interrupted`, when `toolUseResult` is an object and it is a boolean          | Left out           |
-| `failure_type` | `"interrupt"` when `toolUseResult.interrupted` is `true`. Claude Code records no other kind | Left out           |
+| Field          | Source                                                                                                                                     | When there is none |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| `is_interrupt` | `true` when `interruptedBySendNow` is `true`. Otherwise `toolUseResult.interrupted`, when `toolUseResult` is an object and it is a boolean | Left out           |
+| `failure_type` | `"interrupt"` when `is_interrupt` is `true`. Claude Code records no other kind as a field the contract can hold                            | Left out           |
 
 Neither is ever defaulted to `false` or `"error"`. The error text would say
 more, but it can hold commands, paths and file contents, so it is never read.
@@ -293,18 +425,9 @@ counted (`adapter.drift()`) and skipped. Parsing carries on with the rest of
 the file. The first sighting of each name logs one warning, and the count of
 malformed lines is logged once per file per pass. How names are bucketed and
 capped, and that counts are cumulative, is under [Record types](#record-types).
-The live run flagged `user.queueSkipAttachments`, new since this doc was first
-written. It is not read and stays counted until we know what it is.
-A later dry run on this install flagged two more `user` fields, both on tool
-result records. Only their shape was checked, never their values:
-
-- `user.sandboxViolations`: an array, empty in every sighting. Seen on failed
-  tool results, written by 2.1.337.
-- `user.executedInput`: an object `{sources: string[]}`. Seen on successful
-  tool results, written by 2.1.339. The strings may be tool input, so the
-  adapter must never read them.
-
-Neither is read. Both stay counted as drift until we know what they mean.
+Fields added up to 2.1.339 are listed under [Fields not read](#fields-not-read).
+A field there whose meaning is not settled is known to drift anyway, so the
+counter stays quiet on a known format. It is still not read.
 
 **Reconciliation.** `tokens.test.ts` compares per-session totals, with
 subagents inside their parent, against `cost-state` or the hand-checked
@@ -387,5 +510,5 @@ requests did not, as expected.
 - Whether a synchronous Agent call's result still carries token totals. Every
   `claude -p` probe on 2.1.336 ran the subagent in the background
   (`isAsync: true`), even when asked to wait.
-- What `user.queueSkipAttachments` means. Counted as drift.
-- What `user.sandboxViolations` and `user.executedInput` mean. Counted as drift.
+- The meaning of the fields under [Fields not read](#fields-not-read) marked
+  "Not evident". Known to drift, never read.

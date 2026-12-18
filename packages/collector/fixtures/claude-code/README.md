@@ -13,6 +13,7 @@ events it must produce.
 | `missing-usage` | An assistant response with no `usage` block                                                                          |
 | `skill`         | A plugin skill invoked through the Skill tool, and two canary calls whose skill name is free text or a relative path |
 | `encoding`      | CRLF line endings, 2, 3 and 4 byte UTF-8 characters, malformed lines, a repeated exit record                         |
+| `newer-fields`  | Every field and record type first seen in 2.1.295 to 2.1.339, one tool cut short by a sent prompt, one denied tool   |
 
 `tokens.json` holds, per case, every session the case must produce and its
 token totals, summed by hand from the transcripts one response at a time,

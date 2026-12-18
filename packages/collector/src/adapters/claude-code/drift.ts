@@ -2,7 +2,7 @@ import { FormatDrift } from '../drift.js';
 import { RecordType } from './record-type.js';
 
 /**
- * What Claude Code 2.1.332 and 2.1.336 write (docs/formats/claude-code.md).
+ * What Claude Code 2.1.295 to 2.1.339 write (docs/formats/claude-code.md).
  * Anything else is counted, so a Claude Code update that changes the format
  * shows up as a number instead of quietly breaking parsing. Add a name here
  * once the format doc says what it is.
@@ -29,6 +29,17 @@ const RECORD_TYPES = new Set<string>([
   'pr-link',
   'queue-operation',
   'derived-from',
+  // Added between 2.1.295 and 2.1.339. None is read.
+  'agent-name',
+  'api-request-route',
+  'artifact-autoreact-ledger',
+  'artifact-comment-monitor',
+  'continued-in',
+  'custom-title',
+  'data-flow-incomplete',
+  'fork-context-ref',
+  'frame-link',
+  'isolation-latch',
 ]);
 
 const COMMON = [
@@ -39,7 +50,13 @@ const COMMON = [
   'sessionId',
   'session_id',
   'version',
-].concat(['cwd', 'gitBranch', 'entrypoint', 'userType', 'isSidechain', 'dataFlowOn', 'agentId']);
+].concat(
+  ['cwd', 'gitBranch', 'entrypoint', 'userType', 'isSidechain', 'dataFlowOn', 'agentId'],
+  [
+    // On user, assistant and system records, added between 2.1.295 and 2.1.337.
+    ...['slug', 'sessionKind', 'forkedFrom', 'toolLimits'],
+  ],
+);
 
 // Fields are checked only on the records the adapter reads, plus the usage
 // block, where a new token class would otherwise be dropped without a trace.
@@ -51,6 +68,20 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
     ...['serverClassifierContext', 'sourceToolAssistantUUID', 'sourceToolUseID'],
     ...['toolResultFileRefusal', 'toolResultScreened', 'turnCompanion', 'turnOrigin'],
     ...['turnPosition', 'turnPromptId'],
+    // Queued and scheduled prompts
+    ...['queuePriority', 'queueSkipAttachments', 'queueSkipSlashCommands', 'queueTranscriptOnly'],
+    ...['scheduledFireId', 'scheduledTaskId', 'wakeupSource', 'wakeupText'],
+    // Prompt bookkeeping
+    ...['brief', 'classifierBoundary', 'holdsPersonsWords', 'hookText', 'hookTextLead'],
+    ...['imagePasteIds', 'interruptedByCancel', 'interruptedMessageId', 'isCompactSummary'],
+    ...['isVisibleInTranscriptOnly', 'joinedNoticeLengths', 'joinedNoticeOwn'],
+    ...['joinedNoticeRunIds', 'noCommandRan', 'ownNote', 'refusedMessageId'],
+    ...['resultEndsInWaitingNote', 'retractedMessageUuids', 'summarizedTurnPromptUuids'],
+    ...['textAuthors', 'turnAttributionKey', 'userFeedback'],
+    // Tool results
+    ...['executedInput', 'interruptedBySendNow', 'mcpCallNotReadOnly', 'mcpMeta'],
+    ...['sandboxViolations', 'toolCallEnded', 'toolDenialBeforeRun', 'toolDenialKind'],
+    ...['toolEndsTurn', 'toolResultRemedy'],
   ]),
   [RecordType.Assistant]: new Set([
     ...COMMON,
@@ -58,7 +89,12 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
     ...['attributionSkill', 'effort', 'madeBy', 'perTurnEffort', 'promptCacheRequested'],
     ...['requestRef', 'requestedModel', 'serverClassifierRequest', 'staysIfReplyIsCut'],
     ...['thinkingDisplay', 'thinkingDurationMs', 'toolInputStreamMs', 'wireIngestContext'],
-    ...['wireToolInputs'],
+    ...['wireToolInputs', 'attributionMcpServer', 'attributionMcpTool', 'namesPlanFile'],
+    ...['requestSessionId', 'supersedesUuids'],
+    // API errors, written on a `<synthetic>` reply
+    ...['apiError', 'apiErrorParams', 'apiErrorStatus', 'apiErrorType', 'error'],
+    ...['failedResponseHadNoToolCall', 'isAbortedMidStream', 'isApiErrorMessage', 'quotaLimits'],
+    ...['streamCutCause', 'truncatedAfterOutput'],
   ]),
   [RecordType.System]: new Set([
     ...COMMON,
@@ -67,6 +103,25 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
     'isMeta',
     'messageCount',
     'subtype',
+    'level',
+    // turn_duration
+    'pendingBackgroundAgentCount',
+    // stop_hook_summary
+    ...['failedHookErrorIndexes', 'hasOutput', 'hookAdditionalContext', 'hookCount', 'hookErrors'],
+    ...['hookInfos', 'preventedContinuation', 'stopReason', 'toolUseID'],
+    // api_error
+    ...['error', 'maxRetries', 'retryAttempt', 'retryInMs', 'source'],
+    // compact_boundary
+    ...['compactMetadata', 'logicalParentUuid'],
+    // scheduled_task_fire
+    ...['cron', 'cronKind', 'foldedUuids', 'noOpStreak', 'prompt', 'streakStartedAt', 'taskId'],
+    'taskKind',
+    // model_refusal_fallback
+    ...['apiRefusalCategory', 'apiRefusalCyberVerification', 'apiRefusalExplanation'],
+    ...['direction', 'fallbackModel', 'originalModel', 'refusedUserMessageUuid'],
+    ...['requestId', 'retractedMessageUuids', 'scope', 'trigger'],
+    // informational, local_command
+    ...['tag', 'commandRun', 'contextUsage', 'usageReport'],
   ]),
   [RecordType.CostState]: new Set([
     ...['type', 'sessionId', 'modelUsage', 'hasUnknownModelCost', 'startTime', 'totalCostUSD'],

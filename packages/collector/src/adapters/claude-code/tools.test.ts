@@ -146,6 +146,29 @@ describe('onUser', () => {
     });
   });
 
+  it('maps interruptedBySendNow on any failed tool to failure_type interrupt', () => {
+    const [event] = run(
+      { toolUseResult: 'CANARY error text', interruptedBySendNow: true },
+      ['Read', '2026-11-02T10:00:00.000Z'],
+      { is_error: true },
+    );
+    expect(event?.data['tool']).toEqual({
+      name: 'Read',
+      failure_type: 'interrupt',
+      is_interrupt: true,
+      duration_ms: 5000,
+    });
+  });
+
+  it('does not read a denial kind as a failure reason', () => {
+    const [event] = run(
+      { toolUseResult: 'CANARY', toolDenialKind: 'user-rejected', toolDenialBeforeRun: true },
+      ['Bash', '2026-11-02T10:00:00.000Z'],
+      { is_error: true },
+    );
+    expect(event?.data['tool']).toEqual({ name: 'Bash', duration_ms: 5000 });
+  });
+
   it('keeps a recorded is_interrupt false on a failed Bash result', () => {
     const [event] = run(
       { toolUseResult: { interrupted: false } },
