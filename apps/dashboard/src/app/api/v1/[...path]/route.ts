@@ -4,15 +4,13 @@ import { NextResponse } from 'next/server';
 import { ServerMode } from '@/config/enums';
 import { ConfigError, loadServerConfig } from '@/config/server';
 import { problemResponse as problem } from '@/lib/problem-response';
+import { fetchApi, UpstreamError } from '@/lib/upstream';
 import { mockResponseFor } from '@/mock/routes';
 
 /**
  * The browser's only way to the query API. Read only, because the API is.
- *
- * Identity is added here, server side, from config. Headers from the browser
- * are never forwarded: a client that could send X-Dev-Engineer could claim to
- * be anyone. That includes X-Request-ID: the proxy mints its own per call,
- * so the ID in an API log line always came from this server.
+ * Identity is added server side by fetchApi. No browser header is forwarded,
+ * X-Request-ID included: the proxy mints its own per call.
  */
 
 /**
@@ -49,39 +47,19 @@ export async function GET(request: Request, context: Context): Promise<Response>
       : problem(result.status, result.detail, requestId);
   }
 
-  const target = `${config.apiBaseUrl}/v1/${segments.map(encodeURIComponent).join('/')}${url.search}`;
-  const headers = new Headers({
-    accept: 'application/json',
-    'x-dev-engineer': config.devEngineer,
-    [REQUEST_ID_HEADER]: requestId,
-  });
-  if (config.devRoles) headers.set('x-dev-roles', config.devRoles);
-
+  const pathAndSearch = `${segments.map(encodeURIComponent).join('/')}${url.search}`;
+  let upstream;
   try {
-    const upstream = await fetch(target, {
-      headers,
-      cache: 'no-store',
-      signal: AbortSignal.timeout(config.apiTimeoutMs),
-    });
-    return new NextResponse(upstream.body, {
-      status: upstream.status,
-      headers: {
-        'content-type': upstream.headers.get('content-type') ?? 'application/json',
-        [REQUEST_ID_HEADER]: requestId,
-      },
-    });
+    upstream = await fetchApi(config, pathAndSearch, requestId);
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'TimeoutError') {
-      return problem(
-        504,
-        `The API at ${config.apiBaseUrl} did not answer within ${config.apiTimeoutMs} ms. Check its health with /readyz, or raise API_TIMEOUT_MS.`,
-        requestId,
-      );
-    }
-    return problem(
-      502,
-      `Could not reach the API at ${config.apiBaseUrl}. Start it with pnpm dev:api, or check API_BASE_URL.`,
-      requestId,
-    );
+    if (error instanceof UpstreamError) return problem(error.status, error.message, requestId);
+    throw error;
   }
+  return new NextResponse(upstream.body, {
+    status: upstream.status,
+    headers: {
+      'content-type': upstream.headers.get('content-type') ?? 'application/json',
+      [REQUEST_ID_HEADER]: requestId,
+    },
+  });
 }
