@@ -7,7 +7,9 @@ import {
   EventType,
   eventId,
   Harness,
+  type InventorySkill,
   PipelineIde,
+  SkillScope,
   TelemetryEvent,
 } from '@fwcoach/contracts';
 
@@ -55,6 +57,38 @@ const SOURCES: Record<Harness, TelemetryEvent['source']> = {
   [Harness.Kiro]: source(Harness.Kiro, '1.6.8'),
 };
 
+/**
+ * Model IDs from db/seeds/price_book.json, so the rollup can price the
+ * synthetic token usage. A model the price book does not know stays unpriced.
+ */
+export const SYNTHETIC_MODELS = [
+  'claude-opus-4-8',
+  'claude-sonnet-4-6',
+  'claude-haiku-4-5',
+] as const;
+
+const SYNTHETIC_PLUGIN = 'synthetic-plugin';
+/**
+ * The skills every inventory snapshot lists. The last one is never invoked, so
+ * skill adoption shows an installed skill nobody uses next to the used ones.
+ */
+export const SYNTHETIC_SKILLS: readonly InventorySkill[] = [
+  'review',
+  'test-plan',
+  'release-notes',
+  'migrate',
+].map((name) => ({
+  id: `${SYNTHETIC_PLUGIN}:${name}`,
+  name,
+  scope: SkillScope.Plugin,
+  plugin: SYNTHETIC_PLUGIN,
+  content_hash: createHash('sha256').update(`synthetic-skill-${name}`).digest('hex'),
+  modified_at: '2026-01-01T00:00:00.000Z',
+}));
+const INVOKED_SKILLS = SYNTHETIC_SKILLS.slice(0, -1);
+/** The collector's ArtifactKind.Skill: the `type` of a skill invocation. */
+const SKILL_ARTIFACT_TYPE = 'skills';
+
 const require = createRequire(import.meta.url);
 const fixture = (name: EventType): TelemetryEvent =>
   TelemetryEvent.parse(
@@ -98,12 +132,14 @@ export function generateDay(
         template: EventType,
         ext: Record<string, unknown> = {},
         data: Record<string, unknown> = {},
+        model?: TelemetryEvent['model'],
       ) => {
         at += 30_000 + Math.floor(random() * 300_000);
         const base = fixture(template);
         events.push(
           TelemetryEvent.parse({
             ...base,
+            ...(model && { model }),
             data: { ...base.data, ...data },
             event_id: eventId('synthetic', harness, sessionId, events.length, base.event_type),
             occurred_at: new Date(at).toISOString(),
@@ -117,9 +153,23 @@ export function generateDay(
       };
 
       emit(EventType.SessionStart);
-      if (s === 0) emit(EventType.InventorySnapshot);
+      if (s === 0) emit(EventType.InventorySnapshot, { skills: SYNTHETIC_SKILLS });
       emit(EventType.PostToolUse);
       emit(EventType.CommandInvoked);
+      // Indexed, not drawn from random(), so adding it left the rest of the day as it was.
+      const skill = INVOKED_SKILLS[(personIndex + s) % INVOKED_SKILLS.length]!;
+      emit(
+        EventType.CommandInvoked,
+        {},
+        {
+          artifact: {
+            name: skill.id,
+            type: SKILL_ARTIFACT_TYPE,
+            resolved: true,
+            plugin: skill.plugin,
+          },
+        },
+      );
       if (random() < 0.5) emit(EventType.ToolFailed);
       if (harness === Harness.ClaudeCode || harness === Harness.Kiro) {
         const run = { is_subagent: true, subagent_id: eventId('synthetic-subagent', sessionId) };
@@ -127,6 +177,9 @@ export function generateDay(
         emit(EventType.PostToolUse, run);
       }
       // Claude Code records one loop per generation (docs/formats/claude-code.md).
+      const modelId = SYNTHETIC_MODELS[(personIndex + s) % SYNTHETIC_MODELS.length]!;
+      // What the collector's adapters record: the name, nothing resolved yet.
+      const model = { id: null, name: modelId, resolved: null, session: null };
       const generation = {
         id: eventId('synthetic-generation', sessionId),
         loop_count: 1,
@@ -146,9 +199,10 @@ export function generateDay(
             },
           },
           { generation, tokens: {} },
+          model,
         );
       } else {
-        emit(EventType.TokenUsage, {}, { generation });
+        emit(EventType.TokenUsage, {}, { generation }, model);
       }
       emit(EventType.SessionEnd);
     }

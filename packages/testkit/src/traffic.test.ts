@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+
 import { encodeBatch, EventType, Harness, PipelineIde, TelemetryEvent } from '@fwcoach/contracts';
 import { describe, expect, it } from 'vitest';
 
 import type { SyntheticPerson } from './org.js';
-import { generateDay } from './traffic.js';
+import { generateDay, SYNTHETIC_MODELS, SYNTHETIC_SKILLS } from './traffic.js';
 
 const person = (n: number): SyntheticPerson => ({
   employeeId: `E${String(n).padStart(4, '0')}`,
@@ -113,6 +115,40 @@ describe('generateDay', () => {
       );
       expect(run.map((e) => e.event_type)).toEqual([EventType.AgentInvoked, EventType.PostToolUse]);
     }
+  });
+
+  it('records token usage under model IDs the price book has', () => {
+    const seed = JSON.parse(
+      readFileSync(new URL('../../../db/seeds/price_book.json', import.meta.url), 'utf8'),
+    ) as { tokenPrices: { model: string }[] };
+    const priced = new Set(seed.tokenPrices.map((p) => p.model));
+    for (const model of SYNTHETIC_MODELS) expect(priced.has(model)).toBe(true);
+    const usage = all().filter((e) => e.event_type === EventType.TokenUsage);
+    for (const event of usage) {
+      expect(SYNTHETIC_MODELS).toContain(event.model.name);
+      expect(event.model.resolved).toBeNull();
+    }
+  });
+
+  it('invokes skills the inventory lists and leaves one installed but unused', () => {
+    const events = all();
+    const installed = events
+      .filter((e) => e.event_type === EventType.InventorySnapshot)
+      .flatMap((e) => e.ext.fwcoach?.skills ?? [])
+      .map((s) => s.id);
+    expect(new Set(installed)).toEqual(new Set(SYNTHETIC_SKILLS.map((s) => s.id)));
+    const invoked = new Set(
+      events
+        .filter((e) => e.event_type === EventType.CommandInvoked)
+        .map((e) => e.data as { artifact: { name: string; type: string } })
+        .filter((d) => d.artifact.type === 'skills')
+        .map((d) => d.artifact.name),
+    );
+    expect([...invoked].sort()).toEqual(
+      SYNTHETIC_SKILLS.slice(0, -1)
+        .map((s) => s.id)
+        .sort(),
+    );
   });
 
   it('counts one loop per generation, never zero', () => {
