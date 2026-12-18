@@ -2,6 +2,7 @@ import { api, EventType, Harness } from '@fwcoach/contracts';
 import type pg from 'pg';
 
 import { priceRollupDay } from '../pricing/reprice.js';
+import { evaluatePractice } from './practice-rollup.js';
 import { DETAIL_RETENTION_MONTHS } from './retention.js';
 import { rebuildSkills } from './skill-rollup.js';
 
@@ -127,6 +128,8 @@ export async function rollupDay(pool: pg.Pool, day: string): Promise<number> {
     await priceRollupDay(client, day);
     const sessions = await client.query(insertSessions, [day, EventType.SessionStart]);
     const skills = await rebuildSkills(client, day);
+    // After the sessions: the orphan rule reads session_activity_daily.
+    const findings = await evaluatePractice(client, day);
     await client.query(
       `insert into app.harness_dim
        select harness from app.request_rollup_daily where day = $1
@@ -146,7 +149,7 @@ export async function rollupDay(pool: pg.Pool, day: string): Promise<number> {
       day,
     ]);
     await client.query('commit');
-    return (result.rowCount ?? 0) + (sessions.rowCount ?? 0) + skills;
+    return (result.rowCount ?? 0) + (sessions.rowCount ?? 0) + skills + findings;
   } catch (error) {
     await client.query('rollback');
     throw error;

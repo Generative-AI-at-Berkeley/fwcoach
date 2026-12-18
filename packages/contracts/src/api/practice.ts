@@ -69,7 +69,11 @@ export type PracticeTotals = z.infer<typeof PracticeTotals>;
 
 export const PracticeHealth = z.strictObject({
   range: Range,
-  /** Last day with a finished rollup. Days after it in the range are not counted yet. */
+  /**
+   * Last day the rules were evaluated. Days after it in the range are not
+   * counted yet. Null when no day in the range was evaluated, and then
+   * `rules` is empty.
+   */
   dataThrough: Day.nullable(),
   totals: PracticeTotals,
   /** Every rule that was evaluated, including ones with no findings. Sorted by rule name. */

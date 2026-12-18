@@ -182,11 +182,13 @@ Managers see their reports as of each day, admins everyone. Rules come from
 `app.practice_rule`, sorted by name, and findings from
 `app.antipattern_finding`.
 
-- The rule catalog is empty until the rules and their wording are decided
-  (docs/tickets.md, Practice findings). Until then the route answers 503
-  with `type` `ProblemType.RuleCatalogMissing`, because every count would be
-  a zero that means "not evaluated".
-- Nothing writes `antipattern_finding` yet. That job comes with the catalog.
+- The rule catalog comes from migration `20261218090000_practice_rule_catalog`
+  (docs/tickets.md, Practice findings). With no rows the route answers 503
+  with `type` `ProblemType.RuleCatalogMissing`.
+- The daily rollup evaluates the rules (`services/api/src/jobs/practice-rollup.ts`)
+  and records the day in `app.practice_evaluated_day`. Only those days count.
+  `dataThrough` is the last of them, and with none in the range `dataThrough`
+  is null and `rules` is empty, never a list of zeros.
 - Findings are read under the same access rule as the other rollups.
 
 ### Skill adoption
