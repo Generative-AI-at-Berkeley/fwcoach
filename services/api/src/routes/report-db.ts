@@ -32,6 +32,9 @@ function withDatabase(url: string, database: string): string {
   return next.toString();
 }
 
+/** Postgres `admin_shutdown`: the session was terminated, here by `drop database ... with (force)`. */
+const ADMIN_SHUTDOWN = '57P01';
+
 export async function createReportDb(adminUrl: string, appUrl: string): Promise<ReportDb> {
   const name = `fwcoach_be3_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   const admin = new pg.Pool({ connectionString: adminUrl, max: 1 });
@@ -43,6 +46,16 @@ export async function createReportDb(adminUrl: string, appUrl: string): Promise<
   });
   const owner = new pg.Pool({ connectionString: ownerUrl });
   const worker = new pg.Pool({ connectionString: ownerUrl, options: '-c role=fwcoach_rollup' });
+  // pool.end() can resolve while a connection is still closing. The forced
+  // drop below then terminates it (57P01), and with no listener that error
+  // fails the whole run as unhandled. That one is expected. Any other idle
+  // error is kept and thrown from drop().
+  const idleErrors: Error[] = [];
+  const onIdleError = (error: Error & { code?: string }) => {
+    if (error.code !== ADMIN_SHUTDOWN) idleErrors.push(error);
+  };
+  owner.on('error', onIdleError);
+  worker.on('error', onIdleError);
   return {
     owner,
     worker,
@@ -51,6 +64,8 @@ export async function createReportDb(adminUrl: string, appUrl: string): Promise<
       await Promise.all([owner.end(), worker.end()]);
       await admin.query(`drop database if exists ${name} with (force)`);
       await admin.end();
+      const [unexpected] = idleErrors;
+      if (unexpected !== undefined) throw unexpected;
     },
   };
 }
