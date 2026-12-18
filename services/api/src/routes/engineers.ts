@@ -125,15 +125,32 @@ async function engineerDetail(
     [engineerId, range.from, range.to],
   );
 
+  // Row-level security limits a manager to their own subtree, so the
+  // department's share comes from app.department_skill_share, which returns
+  // shares only and suppresses small groups. Skills installed here are left
+  // out on the same snapshot day as skillsInstalled. Ordered by skill
+  // popularity, never by person.
+  const suggested = await client.query<api.EngineerDetail['suggestedSkills'][number]>(
+    `with latest as (
+       select max(day) as day from app.skill_install_daily
+        where engineer_id = $1 and day >= $2::date and day < $3::date
+     )
+     select s.skill_id as "skillId", s.name, s.department_active_share as "departmentActiveShare"
+       from app.department_skill_share($1, $2::date, $3::date) s
+      where not exists (
+        select from app.skill_install_daily i join latest on i.day = latest.day
+         where i.engineer_id = $1 and i.skill_id = s.skill_id
+      )
+      order by s.department_active_share desc, s.name, s.skill_id`,
+    [engineerId, range.from, range.to],
+  );
+
   return {
     engineer,
     chain: await managementChain(client, engineerId, lastDay(range).toISOString().slice(0, 10)),
     range,
     harnesses: harnesses.rows,
     skillsInstalled: skills.rows,
-    // TODO(BE-3): the department's share per skill. Row-level security lets a
-    // manager read only their own subtree, so the share needs a department
-    // aggregate that does not expose the rows behind it.
-    suggestedSkills: [],
+    suggestedSkills: suggested.rows,
   };
 }
