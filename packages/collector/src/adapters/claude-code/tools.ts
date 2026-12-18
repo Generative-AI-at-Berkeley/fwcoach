@@ -117,8 +117,14 @@ function toolResult(
   const detail = isObject(rec['toolUseResult']) ? rec['toolUseResult'] : {};
   // A boolean only on Bash results that are objects. On a failure the result is
   // a string, so this is usually missing exactly there (docs/formats/claude-code.md).
+  // Since 2.1.328 a tool the user cut short by sending a message has
+  // `interruptedBySendNow: true` on the result record, for any tool.
   const interrupted =
-    typeof detail['interrupted'] === 'boolean' ? detail['interrupted'] : undefined;
+    rec['interruptedBySendNow'] === true
+      ? true
+      : typeof detail['interrupted'] === 'boolean'
+        ? detail['interrupted']
+        : undefined;
 
   if (block['is_error'] === true || interrupted === true) {
     // Claude Code records no failure reason as a field. Leave both out rather

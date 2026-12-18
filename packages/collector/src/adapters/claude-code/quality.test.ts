@@ -41,7 +41,8 @@ function temp(): string {
   return dir;
 }
 
-const NORMAL = join(FIXTURES, 'normal', 'claude', 'projects', '-home-dev-CANARY-dir-example-repo');
+const PROJECT = '-home-dev-CANARY-dir-example-repo';
+const NORMAL = join(FIXTURES, 'normal', 'claude', 'projects', PROJECT);
 const NORMAL_FILE = '00000000-0000-4000-8000-0000000000c1.jsonl';
 
 describe('privacy', () => {
@@ -143,6 +144,29 @@ describe('format drift', () => {
       namesDropped: 0,
       names: {},
     });
+  });
+
+  it('knows the fields and record types of 2.1.295 to 2.1.339, and still flags an unknown one', async () => {
+    const known = new ClaudeCodeAdapter({ root: join(FIXTURES, 'newer-fields', 'claude') });
+    await known.collect({ since: undefined, signal });
+    expect(known.drift().names).toEqual({});
+
+    const file = '00000000-0000-4000-8000-0000000000c8.jsonl';
+    const source = join(FIXTURES, 'newer-fields', 'claude', 'projects', PROJECT, file);
+    const root = temp();
+    mkdirSync(join(root, 'projects', 'p'), { recursive: true });
+    const lines = readFileSync(source, 'utf8').trimEnd().split('\n');
+    const drifted = lines.map((line) => {
+      const record = JSON.parse(line) as Record<string, unknown>;
+      if (record['subtype'] === 'compact_boundary') record['futureSystemField'] = 1;
+      return JSON.stringify(record);
+    });
+    writeFileSync(join(root, 'projects', 'p', file), `${drifted.join('\n')}\n`);
+    const warn = vi.fn();
+    const adapter = new ClaudeCodeAdapter({ root, logger: { warn } });
+    await adapter.collect({ since: undefined, signal });
+    expect(adapter.drift().names).toEqual({ 'field:system.futureSystemField': 1 });
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('never turns a transcript value into a drift name', () => {
