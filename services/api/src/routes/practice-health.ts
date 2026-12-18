@@ -5,7 +5,7 @@ import type pg from 'pg';
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
 import { problem } from '../problem.js';
-import { dataThrough, reportPolicyReady, reportRange } from './report-scope.js';
+import { type ReportRange, reportPolicyReady, reportRange } from './report-scope.js';
 
 interface RuleRow {
   rule_id: string;
@@ -31,9 +31,23 @@ const findingsQuery = `
   join app.org_unit org on org.id = e.department_id
   where f.day >= $1 and f.day <= $2 and ($4 or app.reports_to($3, f.engineer_id, f.day))`;
 
+// Only evaluated days: an engineer active on a day nothing checked could not have a finding.
 const activeQuery = `
   select count(distinct engineer_id)::int as count from app.session_activity_daily
-  where day >= $1 and day <= $2 and ($4 or app.reports_to($3, engineer_id, day))`;
+  where day >= $1 and day <= $2 and ($4 or app.reports_to($3, engineer_id, day))
+    and day in (select day from app.practice_evaluated_day)`;
+
+/**
+ * Last day in the range the rollup evaluated the rules for. A day rolled up
+ * before the rules existed has no findings because nothing checked it.
+ */
+async function evaluatedThrough(client: pg.PoolClient, range: ReportRange) {
+  const { rows } = await client.query<{ day: string | null }>(
+    'select max(day)::text as day from app.practice_evaluated_day where day >= $1 and day < $2',
+    [range.from, range.to],
+  );
+  return rows[0]?.day ?? null;
+}
 
 /** Distinct engineers per day, oldest day first. */
 function engineersPerDay(rows: readonly FindingRow[]): { day: string; engineers: number }[] {
@@ -97,6 +111,7 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
         const { rows: privileges } = await client.query<{ ready: boolean }>(`
           select has_table_privilege('app.practice_rule', 'select')
             and has_table_privilege('app.antipattern_finding', 'select')
+            and has_table_privilege('app.practice_evaluated_day', 'select')
             and row_security_active('app.antipattern_finding') as ready`);
         if (!privileges[0]?.ready)
           return problem(reply, 503, 'Practice health access is unavailable.');
@@ -113,7 +128,7 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
             api.ProblemType.RuleCatalogMissing,
           );
         }
-        const through = await dataThrough(client, range);
+        const through = await evaluatedThrough(client, range);
         const { rows: roster } = await client.query<{ count: number }>(
           `select count(*)::int as count from app.engineer
            where $4 or exists (
@@ -155,7 +170,8 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
               engineersWithFindings: engineers,
             })),
           },
-          rules: ruleRows(rules, findings),
+          // No evaluated day in the range: no rule was checked, so none is listed.
+          rules: through ? ruleRows(rules, findings) : [],
         });
       },
       { snapshot: true },

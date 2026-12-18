@@ -166,19 +166,18 @@ partitions by age, so it cannot remove one person's rows.
 - Done: a departed engineer in the test data has no detail rows after the
   job, team totals for past days are unchanged, and a re-run deletes nothing.
 
-### Practice findings (proposed)
+### Practice findings
 
 The practice health view (X-3) reads `GET /v1/practice/health`. The response
 shape is in `packages/contracts/src/api/practice.ts`. BE-3 serves the route
-from `practice_rule` and `antipattern_finding`. Both are empty: the route
-answers 503 until the catalog exists, so the view runs on the synthetic org
-only.
+from `practice_rule` and `antipattern_finding`.
 
-- What is left: the rule catalog rows (id, name, severity, what it detects,
-  what to try) and a job that writes `antipattern_finding` from
-  `session_fact` and the rollups. Rules use metadata only, never prompt or file content.
-- Open question: which rules ship first, and who signs off their wording.
-  The tables fix severity per rule, as the contract does.
-- Owner: BE-3 (rollups) once the catalog is decided.
+- Catalog: four rules approved by the lead, seeded by migration
+  `20261218090000_practice_rule_catalog`: empty sessions, very long sessions,
+  repeated tool failures, and subagent runs with no parent. Metadata only,
+  never prompt or file content.
+- Evaluation: the daily rollup runs `evaluatePractice` in its transaction and
+  records the day in `practice_evaluated_day`. The route counts only those days.
+- Owner: BE-3 (rollups).
 - Done: the route answers with the contract for a seeded org, per-rule counts
   match `antipattern_finding` for the range, and no response names a person.

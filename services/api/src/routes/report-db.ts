@@ -77,19 +77,21 @@ export interface SeedEvent {
   type: EventType;
   session?: string;
   payload?: object;
+  /** UTC time of day, HH:MM:SS. 01:00:00 when left out. */
+  at?: string;
 }
 
-/** Inserts raw events the way ingestion stores them, one per entry, at 01:00 UTC. */
+/** Inserts raw events the way ingestion stores them, one per entry, at 01:00 UTC unless `at` says otherwise. */
 export async function insertEvents(owner: pg.Pool, events: SeedEvent[]): Promise<void> {
   for (const day of new Set(events.map((event) => event.day))) {
     await owner.query('select app.ensure_event_partitions($1::date)', [day]);
   }
   await owner.query(
     `insert into app.event (msg_id, occurred_at, device_id, engineer_id, harness, event_type, session_id, payload)
-     select gen_random_uuid(), (e.day || 'T01:00:00Z')::timestamptz, 'device-' || e.engineer,
+     select gen_random_uuid(), (e.day || 'T' || coalesce(e.at, '01:00:00') || 'Z')::timestamptz, 'device-' || e.engineer,
        e.engineer, e.harness, e.type, e.session, coalesce(e.payload, '{}'::jsonb)
      from jsonb_to_recordset($1::jsonb) as e(
-       day text, engineer text, harness text, type text, session text, payload jsonb
+       day text, engineer text, harness text, type text, session text, payload jsonb, at text
      )`,
     [JSON.stringify(events)],
   );
