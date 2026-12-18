@@ -148,6 +148,13 @@ const MATRIX: Row[] = [
     expect: { ...everyone(200), [Caller.Self]: 403, [Caller.Peer]: 403 },
   },
   {
+    name: 'org trend',
+    route: '/v1/org/:orgUnitId/trend',
+    path: `/v1/org/amx-dept/trend?${AFTER_REORG}`,
+    schema: api.OrgTrend,
+    expect: { ...everyone(200), [Caller.Self]: 403, [Caller.Peer]: 403 },
+  },
+  {
     name: 'leader rollup of the current manager',
     route: '/v1/leaders/:managerId/rollup',
     path: `/v1/leaders/amx-mb/rollup?${AFTER_REORG}`,

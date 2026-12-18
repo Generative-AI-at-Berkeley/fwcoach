@@ -11,6 +11,7 @@ describe.each([
   { path: ['skills', 'adoption'], schema: api.SkillAdoption },
   { path: ['org', 'org-eng', 'overview'], schema: api.OrgOverview },
   { path: ['org', 'org-payments', 'overview'], schema: api.OrgOverview },
+  { path: ['org', 'org-eng', 'trend'], schema: api.OrgTrend },
   { path: ['leaders', 'e-100', 'rollup'], schema: api.LeaderRollup },
   { path: ['leaders', 'e-110', 'rollup'], schema: api.LeaderRollup },
   { path: ['engineers', 'e-111'], schema: api.EngineerDetail },

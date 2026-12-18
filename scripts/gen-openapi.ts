@@ -86,6 +86,15 @@ const routes: readonly Route[] = [
     auth: true,
   },
   {
+    path: '/v1/org/{orgUnitId}/trend',
+    summary: 'Managers of that unit, admins. Org totals per day.',
+    ticket: 'BE-3',
+    status: RouteStatus.Draft,
+    response: 'OrgTrend',
+    params: [pathId('orgUnitId'), ...range],
+    auth: true,
+  },
+  {
     path: '/v1/leaders/{managerId}/rollup',
     summary: 'That manager and their chain, admins.',
     ticket: 'BE-3',

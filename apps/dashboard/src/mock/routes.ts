@@ -2,7 +2,7 @@ import type { DayRange } from '@/lib/range';
 import { lastDays } from '@/lib/range';
 import { accessLog, fleetHealth, myData } from '@/mock/admin';
 import { practiceHealth } from '@/mock/practice';
-import { engineer, leaderRollup, orgOverview, skillAdoption } from '@/mock/responses';
+import { engineer, leaderRollup, orgOverview, orgTrend, skillAdoption } from '@/mock/responses';
 
 export type MockResult = { status: 200; body: unknown } | { status: 404; detail: string };
 
@@ -26,6 +26,8 @@ export function mockResponseFor(path: readonly string[], search: URLSearchParams
     return found(skillAdoption(range));
   if (resource === 'org' && id && action === 'overview' && path.length === 3)
     return found(orgOverview(id, range, search.get('explain') === 'true'));
+  if (resource === 'org' && id && action === 'trend' && path.length === 3)
+    return found(orgTrend(id, range));
   if (resource === 'leaders' && id && action === 'rollup' && path.length === 3) {
     const depth = Number(search.get('depth') ?? '1');
     if (!Number.isInteger(depth) || depth < 1)

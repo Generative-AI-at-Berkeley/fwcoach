@@ -54,6 +54,7 @@ Data reads go through `withCaller` in `src/db.ts`.
 | ------------------------------------------- | ---------------------------------------------------------------------- | ------ |
 | `GET /v1/me/data`                           | Anyone, for themselves. Includes the raw rows behind their numbers.    | BE-2   |
 | `GET /v1/org/{orgUnitId}/overview`          | Managers of that unit, admins                                          | BE-3   |
+| `GET /v1/org/{orgUnitId}/trend`             | Managers of that unit, admins. Org totals per day, no people.          | BE-3   |
 | `GET /v1/leaders/{managerId}/rollup?depth=` | That manager and their chain, admins                                   | BE-3   |
 | `GET /v1/engineers/{engineerId}`            | The engineer, their chain as of the date, admins. Writes `access_log`. | BE-2   |
 | `GET /v1/admin/access-log`                  | Admins                                                                 | BE-2   |
@@ -109,6 +110,12 @@ the department tree. Use
 `GET /v1/leaders/synthetic-lead/rollup?from=2026-12-01&to=2026-12-08&depth=2`
 for the same range across the requested leader's subtree. The depth controls
 which management levels appear in the team breakdown.
+
+`GET /v1/org/synthetic-unit/trend?from=2026-12-01&to=2026-12-08` returns the
+same org's totals per UTC day (`api.OrgTrend`): active engineers, sessions
+started, tokens, credits and cost with its coverage. Only days with a finished
+rollup are listed. A day the rollup has not reached is left out, not sent as
+zeros. Scope and access match the overview.
 
 The API reads the rollups under `app.protect()`
 (`db/migrations/20261217000000_protect_rollups.sql`). If the policies or read

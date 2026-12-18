@@ -2,7 +2,8 @@ export { skillAdoption } from '@/mock/skills';
 import type { api } from '@fwcoach/contracts';
 
 import type { DayRange } from '@/lib/range';
-import { lastDay } from '@/mock/days';
+import { eachDay } from '@/lib/range';
+import { lastDay, weekendFactor } from '@/mock/days';
 import {
   chainAbove,
   directReports,
@@ -137,6 +138,33 @@ export function orgOverview(
       ],
     },
     subagentShare: 0.18,
+  };
+}
+
+/** Daily org totals. Kiro's credits are left unpriced, so coverage stays below 1. */
+export function orgTrend(orgUnitId: string, range: DayRange): api.OrgTrend | null {
+  if (!isOrgUnitId(orgUnitId)) return null;
+  const engineers =
+    orgUnitId === 'org-eng'
+      ? PEOPLE.length
+      : PEOPLE.filter((p) => p.orgUnitId === orgUnitId).length;
+  return {
+    orgUnit: { id: orgUnitId, name: ORG_UNITS[orgUnitId] },
+    range,
+    dataThrough: lastDay(range),
+    days: eachDay(range).map((day) => {
+      const active = Math.max(1, Math.round(engineers * 0.8 * weekendFactor(day)));
+      const sessions = active * 5;
+      const tokens = sessions * 180_000;
+      return {
+        day,
+        activeEngineers: active,
+        sessions,
+        tokens,
+        credits: Math.round(active * 12),
+        cost: { costUsd: Math.round(tokens * 0.0004) / 100, costCoverage: 0.71 },
+      };
+    }),
   };
 }
 

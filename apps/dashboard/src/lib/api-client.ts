@@ -82,6 +82,8 @@ export const apiClient = {
       `/v1/org/${id(orgUnitId)}/overview${query({ ...range, explain: 'true' })}`,
       api.OrgOverview,
     ),
+  orgTrend: (orgUnitId: string, range: DayRange) =>
+    request(`/v1/org/${id(orgUnitId)}/trend${query({ ...range })}`, api.OrgTrend),
   leaderRollup: (managerId: string, depth: number, range: DayRange) =>
     request(`/v1/leaders/${id(managerId)}/rollup${query({ depth, ...range })}`, api.LeaderRollup),
   engineer: (engineerId: string, range: DayRange) =>

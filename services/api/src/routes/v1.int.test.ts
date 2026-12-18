@@ -24,6 +24,12 @@ const contracts: { route: string; path: string; schema: z.ZodType | null; ticket
     ticket: 'BE-3',
   },
   {
+    route: '/v1/org/:orgUnitId/trend',
+    path: '/v1/org/ou-contract/trend',
+    schema: api.OrgTrend,
+    ticket: 'BE-3',
+  },
+  {
     route: '/v1/leaders/:managerId/rollup',
     path: '/v1/leaders/e-contract/rollup?depth=1',
     schema: api.LeaderRollup,
