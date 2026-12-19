@@ -1,0 +1,18 @@
+.items {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.3em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  white-space: normal;
+}
+
+.items li {
+  white-space: nowrap;
+}
+
+/* Drawn by CSS, so each item's text is the item alone. */
+.items li:not(:last-child)::after {
+  content: ',';
+}

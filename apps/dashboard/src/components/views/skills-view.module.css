@@ -146,8 +146,3 @@
   width: 48px;
   flex: none;
 }
-
-/* A cell that wraps instead of truncating, for lists where every item counts. */
-.wrapped {
-  white-space: normal;
-}

@@ -4,6 +4,7 @@ import { Table } from '@freshworks/dew-components';
 import type { api } from '@fwcoach/contracts';
 import { useQuery } from '@tanstack/react-query';
 
+import { ItemList } from '@/components/common/item-list';
 import { useCursorPages } from '@/components/common/pager';
 import { Section } from '@/components/common/section';
 import { EmptyState, QueryView } from '@/components/common/states';
@@ -181,7 +182,7 @@ function Events() {
                     header: 'Fields stored',
                     size: 300,
                     cell: ({ row }) => (
-                      <span className={styles.fields}>{row.original.fields.join(', ')}</span>
+                      <ItemList className={styles.fields} items={row.original.fields} />
                     ),
                   },
                 ]}

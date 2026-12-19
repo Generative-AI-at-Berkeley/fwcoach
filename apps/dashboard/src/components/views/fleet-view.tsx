@@ -4,7 +4,7 @@ import { Table } from '@freshworks/dew-components';
 import type { api } from '@fwcoach/contracts';
 import { useQuery } from '@tanstack/react-query';
 
-import { BarList, TrendChart } from '@/components/common/charts';
+import { BarList, ChartValue, TrendChart } from '@/components/common/charts';
 import { Paged } from '@/components/common/pager';
 import { PersonName } from '@/components/common/person';
 import { Section } from '@/components/common/section';
@@ -95,6 +95,7 @@ function Health({ data }: { data: api.FleetHealth }) {
             <TrendChart
               days={days}
               unit="records rejected"
+              value={ChartValue.Count}
               height={236}
               series={[
                 { label: 'Rejected', kind: 'primary', values: data.uploads.map((d) => d.rejected) },

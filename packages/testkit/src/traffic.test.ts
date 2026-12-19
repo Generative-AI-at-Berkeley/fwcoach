@@ -246,6 +246,25 @@ describe('generateDay', () => {
       expect(flagged.length).toBe(orphans.flat().length);
     });
 
+    it('varies who has a practice session from day to day, so the practice trends move', () => {
+      const team = Array.from({ length: 28 }, (_, i) => person(i + 1));
+      const fortnight = Array.from(
+        { length: 14 },
+        (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`,
+      );
+      // Practice sessions start at 20:00 UTC or later. Regular ones end well before.
+      const practiced = (d: string) =>
+        generateDay(team, d, 7)
+          .devices.filter((device) =>
+            device.events.some((e) => new Date(e.occurred_at).getUTCHours() >= 20),
+          )
+          .map((device) => device.employeeId)
+          .join(',');
+      const byDay = fortnight.map(practiced);
+      expect(new Set(byDay.map((who) => who.split(',').length)).size).toBeGreaterThan(2);
+      expect(new Set(byDay).size).toBeGreaterThan(7);
+    });
+
     it('leaves a skill others use off some inventories, and those people never invoke it', () => {
       const installs = (events: TelemetryEvent[]) =>
         events

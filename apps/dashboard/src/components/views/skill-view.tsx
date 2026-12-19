@@ -3,7 +3,7 @@
 import { Card } from '@freshworks/dew-components';
 import type { api } from '@fwcoach/contracts';
 
-import { BarList, TrendChart } from '@/components/common/charts';
+import { BarList, ChartValue, TrendChart } from '@/components/common/charts';
 import { Section } from '@/components/common/section';
 import { StatusLabel } from '@/components/common/status';
 import { EmptyState, QueryView } from '@/components/common/states';
@@ -121,6 +121,7 @@ function Detail({
             <TrendChart
               days={trendDays}
               unit="engineers"
+              value={ChartValue.Count}
               series={[
                 {
                   label: 'This period',
