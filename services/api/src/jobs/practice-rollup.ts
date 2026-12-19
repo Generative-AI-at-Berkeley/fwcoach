@@ -21,12 +21,15 @@ export const FAILURE_STREAK = 5;
 // session_activity_daily keys them: subagent events count toward their parent.
 // Only the day's own events are read, so a session that crosses midnight is
 // judged on each day's part, and one with no sessionEnd that day is never
-// called empty.
+// called empty. A failed tool call is still a tool call. A call the user cut
+// short (is_interrupt) is not a failure, so it breaks a failure streak.
 const insertFindings = `
   with events as (
     select engineer_id,
       coalesce(payload #>> '{ext,fwcoach,parent_session_id}', session_id) as session_id,
-      event_type, occurred_at, msg_id, payload #>> '{data,tool,name}' as tool
+      case when event_type = $5 and payload #>> '{data,tool,is_interrupt}' = 'true'
+        then 'interrupt' else event_type end as event_type,
+      occurred_at, msg_id, payload #>> '{data,tool,name}' as tool
     from app.event
     where occurred_at >= ($1::date::timestamp at time zone 'UTC')
       and occurred_at < (($1::date + 1)::timestamp at time zone 'UTC')
@@ -36,7 +39,7 @@ const insertFindings = `
     select engineer_id, session_id,
       min(occurred_at) filter (where event_type = $2) as started,
       max(occurred_at) filter (where event_type = $3) as ended,
-      count(*) filter (where event_type = $4) as tool_calls
+      count(*) filter (where event_type in ($4, $5, 'interrupt')) as tool_calls
     from events where session_id is not null
     group by engineer_id, session_id
   ), tool_events as (
@@ -47,7 +50,7 @@ const insertFindings = `
         - row_number() over (
             partition by engineer_id, session_id, event_type, tool order by occurred_at, msg_id
           ) as run
-    from events where session_id is not null and event_type in ($4, $5)
+    from events where session_id is not null and event_type in ($4, $5, 'interrupt')
   ), streaks as (
     select engineer_id from tool_events
     where event_type = $5 and tool is not null

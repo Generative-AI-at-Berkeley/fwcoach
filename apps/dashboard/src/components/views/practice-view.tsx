@@ -23,7 +23,8 @@ import styles from './skills-view.module.css';
 
 const WIDGET_HEIGHT = 400;
 
-const share = (part: number, whole: number) => (whole === 0 ? null : part / whole);
+const share = (part: number | null, whole: number | null) =>
+  part === null || whole === null || whole === 0 ? null : part / whole;
 
 const engineersLabel = (count: number) =>
   `${formatCount(count)} ${count === 1 ? 'engineer' : 'engineers'}`;
@@ -167,7 +168,7 @@ function RulesTable({
   days,
 }: {
   rules: readonly api.PracticeRule[];
-  activeEngineers: number;
+  activeEngineers: number | null;
   days: number;
 }) {
   const { visible, nav } = usePaged(rules, 6);
@@ -295,7 +296,7 @@ export function PracticeView() {
       <Page title="Practice health">
         <EmptyState
           title="No practice rules yet"
-          description="The practice rule catalog has not been decided, so no habit has been checked and there are no findings to show. This page fills in once the rules are installed in app.practice_rule and the findings job has run."
+          description="No practice rules are installed in app.practice_rule, so no habit has been checked and there are no findings to show. Run the database migrations to install the rule catalog. Findings show up after the next rollup."
         />
       </Page>
     );

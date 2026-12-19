@@ -23,9 +23,8 @@
     "/v1/me/data": {
       "get": {
         "summary": "Anyone, for themselves. Includes the raw rows behind their numbers.",
-        "description": "Draft. The response shape is the dashboard's proposal and BE-2 owns the final one. Returns 501 until BE-2 lands.",
-        "x-status": "draft",
-        "x-ticket": "BE-2",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "from",
@@ -57,16 +56,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "name": "explain",
-            "in": "query",
-            "required": false,
-            "description": "Adds the price_book rows used and the usage each one priced.",
-            "schema": {
-              "type": "string",
-              "enum": ["true"]
-            }
           }
         ],
         "responses": {
@@ -96,9 +85,8 @@
     "/v1/org/{orgUnitId}/overview": {
       "get": {
         "summary": "Managers of that unit, admins.",
-        "description": "Draft. The response shape is the dashboard's proposal and BE-3 owns the final one. Returns 501 until BE-3 lands.",
-        "x-status": "draft",
-        "x-ticket": "BE-3",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "orgUnitId",
@@ -168,9 +156,8 @@
     "/v1/org/{orgUnitId}/trend": {
       "get": {
         "summary": "Managers of that unit, admins. Org totals per day.",
-        "description": "Draft. The response shape is the dashboard's proposal and BE-3 owns the final one. Returns 501 until BE-3 lands.",
-        "x-status": "draft",
-        "x-ticket": "BE-3",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "orgUnitId",
@@ -230,9 +217,8 @@
     "/v1/leaders/{managerId}/rollup": {
       "get": {
         "summary": "That manager and their chain, admins.",
-        "description": "Draft. The response shape is the dashboard's proposal and BE-3 owns the final one. Returns 501 until BE-3 lands.",
-        "x-status": "draft",
-        "x-ticket": "BE-3",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "managerId",
@@ -313,9 +299,8 @@
     "/v1/engineers/{engineerId}": {
       "get": {
         "summary": "The engineer, their chain as of the date, admins. Writes access_log.",
-        "description": "Draft. The response shape is the dashboard's proposal and BE-2 owns the final one. Returns 501 until BE-2 lands.",
-        "x-status": "draft",
-        "x-ticket": "BE-2",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "engineerId",
@@ -375,9 +360,8 @@
     "/v1/admin/access-log": {
       "get": {
         "summary": "Admins.",
-        "description": "Draft. The response shape is the dashboard's proposal and BE-2 owns the final one. Returns 501 until BE-2 lands.",
-        "x-status": "draft",
-        "x-ticket": "BE-2",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "from",
@@ -447,9 +431,8 @@
     "/v1/skills/adoption": {
       "get": {
         "summary": "Managers (scoped to subtree), admins.",
-        "description": "Draft. The response shape is the dashboard's proposal and BE-3 owns the final one. Returns 501 until BE-3 lands.",
-        "x-status": "draft",
-        "x-ticket": "BE-3",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "from",
@@ -501,9 +484,8 @@
     "/v1/fleet/health": {
       "get": {
         "summary": "Admins.",
-        "description": "Draft. The response shape is the dashboard's proposal and BE-4 owns the final one. Returns 501 until BE-4 lands.",
-        "x-status": "draft",
-        "x-ticket": "BE-4",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "from",
@@ -555,9 +537,8 @@
     "/v1/practice/health": {
       "get": {
         "summary": "Managers (scoped to subtree), admins. Counts per rule, never people.",
-        "description": "Draft. The response shape is the dashboard's proposal and none owns the final one. Returns 501 until none lands.",
-        "x-status": "draft",
-        "x-ticket": "none",
+        "description": "Implemented.",
+        "x-status": "done",
         "parameters": [
           {
             "name": "from",
@@ -1873,19 +1854,40 @@
             "maximum": 9007199254740991
           },
           "activeEngineers": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "engineersWithFindings": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "engineersWithCritical": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "trend": {
             "type": "array",

@@ -304,6 +304,8 @@ export const FIELD_ALLOWLIST = Object.fromEntries(
   ]),
 ) as Record<EventType, FieldAllowlist>;
 
+// The IDE records `toolFormerData.name` with a `_v2` suffix
+// (docs/formats/cursor.md). Without those IDs every IDE tool goes out as `custom`.
 const CURSOR_TOOLS = [
   'Agent',
   'ApplyPatch',
@@ -333,6 +335,7 @@ const CURSOR_TOOLS = [
   'codebase_search',
   'delete_file',
   'edit_file',
+  'edit_file_v2',
   'edit_notebook',
   'fetch_rules',
   'file_search',
@@ -344,12 +347,15 @@ const CURSOR_TOOLS = [
   'list_mcp_resources',
   'mcp_call',
   'read_file',
+  'read_file_v2',
   'read_lints',
   'read_mcp_resource',
   'reapply',
   'run_terminal_cmd',
+  'run_terminal_command_v2',
   'search_replace',
   'shell',
+  'task_v2',
   'todo_write',
   'update_memory',
   'web_search',
