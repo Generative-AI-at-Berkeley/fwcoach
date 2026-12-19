@@ -512,3 +512,18 @@ for (const path of ['/org', '/skills', '/practice']) {
     expect(cut).toEqual([]);
   });
 }
+
+test('the breadcrumb shows each name whole', async ({ page }) => {
+  test.skip(ON_STACK, 'e-111 is in the mock org only.');
+  await page.goto('/engineers/e-111');
+  const crumbs = page.getByRole('navigation', { name: 'Where this page sits' });
+  await expect(crumbs).toBeVisible();
+  const cut = await crumbs
+    .locator('a, span')
+    .evaluateAll((els) =>
+      els
+        .filter((el) => el.children.length === 0 && el.scrollWidth > el.clientWidth + 1)
+        .map((el) => el.textContent.trim()),
+    );
+  expect(cut).toEqual([]);
+});
