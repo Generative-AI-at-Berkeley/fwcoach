@@ -1051,7 +1051,13 @@
                     "postToolUse",
                     "artifact_first_seen",
                     "daemon_heartbeat",
-                    "event_rejected"
+                    "event_rejected",
+                    "api_error",
+                    "context_compacted",
+                    "stop_hooks_ran",
+                    "model_fallback",
+                    "turn_completed",
+                    "scheduled_task_fired"
                   ]
                 },
                 "bytes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
@@ -1062,6 +1068,452 @@
             }
           },
           "required": ["rejected"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "api_error" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "object",
+              "properties": {
+                "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+                "type": { "type": "string", "maxLength": 128 },
+                "category": { "type": "string", "maxLength": 128 },
+                "stream_cut_cause": { "type": "string", "maxLength": 128 }
+              },
+              "additionalProperties": false
+            },
+            "retry": {
+              "type": "object",
+              "properties": {
+                "attempt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "max_attempts": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "delay_ms": { "type": "number", "minimum": 0 },
+                "source": { "type": "string", "enum": ["request_retry", "connection_retry"] }
+              },
+              "additionalProperties": false
+            },
+            "quota": {
+              "type": "object",
+              "properties": {
+                "status": { "type": "string", "maxLength": 128 },
+                "rate_limit_type": { "type": "string", "maxLength": 128 },
+                "resets_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["error"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "context_compacted" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "compaction": {
+              "type": "object",
+              "properties": {
+                "trigger": { "type": "string", "enum": ["auto", "manual"] },
+                "pre_tokens": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "post_tokens": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "duration_ms": { "type": "number", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["compaction"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "stop_hooks_ran" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "hooks": {
+              "type": "object",
+              "properties": {
+                "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "durations_ms": {
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": { "type": "number", "minimum": 0 }
+                },
+                "error_count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "prevented_continuation": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["hooks"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "model_fallback" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "fallback": {
+              "type": "object",
+              "properties": {
+                "refusal_category": { "type": "string", "maxLength": 128 },
+                "original_model": { "type": "string", "maxLength": 128 },
+                "fallback_model": { "type": "string", "maxLength": 128 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["fallback"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "turn_completed" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "turn": {
+              "type": "object",
+              "properties": {
+                "pending_background_agents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["turn"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "sent_at",
+        "msg",
+        "source",
+        "device",
+        "session",
+        "model",
+        "repo",
+        "pdlc",
+        "ext",
+        "event_type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "string", "const": "fw.ai_builder.event" },
+        "schema_version": { "type": "string", "const": "2.0" },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "msg": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceBlock" },
+        "device": { "$ref": "#/$defs/DeviceBlock" },
+        "session": { "$ref": "#/$defs/SessionBlock" },
+        "model": { "$ref": "#/$defs/ModelBlock" },
+        "repo": { "$ref": "#/$defs/RepoBlock" },
+        "pdlc": { "$ref": "#/$defs/PdlcBlock" },
+        "ext": {
+          "type": "object",
+          "properties": { "fwcoach": { "$ref": "#/$defs/FwcoachExt" } },
+          "additionalProperties": {}
+        },
+        "event_type": { "type": "string", "const": "scheduled_task_fired" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "scheduled_task": {
+              "type": "object",
+              "properties": {
+                "cron_kind": { "type": "string", "maxLength": 128 },
+                "task_kind": { "type": "string", "maxLength": 128 },
+                "no_op_streak": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["scheduled_task"],
           "additionalProperties": false
         }
       },
@@ -1199,7 +1651,27 @@
             "required": ["id", "name", "scope", "plugin", "content_hash", "modified_at"],
             "additionalProperties": false
           }
-        }
+        },
+        "session_kind": { "type": "string", "enum": ["background"] },
+        "denial": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "permission-rule",
+                "automode-blocked",
+                "user-rejected",
+                "automode-unavailable",
+                "cancelled"
+              ]
+            },
+            "before_run": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "api_provider": { "type": "string", "maxLength": 128 },
+        "aborted_mid_stream": { "type": "boolean" }
       },
       "additionalProperties": false
     },

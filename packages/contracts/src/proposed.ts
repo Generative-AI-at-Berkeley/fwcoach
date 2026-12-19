@@ -57,6 +57,31 @@ export const InventorySkill = z.object({
 });
 export type InventorySkill = z.infer<typeof InventorySkill>;
 
+/** What kind of session an event came from. Claude Code writes `bg` for a background session. */
+export const SessionKind = { Background: 'background' } as const;
+export type SessionKind = (typeof SessionKind)[keyof typeof SessionKind];
+
+/** Why a tool call was denied, as Claude Code records it (docs/formats/claude-code.md). */
+export const ToolDenialKind = {
+  PermissionRule: 'permission-rule',
+  AutomodeBlocked: 'automode-blocked',
+  UserRejected: 'user-rejected',
+  AutomodeUnavailable: 'automode-unavailable',
+  Cancelled: 'cancelled',
+} as const;
+export type ToolDenialKind = (typeof ToolDenialKind)[keyof typeof ToolDenialKind];
+
+/**
+ * A denied tool call, on `tool_failed` with `failure_type: "denied"`. A kind
+ * the collector does not know is left out, not guessed.
+ */
+export const ToolDenial = z.object({
+  kind: z.enum(Object.values(ToolDenialKind) as [ToolDenialKind, ...ToolDenialKind[]]).optional(),
+  /** The denial came before the tool ran. */
+  before_run: z.boolean().optional(),
+});
+export type ToolDenial = z.infer<typeof ToolDenial>;
+
 export const FwcoachExt = z.object({
   /** Harness value the pipeline does not accept in `source.ide` yet. */
   harness: HarnessSchema.optional(),
@@ -79,5 +104,17 @@ export const FwcoachExt = z.object({
   edit: EditStats.optional(),
   /** Installed skills for the event's harness, on `inventory_snapshot` only. */
   skills: z.array(InventorySkill).max(MAX_INVENTORY_SKILLS).optional(),
+  /** Set on events from a background session. Left out for an ordinary one. */
+  session_kind: z.enum([SessionKind.Background]).optional(),
+  /** On `tool_failed` for a denied call. */
+  denial: ToolDenial.optional(),
+  /**
+   * On `token_usage`: which API backend served the request, as the harness
+   * names it, for example `customEndpoint`. Left out when the harness did not
+   * record it.
+   */
+  api_provider: z.string().max(128).optional(),
+  /** On `token_usage`: the response stream was aborted before it finished. */
+  aborted_mid_stream: z.boolean().optional(),
 });
 export type FwcoachExt = z.infer<typeof FwcoachExt>;

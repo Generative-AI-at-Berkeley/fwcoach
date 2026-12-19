@@ -1,6 +1,20 @@
 import { z } from 'zod';
 
 /**
+ * The `failure_type` values the collector sends. `error` is what the Cursor
+ * hook sends. `interrupt` and `denied` are what the Claude Code adapter derives
+ * from transcript fields (docs/formats/claude-code.md). The collector policy
+ * sends any other value as `other`, because a harness's own value can be text.
+ */
+export const ToolFailureType = {
+  Error: 'error',
+  Interrupt: 'interrupt',
+  Denied: 'denied',
+  Other: 'other',
+} as const;
+export type ToolFailureType = (typeof ToolFailureType)[keyof typeof ToolFailureType];
+
+/**
  * A tool call that failed or was interrupted.
  *
  * The Cursor hook sends `failure_type` and `is_interrupt` on every failure.

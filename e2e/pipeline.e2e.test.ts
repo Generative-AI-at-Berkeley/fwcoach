@@ -540,6 +540,12 @@ describe('end to end', () => {
           EventType.ToolFailed,
           EventType.CommandInvoked,
           EventType.AgentInvoked,
+          EventType.ApiError,
+          EventType.ContextCompacted,
+          EventType.StopHooksRan,
+          EventType.ModelFallback,
+          EventType.TurnCompleted,
+          EventType.ScheduledTaskFired,
         ]),
       );
       const res = await upload(events);

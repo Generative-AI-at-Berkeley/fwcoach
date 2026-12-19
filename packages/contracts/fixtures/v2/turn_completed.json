@@ -1,0 +1,50 @@
+{
+  "schema": "fw.ai_builder.event",
+  "schema_version": "2.0",
+  "event_id": "4f6b1c2a-8d3e-5a71-9b04-2c5d6e7f8a05",
+  "event_type": "turn_completed",
+  "occurred_at": "2026-11-03T09:00:12.000Z",
+  "sent_at": "2026-11-03T09:05:00.000Z",
+  "msg": "turn_completed",
+  "source": {
+    "agent_version": "0.1.0",
+    "hook_version": null,
+    "ide": "claude-code",
+    "ide_version": "2.1.339",
+    "surface": null
+  },
+  "device": {
+    "device_id": "dev_SYNTHETIC0001",
+    "machine_id": null,
+    "os": "darwin",
+    "os_version": "25.5.0"
+  },
+  "session": {
+    "conversation_id": null,
+    "prompt_id": "00000000-0000-4000-8000-0000000000a8",
+    "session_id": "00000000-0000-4000-8000-0000000000c8",
+    "source": null
+  },
+  "model": {
+    "id": null,
+    "name": null,
+    "resolved": null,
+    "session": null
+  },
+  "repo": {
+    "name": "example-repo"
+  },
+  "pdlc": {
+    "active": false
+  },
+  "data": {
+    "turn": {
+      "pending_background_agents": 0
+    }
+  },
+  "ext": {
+    "fwcoach": {
+      "session_kind": "background"
+    }
+  }
+}

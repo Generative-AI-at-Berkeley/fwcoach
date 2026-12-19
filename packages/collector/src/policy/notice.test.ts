@@ -16,7 +16,7 @@ describe('collection notice', () => {
       .split('\n')
       .find((line) => line.startsWith('| `tool_failed` |'));
     expect(row).toBe(
-      '| `tool_failed` | `data.tool.is_interrupt`, `data.tool.duration_ms` | `data.tool.name`, `data.tool.failure_type` |',
+      '| `tool_failed` | `data.tool.is_interrupt`, `data.tool.duration_ms`, `ext.fwcoach.denial.kind`, `ext.fwcoach.denial.before_run` | `data.tool.name`, `data.tool.failure_type` |',
     );
   });
 

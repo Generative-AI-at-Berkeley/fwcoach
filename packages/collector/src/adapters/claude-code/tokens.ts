@@ -1,7 +1,7 @@
 import { EventType, GenerationStatus } from '@fwcoach/contracts';
 
 import type { Observation } from '../types.js';
-import { type Base, isObject, type Json, str } from './record.js';
+import { type Base, count, isObject, type Json, str } from './record.js';
 
 // Claude Code's usage key for each token class, kept apart so prices can differ per class.
 const CLASSES = {
@@ -14,9 +14,6 @@ const CLASSES = {
 // Claude Code writes this model on a reply it made up locally (an API error,
 // an interrupt). No request was sent, so its zeroed usage is not a measurement.
 const SYNTHETIC_MODEL = '<synthetic>';
-
-const count = (v: unknown): number | undefined =>
-  Number.isInteger(v) && (v as number) >= 0 ? (v as number) : undefined;
 
 /**
  * One token_usage per API response. Claude Code writes a response as one
@@ -49,6 +46,7 @@ export function tokenUsage(
   const status =
     Object.keys(tokens).length > 0 ? GenerationStatus.Completed : GenerationStatus.NoData;
   const model = str(message['model']);
+  const aborted = rec['isAbortedMidStream'];
 
   return {
     id,
@@ -57,6 +55,7 @@ export function tokenUsage(
       // Keyed on the response, not the record, so every block of it maps to one event ID.
       sourceKey: [...scope, id],
       ...(model !== undefined && { model: { name: model } }),
+      ...(typeof aborted === 'boolean' && { abortedMidStream: aborted }),
       data: {
         generation: {
           id,

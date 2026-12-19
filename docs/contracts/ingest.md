@@ -116,3 +116,8 @@ production.
 5. **Claude Code token usage.** The doc lists `token_usage` as Cursor only.
    We plan to read Claude Code usage from local transcripts. Confirm that
    sending it as `token_usage` is acceptable.
+6. **New event types.** AG-2 sends six event types the v2 document does not
+   list (`api_error`, `context_compacted`, `stop_hooks_ran`, `model_fallback`,
+   `turn_completed`, `scheduled_task_fired`; see proposed-fields.md). We
+   assume an unknown `event_type` is rejected per record in `partialSuccess`,
+   not for the whole request. Confirm.
