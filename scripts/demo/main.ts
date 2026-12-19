@@ -142,8 +142,12 @@ const COMPOSE_OWNER_URL = 'postgres://fwcoach:fwcoach@postgres:5432/fwcoach?sslm
  */
 const COMPOSE_ROLLUP_URL = `${COMPOSE_OWNER_URL}&options=-c%20role%3Dfwcoach_rollup`;
 
+function daysAgoUtc(days: number): string {
+  return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+}
+
 function yesterdayUtc(): string {
-  return new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  return daysAgoUtc(1);
 }
 
 function startInfra(config: DemoConfig): void {
@@ -225,14 +229,21 @@ async function replayTraffic(
     degrade('BE-2', 'skipped: generateDay (AG-1) needs the synthetic org');
     return;
   }
-  const day = yesterdayUtc();
-  let traffic: DayTraffic;
+  // Oldest first, ending yesterday, so the trend charts have days to draw.
+  // Each day has its own seed, and yesterday keeps the configured one.
+  const days = Array.from({ length: config.days }, (_, i) => ({
+    day: daysAgoUtc(config.days - i),
+    seed: config.seed + config.days - 1 - i,
+  }));
+  let traffic: { day: string; traffic: DayTraffic }[];
   try {
-    traffic = generateDay(people, day, config.seed);
+    traffic = days.map(({ day, seed }) => ({ day, traffic: generateDay(people, day, seed) }));
   } catch (error) {
     degrade('AG-1', errorLine(error));
     return;
   }
+  const latest = traffic.at(-1)?.traffic;
+  if (latest === undefined) return;
 
   const base = `http://localhost:${config.ingestPort}`;
   // Register as the collector does on first run, then upload with the
@@ -250,11 +261,12 @@ async function replayTraffic(
     }
     return DeviceRegistration.parse(await registration.json());
   };
-  const credentials = new Map<DeviceTraffic, string>();
+  // One device per person across every day, so each registers once.
+  const credentials = new Map<string, string>();
   const owners = new Map<string, string>();
-  for (const device of traffic.devices) {
+  for (const device of latest.devices) {
     const registered = await register(device);
-    credentials.set(device, registered.credential);
+    credentials.set(device.employeeId, registered.credential);
     owners.set(registered.device_id, device.employeeId);
   }
   if (!mapDevices(owners)) {
@@ -265,28 +277,33 @@ async function replayTraffic(
       method: 'POST',
       headers: {
         // The oversized event registers on its own, after the real uploads, as before.
-        authorization: `Bearer ${credentials.get(device) ?? (await register(device)).credential}`,
+        authorization: `Bearer ${credentials.get(device.employeeId) ?? (await register(device)).credential}`,
         'content-type': 'application/json',
       },
       body: JSON.stringify(encodeBatch(device.events, { agentVersion: AGENT_VERSION })),
     });
   let sent = 0;
   let rejected = 0;
-  for (const device of traffic.devices) {
-    const response = await post(device);
-    if (!response.ok) {
-      fail(
-        `ingest-mock answered ${response.status} for a synthetic batch. Check docker compose -p ${PROJECT} logs ingest-mock.`,
-      );
+  for (const { traffic: today } of traffic) {
+    for (const device of today.devices) {
+      const response = await post(device);
+      if (!response.ok) {
+        fail(
+          `ingest-mock answered ${response.status} for a synthetic batch. Check docker compose -p ${PROJECT} logs ingest-mock.`,
+        );
+      }
+      const body = (await response.json()) as {
+        partialSuccess?: { rejectedLogRecords?: number };
+      };
+      sent += device.events.length;
+      rejected += body.partialSuccess?.rejectedLogRecords ?? 0;
     }
-    const body = (await response.json()) as { partialSuccess?: { rejectedLogRecords?: number } };
-    sent += device.events.length;
-    rejected += body.partialSuccess?.rejectedLogRecords ?? 0;
   }
-  if (traffic.oversized !== null) {
+  // The oversized event goes once, with yesterday's traffic.
+  if (latest.oversized !== null) {
     // Fastify answers 413 without reading the body and closes the socket, so
     // the client sees either the 413 or the connection cut mid-upload.
-    const refused = await post(traffic.oversized).then(
+    const refused = await post(latest.oversized).then(
       (response) => response.status === 413,
       (error: unknown) => connectionCut(error),
     );
@@ -295,10 +312,12 @@ async function replayTraffic(
         `ingest-mock did not refuse the oversized synthetic event with 413. Check its body limit in docker compose -p ${PROJECT} logs ingest-mock.`,
       );
     }
-    sent += traffic.oversized.events.length;
-    rejected += traffic.oversized.events.length;
+    sent += latest.oversized.events.length;
+    rejected += latest.oversized.events.length;
   }
-  say(`   ${day}: ${sent} events from ${traffic.devices.length} devices, ${rejected} rejected`);
+  say(
+    `   ${days[0]?.day ?? ''} to ${days.at(-1)?.day ?? ''}: ${sent} events from ${latest.devices.length} devices, ${rejected} rejected`,
+  );
   if (!hasEvents) {
     degrade('BE-1', 'ingest-mock keeps events in memory, so the API cannot read them yet');
   }
@@ -337,7 +356,6 @@ function loadPrices(): void {
 
 function runRollup(): void {
   step('Daily rollup job');
-  const day = yesterdayUtc();
   const result = compose(
     [
       'exec',
@@ -347,13 +365,13 @@ function runRollup(): void {
       'api',
       'node',
       'dist/jobs/cli.js',
+      // No day: every day the traffic marked dirty, then yesterday.
       'rollup',
-      day,
     ],
     { quiet: true },
   );
   if (result.ok) {
-    say(`   rolled up ${day}`);
+    say('   rolled up every day with new events');
     return;
   }
   const reason = /Error: (.*)/.exec(result.stderr)?.[1] ?? 'the job failed';

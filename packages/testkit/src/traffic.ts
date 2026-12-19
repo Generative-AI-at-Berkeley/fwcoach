@@ -86,6 +86,41 @@ export const SYNTHETIC_SKILLS: readonly InventorySkill[] = [
   modified_at: '2026-01-01T00:00:00.000Z',
 }));
 const INVOKED_SKILLS = SYNTHETIC_SKILLS.slice(0, -1);
+/**
+ * Every fourth person has not installed this one, and never invokes it, while
+ * the rest of the department uses it. That is what the engineer view's
+ * suggested skills look for.
+ */
+export const SKILL_SOME_LACK = INVOKED_SKILLS[0]!;
+const lacksSkill = (personIndex: number) => personIndex % 4 === 3;
+
+/**
+ * Sessions added to some people's day so each practice rule has something to
+ * find (services/api/src/jobs/practice-rollup.ts): one that ends with no tool
+ * calls, one with five failures of the same tool in a row, and one past 200
+ * tool calls.
+ */
+export const PracticeSession = {
+  Empty: 'empty',
+  FailureStreak: 'failure-streak',
+  Long: 'long',
+} as const;
+export type PracticeSession = (typeof PracticeSession)[keyof typeof PracticeSession];
+
+function practiceSessions(personIndex: number): PracticeSession[] {
+  return [
+    ...(personIndex % 6 === 1 ? [PracticeSession.Empty] : []),
+    ...(personIndex % 6 === 4 ? [PracticeSession.FailureStreak] : []),
+    ...(personIndex % 10 === 7 ? [PracticeSession.Long] : []),
+  ];
+}
+
+/** Event templates for each practice session, between its sessionStart and sessionEnd. */
+const PRACTICE_BODY: Record<PracticeSession, { template: EventType; count: number }> = {
+  [PracticeSession.Empty]: { template: EventType.SessionStart, count: 0 },
+  [PracticeSession.FailureStreak]: { template: EventType.ToolFailed, count: 5 },
+  [PracticeSession.Long]: { template: EventType.PostToolUse, count: 201 },
+};
 /** The collector's ArtifactKind.Skill: the `type` of a skill invocation. */
 const SKILL_ARTIFACT_TYPE = 'skills';
 
@@ -122,6 +157,35 @@ export function generateDay(
     const token = `synthetic-token-${employeeId}`;
     const deviceId = `dev_${createHash('sha256').update(token).digest('hex').slice(0, 16)}`;
     const events: TelemetryEvent[] = [];
+    const event = (
+      harness: Harness,
+      sessionId: string,
+      at: number,
+      template: EventType,
+      ext: Record<string, unknown> = {},
+      data: Record<string, unknown> = {},
+      model?: TelemetryEvent['model'],
+    ) => {
+      const base = fixture(template);
+      events.push(
+        TelemetryEvent.parse({
+          ...base,
+          ...(model && { model }),
+          data: { ...base.data, ...data },
+          event_id: eventId('synthetic', harness, sessionId, events.length, base.event_type),
+          occurred_at: new Date(at).toISOString(),
+          sent_at: new Date(at + 300_000).toISOString(),
+          source: SOURCES[harness],
+          device: { device_id: deviceId, machine_id: null, os: 'darwin', os_version: '25.0.0' },
+          session: { ...base.session, session_id: sessionId, conversation_id: sessionId },
+          ext: { fwcoach: { ...harnessExt(harness), ...ext } },
+        }),
+      );
+    };
+    const inventory = lacksSkill(personIndex)
+      ? SYNTHETIC_SKILLS.filter((skill) => skill !== SKILL_SOME_LACK)
+      : SYNTHETIC_SKILLS;
+    const invocable = INVOKED_SKILLS.filter((skill) => inventory.includes(skill));
     const sessions = 1 + Math.floor(random() * 3);
     for (let s = 0; s < sessions; s++) {
       // Rotating by person index puts every harness in the day once there are four people.
@@ -135,29 +199,15 @@ export function generateDay(
         model?: TelemetryEvent['model'],
       ) => {
         at += 30_000 + Math.floor(random() * 300_000);
-        const base = fixture(template);
-        events.push(
-          TelemetryEvent.parse({
-            ...base,
-            ...(model && { model }),
-            data: { ...base.data, ...data },
-            event_id: eventId('synthetic', harness, sessionId, events.length, base.event_type),
-            occurred_at: new Date(at).toISOString(),
-            sent_at: new Date(at + 300_000).toISOString(),
-            source: SOURCES[harness],
-            device: { device_id: deviceId, machine_id: null, os: 'darwin', os_version: '25.0.0' },
-            session: { ...base.session, session_id: sessionId, conversation_id: sessionId },
-            ext: { fwcoach: { ...harnessExt(harness), ...ext } },
-          }),
-        );
+        event(harness, sessionId, at, template, ext, data, model);
       };
 
       emit(EventType.SessionStart);
-      if (s === 0) emit(EventType.InventorySnapshot, { skills: SYNTHETIC_SKILLS });
+      if (s === 0) emit(EventType.InventorySnapshot, { skills: inventory });
       emit(EventType.PostToolUse);
       emit(EventType.CommandInvoked);
       // Indexed, not drawn from random(), so adding it left the rest of the day as it was.
-      const skill = INVOKED_SKILLS[(personIndex + s) % INVOKED_SKILLS.length]!;
+      const skill = invocable[(personIndex + s) % invocable.length]!;
       emit(
         EventType.CommandInvoked,
         {},
@@ -206,6 +256,18 @@ export function generateDay(
       }
       emit(EventType.SessionEnd);
     }
+    // After the regular sessions, evenly spaced and without random(), so the
+    // rest of the day stays as it was.
+    practiceSessions(personIndex).forEach((kind, k) => {
+      const harness = HARNESSES[personIndex % HARNESSES.length] ?? Harness.ClaudeCode;
+      const sessionId = eventId('synthetic-session', employeeId, day, sessions + k);
+      const start = midnight + (20 + k) * 3_600_000;
+      const { template, count } = PRACTICE_BODY[kind];
+      event(harness, sessionId, start, EventType.SessionStart);
+      for (let i = 1; i <= count; i++) event(harness, sessionId, start + i * 10_000, template);
+      // An empty session ends inside a minute. The others run longer than that.
+      event(harness, sessionId, start + (count + 2) * 10_000, EventType.SessionEnd);
+    });
     return { employeeId, deviceId, token, events };
   });
 

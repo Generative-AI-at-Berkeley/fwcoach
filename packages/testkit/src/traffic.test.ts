@@ -4,7 +4,7 @@ import { encodeBatch, EventType, Harness, PipelineIde, TelemetryEvent } from '@f
 import { describe, expect, it } from 'vitest';
 
 import type { SyntheticPerson } from './org.js';
-import { generateDay, SYNTHETIC_MODELS, SYNTHETIC_SKILLS } from './traffic.js';
+import { generateDay, SKILL_SOME_LACK, SYNTHETIC_MODELS, SYNTHETIC_SKILLS } from './traffic.js';
 
 const person = (n: number): SyntheticPerson => ({
   employeeId: `E${String(n).padStart(4, '0')}`,
@@ -174,5 +174,78 @@ describe('generateDay', () => {
       expect((event.data as { tokens: unknown }).tokens).toEqual({});
       expect(event.ext.fwcoach?.credits).toBeDefined();
     }
+  });
+
+  describe('gives the practice rules and suggested skills something to find', () => {
+    const crowd = Array.from({ length: 10 }, (_, i) => person(i + 1));
+    const devices = generateDay(crowd, day, 7).devices;
+    const sessions = devices.flatMap((d) => {
+      const bySession = new Map<string, TelemetryEvent[]>();
+      for (const e of d.events) {
+        const id = e.session.session_id ?? '';
+        bySession.set(id, [...(bySession.get(id) ?? []), e]);
+      }
+      return [...bySession.values()].map((events) =>
+        [...events].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)),
+      );
+    });
+    const span = (events: TelemetryEvent[]) =>
+      Date.parse(events.at(-1)!.occurred_at) - Date.parse(events[0]!.occurred_at);
+    const count = (events: TelemetryEvent[], type: EventType) =>
+      events.filter((e) => e.event_type === type).length;
+
+    it('has a session that ends inside a minute with no tool calls', () => {
+      const empty = sessions.filter(
+        (s) =>
+          s[0]?.event_type === EventType.SessionStart &&
+          s.at(-1)?.event_type === EventType.SessionEnd &&
+          count(s, EventType.PostToolUse) === 0 &&
+          span(s) < 60_000,
+      );
+      expect(empty.length).toBeGreaterThan(0);
+    });
+
+    it('has a session with five failures of one tool in a row', () => {
+      const streak = sessions.filter((s) => {
+        const tools = s.filter(
+          (e) => e.event_type === EventType.ToolFailed || e.event_type === EventType.PostToolUse,
+        );
+        return tools.some((_, i) => {
+          const run = tools.slice(i, i + 5);
+          return (
+            run.length === 5 &&
+            run.every(
+              (e) =>
+                e.event_type === EventType.ToolFailed &&
+                JSON.stringify(e.data) === JSON.stringify(run[0]!.data),
+            )
+          );
+        });
+      });
+      expect(streak.length).toBeGreaterThan(0);
+    });
+
+    it('has a session past 200 tool calls, still under the body limit', () => {
+      expect(sessions.some((s) => count(s, EventType.PostToolUse) > 200)).toBe(true);
+      for (const device of devices)
+        expect(bodyBytes(device.events)).toBeLessThan(INGEST_BODY_LIMIT);
+    });
+
+    it('leaves a skill others use off some inventories, and those people never invoke it', () => {
+      const installs = (events: TelemetryEvent[]) =>
+        events
+          .filter((e) => e.event_type === EventType.InventorySnapshot)
+          .flatMap((e) => e.ext.fwcoach?.skills ?? [])
+          .map((s) => s.id);
+      const invokes = (events: TelemetryEvent[]) =>
+        events
+          .filter((e) => e.event_type === EventType.CommandInvoked)
+          .map((e) => (e.data as { artifact?: { name?: string } }).artifact?.name);
+      const without = devices.filter((d) => !installs(d.events).includes(SKILL_SOME_LACK.id));
+      expect(without.length).toBeGreaterThan(0);
+      for (const d of without) expect(invokes(d.events)).not.toContain(SKILL_SOME_LACK.id);
+      const using = devices.filter((d) => invokes(d.events).includes(SKILL_SOME_LACK.id));
+      expect(using.length).toBeGreaterThanOrEqual(3);
+    });
   });
 });
