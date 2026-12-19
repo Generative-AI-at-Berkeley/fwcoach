@@ -66,7 +66,7 @@ jobs:
         run: |
           mkdir -p bench-results
           cd services/ingest-mock
-          PROF=${{ inputs.profile && '--cpu-prof --cpu-prof-dir=../../bench-results' || '' }}
+          PROF="${{ inputs.profile && '--cpu-prof --cpu-prof-dir=../../bench-results' || '' }}"
           # Plain node, not the dev script's watch mode, so SIGINT reaches the
           # process that writes the profile.
           INGEST_RATE_PER_MINUTE=1000000 INGEST_RATE_BURST=1000000 \
