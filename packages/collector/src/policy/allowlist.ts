@@ -158,6 +158,20 @@ function isKnownMcpServer(server: string, scope: EvalScope): boolean {
   );
 }
 
+// `mcp_<server>_<tool>` has no separator between server and tool, so
+// `mcp_github_private_query` could be server `github` or `github_private`.
+// Accept it only when exactly one whole-segment prefix (with a non-empty tool
+// after it) is a cataloged server. Two or more candidates go out as
+// `mcp:custom`, so a private server whose name extends a cataloged one is not
+// sent under the wrong split.
+function isUnambiguousMcpSplit(rest: string, scope: EvalScope): boolean {
+  let matches = 0;
+  for (let at = rest.indexOf('_'); at > 0 && at + 1 < rest.length; at = rest.indexOf('_', at + 1)) {
+    if (isKnownMcpServer(rest.slice(0, at), scope)) matches += 1;
+  }
+  return matches === 1;
+}
+
 // ADR 0015: at L1 a tool name goes out only if it is built in for the event's
 // harness, listed in the tool catalog, or exposed by a cataloged MCP server.
 // Uncataloged MCP tools go out as `mcp:custom`, and other custom tools go out
@@ -180,10 +194,7 @@ const toolName: Rule = (v, s) => {
     const rest = v.slice(4);
     const sep = rest.indexOf('_');
     if (sep > 0 && sep + 1 < rest.length) {
-      const matched = s.normalizedMcpServers.some(
-        (server) => rest.startsWith(`${server}_`) && rest.length > server.length + 1,
-      );
-      return matched ? v : Placeholder.McpCustom;
+      return isUnambiguousMcpSplit(rest, s) ? v : Placeholder.McpCustom;
     }
   }
   if (v.startsWith('mcp:') || v.startsWith('MCP:')) {
