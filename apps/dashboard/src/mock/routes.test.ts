@@ -116,12 +116,16 @@ describe('mock practice health', () => {
   const result = mockResponseFor(['practice', 'health'], search);
   if (result.status !== 200) throw new Error(result.detail);
   const practice = api.PracticeHealth.parse(result.body);
+  // The mock always has evaluated days, so these are counts, never null.
+  const { activeEngineers, engineersWithFindings, engineersWithCritical } = practice.totals;
+  if (activeEngineers === null || engineersWithFindings === null || engineersWithCritical === null)
+    throw new Error('The mock practice totals should be measured.');
 
   it('lists rules by name and never more engineers than were active', () => {
     const names = practice.rules.map((rule) => rule.name);
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
     for (const rule of practice.rules) {
-      expect(rule.engineers).toBeLessThanOrEqual(practice.totals.activeEngineers);
+      expect(rule.engineers).toBeLessThanOrEqual(activeEngineers);
     }
   });
 
@@ -130,11 +134,9 @@ describe('mock practice health', () => {
       (rule) => rule.severity === api.FindingSeverity.Critical,
     );
     const widest = (rules: typeof practice.rules) => Math.max(...rules.map((r) => r.engineers));
-    expect(practice.totals.engineersWithFindings).toBeGreaterThanOrEqual(widest(practice.rules));
-    expect(practice.totals.engineersWithCritical).toBeGreaterThanOrEqual(widest(critical));
-    expect(practice.totals.engineersWithCritical).toBeLessThanOrEqual(
-      practice.totals.engineersWithFindings,
-    );
+    expect(engineersWithFindings).toBeGreaterThanOrEqual(widest(practice.rules));
+    expect(engineersWithCritical).toBeGreaterThanOrEqual(widest(critical));
+    expect(engineersWithCritical).toBeLessThanOrEqual(engineersWithFindings);
   });
 
   it('department counts add up to the rule count', () => {

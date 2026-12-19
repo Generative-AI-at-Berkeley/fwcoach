@@ -321,11 +321,25 @@ test.describe('numbers match the API', () => {
         api.ProblemType.RuleCatalogMissing,
       );
       await expect(page.getByText('No practice rules yet')).toBeVisible();
-      await expect(page.getByText('The practice rule catalog has not been decided')).toBeVisible();
+      await expect(
+        page.getByText('No practice rules are installed in app.practice_rule'),
+      ).toBeVisible();
       await expect(kpi(page, 'Engineers with findings')).toHaveCount(0);
       return;
     }
-    const t = data.totals;
+    const { engineersWithFindings, engineersWithCritical, activeEngineers } = data.totals;
+    if (
+      engineersWithFindings === null ||
+      engineersWithCritical === null ||
+      activeEngineers === null
+    ) {
+      // No evaluated day in the range: the counts are unknown and none is shown.
+      expect(data.dataThrough).toBeNull();
+      await expect(page.getByText('No rules checked yet')).toBeVisible();
+      await expect(kpi(page, 'Engineers with findings')).toHaveCount(0);
+      return;
+    }
+    const t = { engineersWithFindings, engineersWithCritical, activeEngineers };
 
     const withFindings = kpi(page, 'Engineers with findings');
     await expect(withFindings).toContainText(share(t.engineersWithFindings, t.activeEngineers));

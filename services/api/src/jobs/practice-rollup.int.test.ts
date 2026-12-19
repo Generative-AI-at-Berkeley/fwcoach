@@ -188,6 +188,12 @@ describe.runIf(adminUrl && appUrl)('practice rules in the daily rollup', () => {
     const body = await health();
     expect(body.dataThrough).toBeNull();
     expect(body.rules).toEqual([]);
+    // Nothing checked is unknown, not zero findings.
+    expect(body.totals).toMatchObject({
+      activeEngineers: null,
+      engineersWithFindings: null,
+      engineersWithCritical: null,
+    });
   });
 
   it('writes one row per engineer and rule with the count of findings', async () => {

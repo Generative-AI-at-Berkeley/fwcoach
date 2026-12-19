@@ -160,11 +160,16 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
           dataThrough: through,
           totals: {
             engineersInScope,
-            activeEngineers: active[0]?.count ?? 0,
-            engineersWithFindings: new Set(findings.map((row) => row.engineer)).size,
-            engineersWithCritical: new Set(
-              findings.filter((row) => critical.has(row.rule_id)).map((row) => row.engineer),
-            ).size,
+            // Not evaluated is unknown, not zero.
+            activeEngineers: through ? (active[0]?.count ?? 0) : null,
+            engineersWithFindings: through
+              ? new Set(findings.map((row) => row.engineer)).size
+              : null,
+            engineersWithCritical: through
+              ? new Set(
+                  findings.filter((row) => critical.has(row.rule_id)).map((row) => row.engineer),
+                ).size
+              : null,
             trend: engineersPerDay(findings).map(({ day, engineers }) => ({
               day,
               engineersWithFindings: engineers,
