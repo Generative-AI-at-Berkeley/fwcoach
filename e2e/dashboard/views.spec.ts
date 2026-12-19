@@ -515,6 +515,16 @@ for (const path of ['/org', '/skills', '/practice']) {
 
 test('the breadcrumb shows each name whole', async ({ page }) => {
   test.skip(ON_STACK, 'e-111 is in the mock org only.');
+  // Three names of a usual length do not fit one phone line, and each fits Dew's 200px crumb.
+  const long = (name: unknown) => `${String(name)} Hartley`;
+  await rewrite(page, /^\/api\/v1\/engineers\/[^/]+$/, (body) => {
+    const engineer = body['engineer'] as { name: string };
+    engineer.name = long(engineer.name);
+    body['chain'] = (body['chain'] as { name: string }[]).map((p) => ({
+      ...p,
+      name: long(p.name),
+    }));
+  });
   await page.goto('/engineers/e-111');
   const crumbs = page.getByRole('navigation', { name: 'Where this page sits' });
   await expect(crumbs).toBeVisible();
