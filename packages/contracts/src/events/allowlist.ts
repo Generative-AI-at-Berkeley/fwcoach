@@ -58,6 +58,7 @@ const ENVELOPE_PATHS = [
   'ext.fwcoach.credits.spent_at',
   'ext.fwcoach.edit.lines_added',
   'ext.fwcoach.edit.lines_removed',
+  'ext.fwcoach.session_kind',
 ];
 
 /**
@@ -85,6 +86,43 @@ const HEARTBEAT_PATHS = [
   'data.credential.state',
   'data.credential.expires_at',
 ];
+// Proposed types (AG-4). Counts, durations, categories and model IDs, the same at every level.
+const API_ERROR_PATHS = [
+  'data.error.status',
+  'data.error.type',
+  'data.error.category',
+  'data.error.stream_cut_cause',
+  'data.retry.attempt',
+  'data.retry.max_attempts',
+  'data.retry.delay_ms',
+  'data.retry.source',
+  'data.quota.status',
+  'data.quota.rate_limit_type',
+  'data.quota.resets_at',
+];
+const COMPACTED_PATHS = [
+  'data.compaction.trigger',
+  'data.compaction.pre_tokens',
+  'data.compaction.post_tokens',
+  'data.compaction.duration_ms',
+];
+const STOP_HOOKS_PATHS = [
+  'data.hooks.count',
+  'data.hooks.durations_ms[]',
+  'data.hooks.error_count',
+  'data.hooks.prevented_continuation',
+];
+const MODEL_FALLBACK_PATHS = [
+  'data.fallback.refusal_category',
+  'data.fallback.original_model',
+  'data.fallback.fallback_model',
+];
+const TURN_PATHS = ['data.turn.pending_background_agents'];
+const SCHEDULED_TASK_PATHS = [
+  'data.scheduled_task.cron_kind',
+  'data.scheduled_task.task_kind',
+  'data.scheduled_task.no_op_streak',
+];
 const REJECTED_PATHS = [
   'data.rejected.event_id',
   'data.rejected.event_type',
@@ -92,7 +130,10 @@ const REJECTED_PATHS = [
   'data.rejected.reason',
 ];
 
-/** Per event type, the fields of `data` that may be sent. */
+/**
+ * Per event type, the fields of `data` that may be sent, and the `ext.fwcoach`
+ * fields only that type carries.
+ */
 export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
   [EventType.SessionStart]: NONE,
   [EventType.SessionEnd]: {
@@ -154,10 +195,17 @@ export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
   [EventType.PdlcStageCompleted]: UNMODELLED,
   // The failure type goes out as a fixed category, never the harness's text.
   [EventType.ToolFailed]: {
-    L0: ['data.tool.is_interrupt', 'data.tool.duration_ms'],
+    L0: [
+      'data.tool.is_interrupt',
+      'data.tool.duration_ms',
+      'ext.fwcoach.denial.kind',
+      'ext.fwcoach.denial.before_run',
+    ],
     L1: [
       'data.tool.is_interrupt',
       'data.tool.duration_ms',
+      'ext.fwcoach.denial.kind',
+      'ext.fwcoach.denial.before_run',
       'data.tool.name',
       'data.tool.failure_type',
     ],
@@ -197,6 +245,8 @@ export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
       'data.tokens.cache_read',
       'data.tokens.cache_write',
       'data.tokens.total',
+      'ext.fwcoach.api_provider',
+      'ext.fwcoach.aborted_mid_stream',
     ],
     L1: [
       'data.generation.id',
@@ -207,6 +257,8 @@ export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
       'data.tokens.cache_read',
       'data.tokens.cache_write',
       'data.tokens.total',
+      'ext.fwcoach.api_provider',
+      'ext.fwcoach.aborted_mid_stream',
     ],
   },
   [EventType.PostToolUse]: {
@@ -233,6 +285,12 @@ export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
   },
   [EventType.DaemonHeartbeat]: { L0: HEARTBEAT_PATHS, L1: HEARTBEAT_PATHS },
   [EventType.EventRejected]: { L0: REJECTED_PATHS, L1: REJECTED_PATHS },
+  [EventType.ApiError]: { L0: API_ERROR_PATHS, L1: API_ERROR_PATHS },
+  [EventType.ContextCompacted]: { L0: COMPACTED_PATHS, L1: COMPACTED_PATHS },
+  [EventType.StopHooksRan]: { L0: STOP_HOOKS_PATHS, L1: STOP_HOOKS_PATHS },
+  [EventType.ModelFallback]: { L0: MODEL_FALLBACK_PATHS, L1: MODEL_FALLBACK_PATHS },
+  [EventType.TurnCompleted]: { L0: TURN_PATHS, L1: TURN_PATHS },
+  [EventType.ScheduledTaskFired]: { L0: SCHEDULED_TASK_PATHS, L1: SCHEDULED_TASK_PATHS },
 };
 
 /** Per event type, every field that may be sent: the shared blocks and its data. */

@@ -160,13 +160,47 @@ describe('onUser', () => {
     });
   });
 
-  it('does not read a denial kind as a failure reason', () => {
+  it('maps a denied call to failure_type denied with its kind and before_run', () => {
     const [event] = run(
       { toolUseResult: 'CANARY', toolDenialKind: 'user-rejected', toolDenialBeforeRun: true },
       ['Bash', '2026-11-02T10:00:00.000Z'],
       { is_error: true },
     );
-    expect(event?.data['tool']).toEqual({ name: 'Bash', duration_ms: 5000 });
+    expect(event?.type).toBe('tool_failed');
+    expect(event?.data['tool']).toEqual({
+      name: 'Bash',
+      failure_type: 'denied',
+      duration_ms: 5000,
+    });
+    expect(event?.denial).toEqual({ kind: 'user-rejected', before_run: true });
+    expect(JSON.stringify(event)).not.toContain('CANARY');
+  });
+
+  it('leaves out a denial kind it does not know, and still marks the call denied', () => {
+    const [event] = run({ toolUseResult: 'CANARY', toolDenialKind: 'CANARY new kind' }, [
+      'Read',
+      '2026-11-02T10:00:00.000Z',
+    ]);
+    expect(event?.type).toBe('tool_failed');
+    expect(event?.data['tool']).toMatchObject({ failure_type: 'denied' });
+    expect(event?.denial).toEqual({});
+  });
+
+  it('keeps is_interrupt on a denied call that was also cut short', () => {
+    const [event] = run(
+      { toolDenialKind: 'cancelled', toolDenialBeforeRun: false, interruptedBySendNow: true },
+      ['Read', '2026-11-02T10:00:00.000Z'],
+      { is_error: true },
+    );
+    expect(event?.data['tool']).toMatchObject({ failure_type: 'denied', is_interrupt: true });
+    expect(event?.denial).toEqual({ kind: 'cancelled', before_run: false });
+  });
+
+  it('adds no denial to a failure without a denial kind', () => {
+    const [event] = run({ toolUseResult: 'x' }, ['Read', '2026-11-02T10:00:00.000Z'], {
+      is_error: true,
+    });
+    expect(event).not.toHaveProperty('denial');
   });
 
   it('keeps a recorded is_interrupt false on a failed Bash result', () => {

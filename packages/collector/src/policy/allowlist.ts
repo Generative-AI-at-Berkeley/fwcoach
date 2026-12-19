@@ -1,11 +1,16 @@
 import {
+  ApiRetrySource,
   BUILTIN_TOOLS,
+  CompactionTrigger,
   type EventType,
   FIELD_ALLOWLIST,
   Harness,
   SCHEMA_NAME,
   SCHEMA_VERSION,
+  SessionKind,
   type TelemetryEvent,
+  ToolDenialKind,
+  ToolFailureType,
 } from '@fwcoach/contracts';
 import { z } from 'zod';
 
@@ -37,12 +42,10 @@ const Placeholder = {
 } as const;
 
 /**
- * The only tool error types sent. `error` is what the Cursor hook sends and
- * `interrupt` what the Claude Code adapter derives (docs/formats). Anything
- * else goes out as `other`, because the harness's error text can hold
- * commands and paths.
+ * The only tool error types sent are the contract's ToolFailureType values.
+ * Anything else goes out as `other`, because the harness's error text can
+ * hold commands and paths.
  */
-const ToolFailureType = { Error: 'error', Interrupt: 'interrupt', Other: 'other' } as const;
 const failureTypes = new Set<string>(Object.values(ToolFailureType));
 
 export interface AllowlistScope {
@@ -115,6 +118,12 @@ const timestamp: Rule = (v) => (TIMESTAMP.safeParse(v).success ? v : Placeholder
 const eventId: Rule = (v) => (UUID.safeParse(v).success ? v : Placeholder.EventId);
 // Optional, and an enum, so an unknown value is left out.
 const harness: Rule = (v) => (typeof v === 'string' && harnesses.has(v) ? v : OMIT);
+
+/** For an optional field that holds one of a const's values. Anything else is left out. */
+function oneOf(values: Record<string, string>): Rule {
+  const known = new Set(Object.values(values));
+  return (v) => (typeof v === 'string' && known.has(v) ? v : OMIT);
+}
 
 /** The default for a listed field: a number, boolean, null or short identifier. */
 const scalar: Rule = (v, s, at, parent) => {
@@ -220,6 +229,11 @@ const RULES: Record<string, Rule> = {
   sent_at: timestamp,
   'ext.fwcoach.harness': harness,
   'ext.fwcoach.credits.spent_at': timestamp,
+  'ext.fwcoach.session_kind': oneOf(SessionKind),
+  'ext.fwcoach.denial.kind': oneOf(ToolDenialKind),
+  'data.retry.source': oneOf(ApiRetrySource),
+  'data.compaction.trigger': oneOf(CompactionTrigger),
+  'data.quota.resets_at': timestamp,
   'data.tool.name': toolName,
   'data.tool.failure_type': failureType,
   'data.artifact.name': artifactName,

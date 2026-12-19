@@ -21,15 +21,16 @@ sent in the last 7 days.
 
 ## What it collects
 
-| Collected                       | Example                          | Not collected                                                                         |
-| ------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------- |
-| Which AI tools you use and when | "Cursor, 14 sessions on Tuesday" | Your prompts or the AI's replies                                                      |
-| Token and credit totals         | "1.2M tokens, 40 credits"        | File contents                                                                         |
-| Built-in and catalog tool names | "Bash, Edit"                     | File paths (only the extension)                                                       |
-| Skill names from the catalog    | "used the review skill"          | Names of your own skills (sent as "custom")                                           |
-| Tool error category             | "interrupted"                    | Names of your own tools or uncataloged MCP servers (sent as "custom" or "mcp:custom") |
-|                                 |                                  | Error messages                                                                        |
-|                                 |                                  | Repository folder names, full paths, branches                                         |
+| Collected                                                                                                          | Example                                        | Not collected                                                                         |
+| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Which AI tools you use and when                                                                                    | "Cursor, 14 sessions on Tuesday"               | Your prompts or the AI's replies                                                      |
+| Token and credit totals                                                                                            | "1.2M tokens, 40 credits"                      | File contents                                                                         |
+| Built-in and catalog tool names                                                                                    | "Bash, Edit"                                   | File paths (only the extension)                                                       |
+| Skill names from the catalog                                                                                       | "used the review skill"                        | Names of your own skills (sent as "custom")                                           |
+| Tool error category                                                                                                | "interrupted", "denied"                        | Names of your own tools or uncataloged MCP servers (sent as "custom" or "mcp:custom") |
+| API errors, retries and rate limits, context compactions, stop hook timings, model fallbacks, scheduled task kinds | "rate limited, five-hour limit, retry 2 of 10" | Error messages                                                                        |
+|                                                                                                                    |                                                | Hook commands, scheduled prompts and their schedules                                  |
+|                                                                                                                    |                                                | Repository folder names, full paths, branches                                         |
 
 ### Fields, by event type
 
@@ -45,7 +46,7 @@ out as `mcp:custom` for MCP tools and `custom` for other tools.
 <!-- prettier-ignore-start -->
 | Event type | Sent at L0 | Added at L1 |
 | --- | --- | --- |
-| Every event | `schema`, `schema_version`, `event_id`, `event_type`, `occurred_at`, `sent_at`, `source.ide`, `source.ide_version`, `source.surface`, `source.hook_version`, `source.agent_version`, `device.device_id`, `device.machine_id`, `device.os`, `device.os_version`, `session.session_id`, `session.conversation_id`, `session.prompt_id`, `session.source`, `model.name`, `model.id`, `model.resolved`, `model.session`, `pdlc.active`, `ext.fwcoach.harness`, `ext.fwcoach.parent_session_id`, `ext.fwcoach.is_subagent`, `ext.fwcoach.subagent_id`, `ext.fwcoach.orphan`, `ext.fwcoach.credits.amount`, `ext.fwcoach.credits.unit`, `ext.fwcoach.credits.source`, `ext.fwcoach.credits.spent_at`, `ext.fwcoach.edit.lines_added`, `ext.fwcoach.edit.lines_removed` | none |
+| Every event | `schema`, `schema_version`, `event_id`, `event_type`, `occurred_at`, `sent_at`, `source.ide`, `source.ide_version`, `source.surface`, `source.hook_version`, `source.agent_version`, `device.device_id`, `device.machine_id`, `device.os`, `device.os_version`, `session.session_id`, `session.conversation_id`, `session.prompt_id`, `session.source`, `model.name`, `model.id`, `model.resolved`, `model.session`, `pdlc.active`, `ext.fwcoach.harness`, `ext.fwcoach.parent_session_id`, `ext.fwcoach.is_subagent`, `ext.fwcoach.subagent_id`, `ext.fwcoach.orphan`, `ext.fwcoach.credits.amount`, `ext.fwcoach.credits.unit`, `ext.fwcoach.credits.source`, `ext.fwcoach.credits.spent_at`, `ext.fwcoach.edit.lines_added`, `ext.fwcoach.edit.lines_removed`, `ext.fwcoach.session_kind` | none |
 | `sessionStart` | none | none |
 | `sessionEnd` | `data.session_summary.close_reason`, `data.session_summary.end_reason`, `data.session_summary.duration_s`, `data.session_summary.pdlc_session`, `data.session_summary.phases`, `data.session_summary.stages_started`, `data.session_summary.stages_completed`, `data.session_summary.turns` | none |
 | `inventory_snapshot` | `data.inventory.ide`, `data.inventory.n_plugins`, `data.inventory.rules.plugin`, `data.inventory.rules.user`, `data.inventory.rules.workflow`, `data.inventory.rules.workflow_team` | none |
@@ -54,13 +55,19 @@ out as `mcp:custom` for MCP tools and `custom` for other tools.
 | `pdlc_stage_file_loaded` | none | none |
 | `pdlc_gate_check` | none | none |
 | `pdlc_stage_completed` | none | none |
-| `tool_failed` | `data.tool.is_interrupt`, `data.tool.duration_ms` | `data.tool.name`, `data.tool.failure_type` |
+| `tool_failed` | `data.tool.is_interrupt`, `data.tool.duration_ms`, `ext.fwcoach.denial.kind`, `ext.fwcoach.denial.before_run` | `data.tool.name`, `data.tool.failure_type` |
 | `agent_invoked` | `data.artifact.type`, `data.artifact.resolved`, `data.invocation.source`, `data.subagent.duration_ms`, `data.subagent.model`, `data.subagent.status`, `data.subagent.tokens`, `data.subagent.tool_calls` | `data.artifact.name`, `data.artifact.plugin`, `data.tool.name` |
-| `token_usage` | `data.generation.id`, `data.generation.loop_count`, `data.generation.status`, `data.tokens.input`, `data.tokens.output`, `data.tokens.cache_read`, `data.tokens.cache_write`, `data.tokens.total` | none |
+| `token_usage` | `data.generation.id`, `data.generation.loop_count`, `data.generation.status`, `data.tokens.input`, `data.tokens.output`, `data.tokens.cache_read`, `data.tokens.cache_write`, `data.tokens.total`, `ext.fwcoach.api_provider`, `ext.fwcoach.aborted_mid_stream` | none |
 | `postToolUse` | `data.artifacts[].type`, `data.artifacts[].scope`, `data.tool.duration_ms` | `data.artifacts[].name`, `data.artifacts[].bu`, `data.artifacts[].version`, `data.tool.name` |
 | `artifact_first_seen` | `data.artifact.type`, `data.artifact.scope` | `data.artifact.name`, `data.artifact.bu`, `data.artifact.version` |
 | `daemon_heartbeat` | `data.buffer.events`, `data.buffer.bytes`, `data.buffer.max_bytes`, `data.buffer.evicted`, `data.dropped`, `data.upload.last_success_at`, `data.upload.state`, `data.credential.state`, `data.credential.expires_at` | none |
 | `event_rejected` | `data.rejected.event_id`, `data.rejected.event_type`, `data.rejected.bytes`, `data.rejected.reason` | none |
+| `api_error` | `data.error.status`, `data.error.type`, `data.error.category`, `data.error.stream_cut_cause`, `data.retry.attempt`, `data.retry.max_attempts`, `data.retry.delay_ms`, `data.retry.source`, `data.quota.status`, `data.quota.rate_limit_type`, `data.quota.resets_at` | none |
+| `context_compacted` | `data.compaction.trigger`, `data.compaction.pre_tokens`, `data.compaction.post_tokens`, `data.compaction.duration_ms` | none |
+| `stop_hooks_ran` | `data.hooks.count`, `data.hooks.durations_ms[]`, `data.hooks.error_count`, `data.hooks.prevented_continuation` | none |
+| `model_fallback` | `data.fallback.refusal_category`, `data.fallback.original_model`, `data.fallback.fallback_model` | none |
+| `turn_completed` | `data.turn.pending_background_agents` | none |
+| `scheduled_task_fired` | `data.scheduled_task.cron_kind`, `data.scheduled_task.task_kind`, `data.scheduled_task.no_op_streak` | none |
 <!-- prettier-ignore-end -->
 <!-- END generated -->
 

@@ -1,9 +1,9 @@
-import { EventType } from '@fwcoach/contracts';
+import { EventType, type ToolDenial, ToolDenialKind, ToolFailureType } from '@fwcoach/contracts';
 
 import type { Observation } from '../types.js';
 import { type AgentLookup, type Base, isObject, type Json, type Pending, str } from './record.js';
 import { ArtifactKind, InvocationSource } from '../invocation.js';
-import { AGENT_TOOLS, FailureType, SKILL_TOOL } from './values.js';
+import { AGENT_TOOLS, SKILL_TOOL } from './values.js';
 
 // An interrupted session never sends some results. Bound what we carry.
 // Pending calls are also cleared at each process exit (parser.ts).
@@ -25,6 +25,8 @@ const SKILL_NAME = /^[\w.-]{1,128}(:[\w.-]{1,128})?$/;
 // They come from the model's call, a meta.json and the result record, so
 // anything else could be text and is refused the same way.
 const PLAIN_NAME = /^[\w.:-]{1,128}$/;
+
+const denialKinds = new Set<string>(Object.values(ToolDenialKind));
 
 /** Sent in place of a name that was refused. */
 const UNKNOWN = 'unknown';
@@ -97,7 +99,11 @@ export function onUser(
     if (id === undefined || call === undefined) return;
     Reflect.deleteProperty(pending, id);
     const result = toolResult(rec, block, call, timestamp, agentType, onUnsafeName);
-    out.push({ ...base(result.type, result.msg, index), data: result.data });
+    out.push({
+      ...base(result.type, result.msg, index),
+      ...(result.denial && { denial: result.denial }),
+      data: result.data,
+    });
   });
   return out;
 }
@@ -109,7 +115,7 @@ function toolResult(
   finishedAt: string,
   lookupAgent: AgentLookup,
   onUnsafeName: OnUnsafeName,
-): Pick<Observation, 'type' | 'msg' | 'data'> {
+): Pick<Observation, 'type' | 'msg' | 'data' | 'denial'> {
   const name = plain(called, onUnsafeName) ?? UNKNOWN;
   const elapsed = Date.parse(finishedAt) - Date.parse(startedAt);
   const duration = elapsed >= 0 ? { duration_ms: elapsed } : {};
@@ -125,17 +131,26 @@ function toolResult(
       : typeof detail['interrupted'] === 'boolean'
         ? detail['interrupted']
         : undefined;
+  const denial = denialOf(rec);
 
-  if (block['is_error'] === true || interrupted === true) {
-    // Claude Code records no failure reason as a field. Leave both out rather
-    // than guess: a missing value means not recorded, never false or "error".
+  if (block['is_error'] === true || interrupted === true || denial !== undefined) {
+    // Apart from an interrupt or a denial, Claude Code records no failure reason
+    // as a field. Leave both out rather than guess: a missing value means not
+    // recorded, never false or "error".
+    const failureType =
+      denial !== undefined
+        ? ToolFailureType.Denied
+        : interrupted === true
+          ? ToolFailureType.Interrupt
+          : undefined;
     return {
       type: EventType.ToolFailed,
       msg: 'tool failed',
+      ...(denial && { denial }),
       data: {
         tool: {
           name,
-          ...(interrupted === true && { failure_type: FailureType.Interrupt }),
+          ...(failureType !== undefined && { failure_type: failureType }),
           ...(interrupted !== undefined && { is_interrupt: interrupted }),
           ...duration,
         },
@@ -200,5 +215,20 @@ function toolResult(
     type: EventType.PostToolUse,
     msg: 'tool used',
     data: { artifacts: [], tool: { name, ...duration } },
+  };
+}
+
+/**
+ * A denied tool call has `toolDenialKind` on its result record, and usually
+ * `toolDenialBeforeRun` (first seen between 2.1.295 and 2.1.339). A kind we do not know is left out, but
+ * the call is still a denial.
+ */
+function denialOf(rec: Json): ToolDenial | undefined {
+  const kind = str(rec['toolDenialKind']);
+  if (kind === undefined) return undefined;
+  const beforeRun = rec['toolDenialBeforeRun'];
+  return {
+    ...(denialKinds.has(kind) && { kind: kind as ToolDenialKind }),
+    ...(typeof beforeRun === 'boolean' && { before_run: beforeRun }),
   };
 }

@@ -72,6 +72,10 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
     ...(obs.credits && { credits: obs.credits }),
     ...(obs.edit && { edit: obs.edit }),
     ...(obs.skills && { skills: obs.skills }),
+    ...(obs.sessionKind && { session_kind: obs.sessionKind }),
+    ...(obs.denial && { denial: obs.denial }),
+    ...(obs.apiProvider !== undefined && { api_provider: obs.apiProvider }),
+    ...(obs.abortedMidStream !== undefined && { aborted_mid_stream: obs.abortedMidStream }),
   };
 
   // Parse rather than cast: an adapter bug should fail here, on the machine,

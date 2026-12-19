@@ -4,6 +4,8 @@ import type {
   EventType,
   Harness,
   InventorySkill,
+  SessionKind,
+  ToolDenial,
 } from '@fwcoach/contracts';
 
 /**
@@ -45,6 +47,14 @@ export interface Observation {
   edit?: EditStats;
   /** The installed skills, on `inventory_snapshot` only. Goes out as `ext.fwcoach.skills`. */
   skills?: InventorySkill[];
+  /** Set when the event came from a background session. Goes out as `ext.fwcoach.session_kind`. */
+  sessionKind?: SessionKind;
+  /** On `tool_failed` for a denied call. Goes out as `ext.fwcoach.denial`. */
+  denial?: ToolDenial;
+  /** On `token_usage`: the API backend that served the request, as the harness names it. */
+  apiProvider?: string;
+  /** On `token_usage`: the response stream was aborted before it finished. */
+  abortedMidStream?: boolean;
   data: Record<string, unknown>;
 }
 

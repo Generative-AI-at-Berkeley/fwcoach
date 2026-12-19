@@ -7,18 +7,22 @@ into theirs.
 Until accepted, these travel under `ext.fwcoach` (the format reserves `ext`
 for additions). Schema: `packages/contracts/src/proposed.ts`.
 
-Status: **draft.** Not sent until AG-2 and AG-3 have added their rows below.
+Status: **draft.** Not sent until AG-3 has added its rows below. AG-2 has.
 
 ## Summary
 
-| Addition                     | Where                                       | Why                                                                                       |
-| ---------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `kiro`, `cursor-agent`       | new `source.ide` values                     | Two harnesses the pipeline cannot name today                                              |
-| `is_subagent`, `subagent_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable                           |
-| `credits`                    | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other                 |
-| `token_usage` for Kiro turns | existing event type, `data.tokens` is empty | One event per completed turn, carrying credits                                            |
-| `edit`                       | tool events for a file edit                 | Cursor records lines added and removed per edit. Counts only, never a path or a diff      |
-| `skills`                     | `inventory_snapshot`                        | The v2 inventory has counts only. Skill adoption needs to know which skills are installed |
+| Addition                             | Where                                       | Why                                                                                             |
+| ------------------------------------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `kiro`, `cursor-agent`               | new `source.ide` values                     | Two harnesses the pipeline cannot name today                                                    |
+| `is_subagent`, `subagent_id`         | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable                                 |
+| `credits`                            | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other                       |
+| `token_usage` for Kiro turns         | existing event type, `data.tokens` is empty | One event per completed turn, carrying credits                                                  |
+| `edit`                               | tool events for a file edit                 | Cursor records lines added and removed per edit. Counts only, never a path or a diff            |
+| `skills`                             | `inventory_snapshot`                        | The v2 inventory has counts only. Skill adoption needs to know which skills are installed       |
+| `session_kind`                       | every event from a background session       | Background work is told apart from work a person is watching (AG-2)                             |
+| `denial`, `failure_type: denied`     | `tool_failed`                               | A denied tool call is not an error (AG-2)                                                       |
+| `api_provider`, `aborted_mid_stream` | `token_usage`                               | Which API backend served a request, and streams that stopped early (AG-2)                       |
+| Six event types                      | new `event_type` values                     | API errors and retries, compactions, stop hooks, model fallbacks, turns, scheduled tasks (AG-2) |
 
 A missing key means not measured, as in the payload document. We never send
 `0` for a value the harness does not record.
@@ -254,13 +258,69 @@ that sums tokens must treat this event as "not measured", never as zero.
 2. Can `credits` move out of `ext` into `data` once accepted, or should it stay
    a top-level block next to `model`?
 3. Will the pipeline reject `source.ide: "kiro"` today, or store it?
+4. Will the pipeline accept the six new event types from AG-2, or reject them
+   per record (as `partialSuccess`) until they are added? The collector sends
+   them today.
 
 ## Additions from AG-2 and AG-3
 
-None yet. AG-2 and AG-3: add any field the v2 payload does not carry in your own
-PR, in the same format as the sections above, or say on the AG-4 ticket that you
-need none. This doc stays a draft and goes to Freshworks once both have done one
-or the other.
+AG-3: add any field the v2 payload does not carry in your own PR, in the same
+format as the sections above, or say on the AG-4 ticket that you need none.
+This doc stays a draft and goes to Freshworks once AG-3 has done one or the
+other.
+
+### AG-2: Claude Code transcript facts
+
+Measurable facts Claude Code writes in its transcripts since 2.1.295 that no
+v2 field holds. Where each comes from is in
+[docs/formats/claude-code.md](../formats/claude-code.md). Free text, paths,
+commands, IDs and the USD cost in `usageReport` (ADR 0005) are never sent.
+
+#### `ext.fwcoach` additions
+
+| Key                  | On            | Type    | Example           | Notes                                                                                                            |
+| -------------------- | ------------- | ------- | ----------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `session_kind`       | every event   | string  | `background`      | Only value. Left out for an ordinary session                                                                     |
+| `denial.kind`        | `tool_failed` | string  | `permission-rule` | `permission-rule`, `automode-blocked`, `user-rejected`, `automode-unavailable` or `cancelled`. Unknown: left out |
+| `denial.before_run`  | `tool_failed` | boolean | `true`            | The denial came before the tool ran                                                                              |
+| `api_provider`       | `token_usage` | string  | `customEndpoint`  | The harness's own name for the API backend. Left out when it says `unrecorded`                                   |
+| `aborted_mid_stream` | `token_usage` | boolean | `true`            | The response stream was aborted before it finished                                                               |
+
+A denied call also gets a new `data.tool.failure_type` value, `denied`, next to
+`error`, `interrupt` and `other`.
+
+#### New event types
+
+`data` per type. Every key is optional and left out when not recorded.
+
+| `event_type`           | `data`                                                                                                                                              | One per                                                              |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `api_error`            | `error.{status, type, category, stream_cut_cause}`, `retry.{attempt, max_attempts, delay_ms, source}`, `quota.{status, rate_limit_type, resets_at}` | Retry scheduled (with `retry`), or error shown to the user (without) |
+| `context_compacted`    | `compaction.{trigger, pre_tokens, post_tokens, duration_ms}`                                                                                        | Compaction                                                           |
+| `stop_hooks_ran`       | `hooks.{count, durations_ms[], error_count, prevented_continuation}`                                                                                | Turn end with stop hooks                                             |
+| `model_fallback`       | `fallback.{refusal_category, original_model, fallback_model}`                                                                                       | Switch to another model after a refusal                              |
+| `turn_completed`       | `turn.pending_background_agents`                                                                                                                    | Turn end                                                             |
+| `scheduled_task_fired` | `scheduled_task.{cron_kind, task_kind, no_op_streak}`                                                                                               | Firing of a scheduled task                                           |
+
+Example, a rate-limited request as the user saw it:
+
+```json
+{
+  "event_type": "api_error",
+  "data": {
+    "error": { "status": 429, "type": "rate_limit_error", "category": "rate_limit" },
+    "quota": {
+      "status": "rejected",
+      "rate_limit_type": "five_hour",
+      "resets_at": "2027-01-15T08:00:00.000Z"
+    }
+  },
+  "ext": { "fwcoach": { "session_kind": "background" } }
+}
+```
+
+The envelope is as in the examples above. Full fixtures for each type are in
+`packages/contracts/fixtures/v2/`.
 
 ## Sent
 

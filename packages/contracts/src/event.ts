@@ -2,16 +2,22 @@ import { z } from 'zod';
 
 import { EventType } from './event-type.js';
 import { AgentInvokedData } from './events/agent-invoked.js';
+import { ApiErrorData } from './events/api-error.js';
 import { ArtifactFirstSeenData } from './events/artifact-first-seen.js';
 import { CommandInvokedData } from './events/command-invoked.js';
+import { ContextCompactedData } from './events/context-compacted.js';
 import { DaemonHeartbeatData } from './events/daemon-heartbeat.js';
 import { EventRejectedData } from './events/event-rejected.js';
 import { InventorySnapshotData } from './events/inventory-snapshot.js';
+import { ModelFallbackData } from './events/model-fallback.js';
 import { PostToolUseData } from './events/post-tool-use.js';
+import { ScheduledTaskFiredData } from './events/scheduled-task-fired.js';
 import { SessionEndData } from './events/session-end.js';
 import { SessionStartData } from './events/session-start.js';
+import { StopHooksRanData } from './events/stop-hooks-ran.js';
 import { TokenUsageData } from './events/token-usage.js';
 import { ToolFailedData } from './events/tool-failed.js';
+import { TurnCompletedData } from './events/turn-completed.js';
 import { unmodelledData } from './events/unmodelled.js';
 import { FwcoachExt } from './proposed.js';
 
@@ -113,5 +119,11 @@ export const TelemetryEvent = z.discriminatedUnion('event_type', [
   variant(EventType.ArtifactFirstSeen, ArtifactFirstSeenData),
   variant(EventType.DaemonHeartbeat, DaemonHeartbeatData),
   variant(EventType.EventRejected, EventRejectedData),
+  variant(EventType.ApiError, ApiErrorData),
+  variant(EventType.ContextCompacted, ContextCompactedData),
+  variant(EventType.StopHooksRan, StopHooksRanData),
+  variant(EventType.ModelFallback, ModelFallbackData),
+  variant(EventType.TurnCompleted, TurnCompletedData),
+  variant(EventType.ScheduledTaskFired, ScheduledTaskFiredData),
 ]);
 export type TelemetryEvent = z.infer<typeof TelemetryEvent>;

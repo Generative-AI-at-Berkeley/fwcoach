@@ -1,12 +1,14 @@
-import { EventType } from '@fwcoach/contracts';
+import { EventType, SessionKind } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import type { Observation } from '../types.js';
 import type { DriftCounter } from './drift.js';
-import { type AgentLookup, type Base, isObject, isTime, type Json, str } from './record.js';
+import { type AgentLookup, type Base, code, isObject, isTime, type Json, str } from './record.js';
+import { onApiErrorReply, onSystem } from './system.js';
 import { tokenUsage } from './tokens.js';
 import { onAssistant, onUser } from './tools.js';
 import { RecordType } from './record-type.js';
+import { BACKGROUND_SESSION_KIND, UNRECORDED_PROVIDER } from './values.js';
 
 /**
  * Everything needed to continue a transcript where the last pass stopped, so
@@ -36,6 +38,8 @@ export const FileState = z.object({
   m: z.string().optional(),
   /** Set when this subagent file had no parent transcript on its first read. */
   x: z.literal(1).optional(),
+  /** API provider from the last api-request-route record, for the responses after it. */
+  a: z.string().optional(),
 });
 export type FileState = z.infer<typeof FileState>;
 
@@ -115,6 +119,7 @@ function parseRecord(
   if (folder !== undefined) state.r = folder;
 
   const version = str(rec['version']);
+  const background = rec['sessionKind'] === BACKGROUND_SESSION_KIND;
   const base: Base = (type, msg, ...key) => ({
     type,
     msg,
@@ -124,6 +129,7 @@ function parseRecord(
     repoName: state.r ?? null,
     ...(version !== undefined && { harnessVersion: version }),
     ...(ctx.subagent && { subagent: ctx.subagent }),
+    ...(background && { sessionKind: SessionKind.Background }),
   });
   const ownsSession = ctx.subagent === undefined || ctx.subagent.orphan === true;
 
@@ -140,9 +146,24 @@ function parseRecord(
     const usage = tokenUsage(rec, message, state.m, ctx.scope, base);
     if (usage !== null) {
       state.m = usage.id;
-      out.push(usage.observation);
+      out.push({
+        ...usage.observation,
+        ...(state.a !== undefined && { apiProvider: state.a }),
+      });
     }
+    const apiError = onApiErrorReply(rec, base);
+    if (apiError !== null) out.push(apiError);
     if (Array.isArray(message['content'])) onAssistant(message['content'], timestamp, state.p);
+  }
+  if (rec['type'] === RecordType.System && isTime(timestamp)) {
+    const event = onSystem(rec, base);
+    if (event !== null) out.push(event);
+  }
+  if (rec['type'] === RecordType.ApiRequestRoute) {
+    // Written again whenever the route is set, so the latest one applies.
+    const provider = code(rec['provider']);
+    if (provider === undefined || provider === UNRECORDED_PROVIDER) delete state.a;
+    else state.a = provider;
   }
   if (rec['type'] === RecordType.User && isTime(timestamp)) {
     out.push(

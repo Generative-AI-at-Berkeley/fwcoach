@@ -27,14 +27,30 @@ function sent(
 
 const FIXTURES = [
   'agent_invoked',
+  'api_error',
   'artifact_first_seen',
   'command_invoked',
+  'context_compacted',
   'inventory_snapshot',
+  'model_fallback',
   'postToolUse',
+  'scheduled_task_fired',
   'sessionEnd',
   'sessionStart',
+  'stop_hooks_ran',
   'token_usage',
   'tool_failed',
+  'turn_completed',
+];
+
+// The proposed types carry counts, durations, categories and model IDs only.
+const PROPOSED = [
+  'api_error',
+  'context_compacted',
+  'model_fallback',
+  'scheduled_task_fired',
+  'stop_hooks_ran',
+  'turn_completed',
 ];
 
 // Expected `data` per fixture, written from ADR 0015, not from the tables.
@@ -131,6 +147,10 @@ const UNCHANGED_DATA: [string, ContentLevel][] = [
   ['sessionStart', 'L1'],
   ['token_usage', 'L0'],
   ['token_usage', 'L1'],
+  ...PROPOSED.flatMap((name) => [
+    [name, 'L0'] as [string, ContentLevel],
+    [name, 'L1'] as [string, ContentLevel],
+  ]),
 ];
 
 const CREDITS_EXT = {
@@ -244,6 +264,97 @@ describe('applyPolicy allowlist (ADR 0015)', () => {
 
   it('keeps credits and the subagent link in ext', () => {
     expect(sent(withCredits(), 'L0').ext).toEqual(CREDITS_EXT);
+  });
+
+  it.each(['L0', 'L1'] as const)('keeps a denial and failure_type denied at %s', (level) => {
+    const event = fixture('tool_failed');
+    const denied = {
+      ...event,
+      data: { tool: { name: 'Shell', failure_type: 'denied' } },
+      ext: { fwcoach: { denial: { kind: 'permission-rule', before_run: true } } },
+    } as TelemetryEvent;
+    const out = sent(denied, level);
+    expect(out.ext).toEqual(denied.ext);
+    expect(out.data).toEqual(
+      level === 'L1'
+        ? { tool: { name: 'Shell', failure_type: 'denied' } }
+        : { tool: { name: 'withheld' } },
+    );
+  });
+
+  it('keeps the background session kind on any event', () => {
+    const event = { ...fixture('sessionStart'), ext: { fwcoach: { session_kind: 'background' } } };
+    expect(sent(event as TelemetryEvent, 'L0').ext).toEqual(event.ext);
+  });
+
+  it('keeps the API provider and stream abort on token_usage, and withholds a provider that is text', () => {
+    const event = fixture('token_usage');
+    const ok = {
+      ...event,
+      ext: { fwcoach: { api_provider: 'customEndpoint', aborted_mid_stream: true } },
+    } as TelemetryEvent;
+    expect(sent(ok, 'L0').ext).toEqual(ok.ext);
+    const leaky = {
+      ...event,
+      ext: { fwcoach: { api_provider: 'https://CANARY.internal/v1' } },
+    } as TelemetryEvent;
+    expect(sent(leaky, 'L1').ext).toEqual({ fwcoach: { api_provider: 'withheld' } });
+  });
+
+  it('drops a denial or provider on an event type that does not carry it', () => {
+    const event = {
+      ...fixture('sessionStart'),
+      ext: { fwcoach: { denial: { kind: 'cancelled' }, api_provider: 'customEndpoint' } },
+    } as TelemetryEvent;
+    expect(sent(event, 'L1').ext).toEqual({ fwcoach: {} });
+  });
+
+  it.each(['L0', 'L1'] as const)(
+    'drops error text, hook commands and prompts slipped into the proposed types at %s',
+    (level) => {
+      const api = fixture('api_error');
+      const leakyApi = {
+        ...api,
+        data: {
+          ...api.data,
+          error: { status: 529, message: 'CANARY text', type: 'CANARY error text' },
+        },
+      } as TelemetryEvent;
+      expect(sent(leakyApi, level).data).toEqual({
+        ...api.data,
+        error: { status: 529, type: 'withheld' },
+      });
+      const hooks = fixture('stop_hooks_ran');
+      const leakyHooks = {
+        ...hooks,
+        data: { hooks: { count: 1, commands: ['CANARY /home/dev/hook.sh'] } },
+      } as unknown as TelemetryEvent;
+      expect(sent(leakyHooks, level).data).toEqual({ hooks: { count: 1 } });
+      const task = fixture('scheduled_task_fired');
+      const leakyTask = {
+        ...task,
+        data: { scheduled_task: { cron_kind: 'loop', prompt: 'CANARY prompt' } },
+      } as unknown as TelemetryEvent;
+      expect(sent(leakyTask, level).data).toEqual({ scheduled_task: { cron_kind: 'loop' } });
+      const fallback = fixture('model_fallback');
+      const leakyFallback = {
+        ...fallback,
+        data: { fallback: { original_model: 'arn:aws:bedrock:CANARY/profile' } },
+      } as TelemetryEvent;
+      expect(sent(leakyFallback, level).data).toEqual({ fallback: { original_model: 'withheld' } });
+    },
+  );
+
+  it('withholds a quota reset that is not a timestamp', () => {
+    const api = fixture('api_error');
+    const leaky = {
+      ...api,
+      data: { error: {}, quota: { resets_at: 'CANARY soon' } },
+    } as unknown as TelemetryEvent;
+    expect(sent(leaky, 'L1').data).toEqual({
+      error: {},
+      quota: { resets_at: '1970-01-01T00:00:00.000Z' },
+    });
   });
 
   it('withholds text in an allowed field and sends the rest', () => {
