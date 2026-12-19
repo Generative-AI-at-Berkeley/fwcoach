@@ -5,18 +5,20 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { rollupDay } from '../jobs/rollup-daily.js';
-import { UnpricedReason } from './price-book.js';
+import { PriceKind, UnpricedReason } from './price-book.js';
 import { loadSeed, type PriceSeed } from './seed.js';
 
 const adminUrl = process.env['DATABASE_URL'];
 const apiUrl = process.env['APP_DATABASE_URL'];
 
 // Rebuilding a day replaces every row of that day, so this file keeps to
-// days no other integration test rolls up: 250 days ago and the day before.
+// days no other integration test rolls up: 250 or more days ago. price_book is
+// insert-only, so the Kiro credit rate an earlier run added is still there and
+// would price DAY. beforeAll moves the days back past any such leftover.
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
-const DAY = daysAgo(250);
-const DAY_BEFORE = daysAgo(251);
-const DAY_AFTER = daysAgo(249);
+let DAY = '';
+let DAY_BEFORE = '';
+let DAY_AFTER = '';
 
 const engineer = `synthetic-be4-${randomUUID()}`;
 const device = `synthetic-be4-device-${randomUUID()}`;
@@ -26,7 +28,7 @@ const alias = `${model}-dated`;
 const source = 'synthetic price list';
 // A new price queues every rolled-up day it covers for a rebuild. Prices here
 // end at DAY_AFTER so they never queue a day another test file owns.
-const dated = { source, effectiveTo: DAY_AFTER };
+let dated = { source, effectiveTo: '' };
 
 const seed = (over: Partial<PriceSeed>): PriceSeed => ({
   retrievedOn: '2026-12-14',
@@ -46,7 +48,7 @@ interface Fixture {
   credits?: number;
 }
 
-const fixtures: Fixture[] = [
+const fixtures = (): Fixture[] => [
   { day: DAY, harness: Harness.ClaudeCode, model, tokens: { input: 1_000_000, output: 100_000 } },
   {
     day: DAY,
@@ -87,9 +89,32 @@ describe.runIf(adminUrl && apiUrl)('rollup cost', () => {
   const worker = new pg.Pool({ connectionString: adminUrl, options: '-c role=fwcoach_rollup' });
   const api = new pg.Pool({ connectionString: apiUrl });
 
+  // The fewest days back from 250 whose three days no Kiro credit rate covers.
+  async function freeDaysAgo(): Promise<number> {
+    const { rows } = await owner.query<{ n: number }>(
+      `select n from generate_series(250, 3250) as n
+       where not exists (
+         select 1 from app.price_book p
+         where p.kind = $1 and p.key = $2
+           and p.effective_from <= $3::date - n + 1
+           and (p.effective_to is null or p.effective_to > $3::date - n - 1))
+       order by n limit 1`,
+      [PriceKind.Credit, Harness.Kiro, daysAgo(0)],
+    );
+    const n = rows[0]?.n;
+    if (n === undefined)
+      throw new Error('No free day for the reprice test. Recreate the test database.');
+    return n;
+  }
+
   beforeAll(async () => {
+    const n = await freeDaysAgo();
+    DAY = daysAgo(n);
+    DAY_BEFORE = daysAgo(n + 1);
+    DAY_AFTER = daysAgo(n - 1);
+    dated = { source, effectiveTo: DAY_AFTER };
     await owner.query('select app.ensure_event_partitions($1::date, 2)', [DAY_BEFORE]);
-    const events = fixtures.map((f, index) => ({
+    const events = fixtures().map((f, index) => ({
       id: randomUUID(),
       occurred_at: `${f.day}T08:00:00.000Z`,
       harness: f.harness,
@@ -184,7 +209,7 @@ describe.runIf(adminUrl && apiUrl)('rollup cost', () => {
   it('recomputes cost after a price change and leaves raw events byte-identical', async () => {
     await rollupDay(worker, DAY_BEFORE);
     const eventsBefore = await rawEvents();
-    expect(eventsBefore?.n).toBe(String(fixtures.length));
+    expect(eventsBefore?.n).toBe(String(fixtures().length));
 
     // A new input price from DAY on. DAY_BEFORE stays on the old row.
     await loadSeed(
@@ -212,7 +237,7 @@ describe.runIf(adminUrl && apiUrl)('rollup cost', () => {
             usdPerCredit: '0.04',
             source,
             effectiveFrom: DAY,
-            effectiveTo: daysAgo(249),
+            effectiveTo: DAY_AFTER,
           },
         ],
       }),
