@@ -154,7 +154,8 @@ test.describe('numbers match the API', () => {
     // The table pages, so check the skills on its first page.
     let checked = 0;
     for (const skill of data.skills) {
-      const line = row(page, skill.name);
+      // A row is one skill in one tool, so the name alone can match several.
+      const line = row(page, skill.name).filter({ hasText: HARNESS_LABEL[skill.harness] ?? '' });
       if ((await line.count()) === 0) continue;
       await expect(line).toContainText(
         `${integer.format(skill.activeEngineers)} of ${integer.format(skill.installedEngineers)}`,
@@ -450,3 +451,64 @@ test('practice health with no rule catalog says what is missing', async ({ page 
   await expect(page.getByText('No practice rules yet')).toBeVisible();
   await expect(kpi(page, 'Findings')).toHaveCount(0);
 });
+
+test('the header names the person signed in, not their ID', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The note is hidden at phone width. The avatar stands in for it.');
+  await page.route(
+    (url) => url.pathname === '/api/session',
+    async (route) => {
+      const response = await route.fetch();
+      const session = (await response.json()) as Record<string, unknown>;
+      // Only API mode says who you are. Mock mode says "Sample data".
+      await route.fulfill({
+        response,
+        json: { ...session, mode: 'api', engineerId: 'e-111', displayName: 'Casey Moreau' },
+      });
+    },
+  );
+  await page.goto('/me');
+  await expect(page.getByText('Signed in as Casey Moreau')).toBeVisible();
+  await expect(page.getByText('Signed in as e-111')).toHaveCount(0);
+});
+
+test('fleet health with no uploads in the period says so', async ({ page }) => {
+  await rewrite(page, /^\/api\/v1\/fleet\/health$/, (body) => {
+    body['uploads'] = [];
+    body['rejections'] = [];
+  });
+  await page.goto('/admin/fleet');
+  await expect(kpi(page, 'Records rejected')).toContainText('No records received');
+  await expect(kpi(page, 'Records rejected')).not.toContainText(NOT_MEASURED);
+  await expect(page.getByText('No records were rejected in this period.')).toBeVisible();
+});
+
+test('the skill status list names the tool, since a skill is listed once per tool', async ({
+  page,
+}) => {
+  await page.goto('/skills');
+  // Every status reason counts engineers. Navigation items do not.
+  const item = page
+    .locator('li')
+    .filter({ hasText: /engineers? / })
+    .first();
+  await expect(item).toContainText(new RegExp(Object.values(HARNESS_LABEL).join('|')));
+});
+
+for (const path of ['/org', '/skills']) {
+  test(`no table text on ${path} is cut off`, async ({ page }) => {
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('table').first()).toBeVisible();
+    // Tables keep a 720px minimum and scroll sideways on a phone, so a column
+    // sized too small truncates its text with an ellipsis instead of wrapping.
+    const cut = await page.locator('table').evaluateAll((tables) =>
+      tables.flatMap((table) =>
+        [...table.querySelectorAll('th, td, th *, td *')]
+          .filter((el) => el.children.length === 0 && el.textContent.trim() !== '')
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.textContent.trim()),
+      ),
+    );
+    expect(cut).toEqual([]);
+  });
+}

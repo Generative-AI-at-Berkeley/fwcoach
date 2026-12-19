@@ -146,9 +146,13 @@ function InsightItem({ row }: { row: SkillRow }) {
   return (
     <li className={styles.insight}>
       <div className={styles.insightHead}>
-        <NextLink href={withRange(ROUTES.skill(row.id))} className={styles.skillLink}>
-          {row.skill.name}
-        </NextLink>
+        {/* A row is one skill in one tool, so a skill can be listed once per tool. */}
+        <span className={styles.insightName}>
+          <NextLink href={withRange(ROUTES.skill(row.id))} className={styles.skillLink}>
+            {row.skill.name}
+          </NextLink>
+          <span className={styles.secondary}>{harnessLabel(row.skill.harness)}</span>
+        </span>
         <StatusLabel status={row.status} />
       </div>
       <p className={styles.reason}>{statusReason(row.skill, row.status)}</p>
@@ -336,7 +340,8 @@ function SkillsTable({ rows, days }: { rows: readonly SkillRow[]; days: number }
               {
                 id: 'tool',
                 header: 'Tool',
-                size: 120,
+                // "Cursor Agent" in full at the table's minimum width.
+                size: 140,
                 enableSorting: false,
                 cell: ({ row }) => harnessLabel(row.original.skill.harness),
               },
@@ -385,7 +390,8 @@ function SkillsTable({ rows, days }: { rows: readonly SkillRow[]; days: number }
                 id: 'dailyUsers',
                 accessorFn: (row: SkillRow) => row.week?.current ?? null,
                 header: 'Daily users',
-                size: 120,
+                // The label and the sort icon, at the table's minimum width.
+                size: 140,
                 cell: ({ row }) => {
                   const { week } = row.original;
                   if (!week) return <span className={styles.secondary}>Needs 14 days</span>;

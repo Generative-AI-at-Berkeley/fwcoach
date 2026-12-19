@@ -61,9 +61,11 @@ function Health({ data }: { data: api.FleetHealth }) {
           definition="Records the pipeline refused to store in this period. The payload is never kept, only why."
           value={formatCount(rejected)}
           note={
-            rejected > 0 && rejected / received < 0.01
-              ? 'Under 1% of received'
-              : `${formatPercent(received === 0 ? null : rejected / received)} of received`
+            received === 0
+              ? 'No records received'
+              : rejected > 0 && rejected / received < 0.01
+                ? 'Under 1% of received'
+                : `${formatPercent(rejected / received)} of received`
           }
         />
         <Figure
@@ -105,14 +107,18 @@ function Health({ data }: { data: api.FleetHealth }) {
           )}
         </Section>
         <Section title="Why records were rejected" height={ROW_HEIGHT}>
-          <BarList
-            unit="records"
-            items={data.rejections.map((r) => ({
-              key: r.reason,
-              label: REASON_LABEL[r.reason],
-              value: r.count,
-            }))}
-          />
+          {data.rejections.length === 0 ? (
+            <p className={styles.muted}>No records were rejected in this period.</p>
+          ) : (
+            <BarList
+              unit="records"
+              items={data.rejections.map((r) => ({
+                key: r.reason,
+                label: REASON_LABEL[r.reason],
+                value: r.count,
+              }))}
+            />
+          )}
         </Section>
       </div>
 
