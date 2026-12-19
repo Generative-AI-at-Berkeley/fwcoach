@@ -1,4 +1,4 @@
-import { EventType } from '@fwcoach/contracts';
+import { EventType, ToolFailureType } from '@fwcoach/contracts';
 import type pg from 'pg';
 
 /** The rules this job knows how to evaluate, as seeded in app.practice_rule. */
@@ -23,12 +23,20 @@ export const FAILURE_STREAK = 5;
 // judged on each day's part, and one with no sessionEnd that day is never
 // called empty. A failed tool call is still a tool call. A call the user cut
 // short (is_interrupt) is not a failure, so it breaks a failure streak.
+// A denied call (failure_type 'denied': the user or a permission policy said
+// no) is not a failure either, so it breaks a streak too. It is also not a
+// tool call: the tool never ran, so it does not move a session past the
+// long-session limit, and a short session whose only calls were denied did
+// no work and is still empty.
 const insertFindings = `
   with events as (
     select engineer_id,
       coalesce(payload #>> '{ext,fwcoach,parent_session_id}', session_id) as session_id,
-      case when event_type = $5 and payload #>> '{data,tool,is_interrupt}' = 'true'
-        then 'interrupt' else event_type end as event_type,
+      case
+        when event_type = $5 and payload #>> '{data,tool,failure_type}' = $13 then 'denied'
+        when event_type = $5 and payload #>> '{data,tool,is_interrupt}' = 'true' then 'interrupt'
+        else event_type
+      end as event_type,
       occurred_at, msg_id, payload #>> '{data,tool,name}' as tool
     from app.event
     where occurred_at >= ($1::date::timestamp at time zone 'UTC')
@@ -50,7 +58,8 @@ const insertFindings = `
         - row_number() over (
             partition by engineer_id, session_id, event_type, tool order by occurred_at, msg_id
           ) as run
-    from events where session_id is not null and event_type in ($4, $5, 'interrupt')
+    from events
+    where session_id is not null and event_type in ($4, $5, 'interrupt', 'denied')
   ), streaks as (
     select engineer_id from tool_events
     where event_type = $5 and tool is not null
@@ -94,6 +103,7 @@ export async function evaluatePractice(client: pg.PoolClient, day: string): Prom
     FAILURE_STREAK,
     EMPTY_SESSION_SECONDS,
     LONG_SESSION_TOOL_CALLS,
+    ToolFailureType.Denied,
   ]);
   await client.query(
     'insert into app.practice_evaluated_day (day) values ($1) on conflict do nothing',

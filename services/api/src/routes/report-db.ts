@@ -6,6 +6,8 @@ import { promisify } from 'node:util';
 import type { EventType, Harness } from '@fwcoach/contracts';
 import pg from 'pg';
 
+import { createPool } from '../db.js';
+
 /**
  * A throwaway database for the report route tests. They seed a whole org
  * with fixed IDs and count everyone in it, so they need a directory no other
@@ -21,8 +23,9 @@ export interface ReportDb {
   owner: pg.Pool;
   /** The rollup job's role. */
   worker: pg.Pool;
-  /** The login the HTTP API uses, pointed at the throwaway database. */
-  appUrl: string;
+  /** The HTTP API's pool, as the API's login on the throwaway database. */
+  app: pg.Pool;
+  /** Ends all three pools, then drops the database. */
   drop(): Promise<void>;
 }
 
@@ -46,6 +49,7 @@ export async function createReportDb(adminUrl: string, appUrl: string): Promise<
   });
   const owner = new pg.Pool({ connectionString: ownerUrl });
   const worker = new pg.Pool({ connectionString: ownerUrl, options: '-c role=fwcoach_rollup' });
+  const app = createPool(withDatabase(appUrl, name));
   // pool.end() can resolve while a connection is still closing. The forced
   // drop below then terminates it (57P01), and with no listener that error
   // fails the whole run as unhandled. That one is expected. Any other idle
@@ -56,12 +60,13 @@ export async function createReportDb(adminUrl: string, appUrl: string): Promise<
   };
   owner.on('error', onIdleError);
   worker.on('error', onIdleError);
+  app.on('error', onIdleError);
   return {
     owner,
     worker,
-    appUrl: withDatabase(appUrl, name),
+    app,
     async drop() {
-      await Promise.all([owner.end(), worker.end()]);
+      await Promise.all([owner.end(), worker.end(), app.end()]);
       await admin.query(`drop database if exists ${name} with (force)`);
       await admin.end();
       const [unexpected] = idleErrors;

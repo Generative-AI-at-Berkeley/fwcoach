@@ -1,13 +1,11 @@
 import { api, EventType, Harness } from '@fwcoach/contracts';
 import { parseProblem } from '@fwcoach/testkit';
 import type { FastifyInstance } from 'fastify';
-import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.js';
 import { Role } from '../auth/principal.js';
 import { AuthMode } from '../config.js';
-import { createPool } from '../db.js';
 import { rollupDay } from '../jobs/rollup-daily.js';
 import { createReportDb, insertEvents, type ReportDb, type SeedEvent } from './report-db.js';
 
@@ -187,7 +185,6 @@ const events: SeedEvent[] = [
 
 describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
   let db: ReportDb;
-  let pool: pg.Pool;
   let app: FastifyInstance;
 
   beforeAll(async () => {
@@ -220,14 +217,12 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
     );
     await rollupDay(db.worker, before);
     await rollupDay(db.worker, after);
-    pool = createPool(db.appUrl);
-    app = buildApp({ pool, authMode: AuthMode.Local, logger: false });
+    app = buildApp({ pool: db.app, authMode: AuthMode.Local, logger: false });
     await app.ready();
   }, 120_000);
 
   afterAll(async () => {
     await app.close();
-    await pool.end();
     await db.drop();
   });
 

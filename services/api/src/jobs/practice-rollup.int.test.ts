@@ -1,12 +1,10 @@
-import { api, EventType, Harness } from '@fwcoach/contracts';
+import { api, EventType, Harness, ToolFailureType } from '@fwcoach/contracts';
 import type { FastifyInstance } from 'fastify';
-import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.js';
 import { Role } from '../auth/principal.js';
 import { AuthMode } from '../config.js';
-import { createPool } from '../db.js';
 import {
   createReportDb,
   insertEvents,
@@ -52,6 +50,10 @@ function event(
 }
 
 const tool = (name: string) => ({ data: { tool: { name } } });
+/** A call the user or a permission policy denied, so the tool never ran. */
+const denied = (name: string) => ({
+  data: { tool: { name, failure_type: ToolFailureType.Denied } },
+});
 
 /** `count` tool events of one type and tool, a second apart from `start`. */
 function tools(
@@ -85,12 +87,20 @@ const events: SeedEvent[] = [
   event(quick, 'q-failed', EventType.SessionStart, at(5, 0)),
   event(quick, 'q-failed', EventType.ToolFailed, at(5, 5), tool('Read')),
   event(quick, 'q-failed', EventType.SessionEnd, at(5, 10)),
+  // Short, and its only tool call was denied. The tool never ran, so it is empty.
+  event(quick, 'q-denied', EventType.SessionStart, at(6, 0)),
+  event(quick, 'q-denied', EventType.ToolFailed, at(6, 5), denied('Read')),
+  event(quick, 'q-denied', EventType.SessionEnd, at(6, 10)),
 
   // One session past the limit, one exactly at it.
   event(long, 'l-over', EventType.SessionStart, at(1, 0)),
   ...tools(long, 'l-over', EventType.PostToolUse, 'Read', 1, 1, LONG_SESSION_TOOL_CALLS + 1),
   event(long, 'l-at', EventType.SessionStart, at(5, 0)),
   ...tools(long, 'l-at', EventType.PostToolUse, 'Read', 5, 1, LONG_SESSION_TOOL_CALLS),
+  // At the limit plus one denied call, which never ran and is not counted.
+  event(long, 'l-denied', EventType.SessionStart, at(7, 0)),
+  ...tools(long, 'l-denied', EventType.PostToolUse, 'Read', 7, 1, LONG_SESSION_TOOL_CALLS),
+  event(long, 'l-denied', EventType.ToolFailed, at(7, 500), denied('Read')),
 
   // Two streaks: five Shell failures, and ten Grep failures, which are one
   // streak. Runs a success or another tool breaks up do not count.
@@ -117,6 +127,15 @@ const events: SeedEvent[] = [
     data: { tool: { name: 'Bash', is_interrupt: true } },
   }),
   ...tools(failing, 'f-3', EventType.ToolFailed, 'Bash', 3, 21, 1),
+  // Five denied Bash calls. A denial is not a failure, and one in the middle
+  // of a run breaks it up, as an interrupt does.
+  event(failing, 'f-4', EventType.SessionStart, at(4, 0)),
+  ...Array.from({ length: FAILURE_STREAK }, (_, i) =>
+    event(failing, 'f-4', EventType.ToolFailed, at(4, 1 + i), denied('Bash')),
+  ),
+  ...tools(failing, 'f-4', EventType.ToolFailed, 'Bash', 4, 10, FAILURE_STREAK - 1),
+  event(failing, 'f-4', EventType.ToolFailed, at(4, 20), denied('Bash')),
+  ...tools(failing, 'f-4', EventType.ToolFailed, 'Bash', 4, 21, 1),
 
   // A subagent run whose parent session was not found.
   event(orphaned, 'o-child', EventType.PostToolUse, at(1, 0), {
@@ -133,7 +152,6 @@ const events: SeedEvent[] = [
 
 describe.runIf(adminUrl && appUrl)('practice rules in the daily rollup', () => {
   let db: ReportDb;
-  let pool: pg.Pool;
   let app: FastifyInstance;
 
   beforeAll(async () => {
@@ -149,14 +167,12 @@ describe.runIf(adminUrl && appUrl)('practice rules in the daily rollup', () => {
       );
     }
     await insertEvents(db.owner, events);
-    pool = createPool(db.appUrl);
-    app = buildApp({ pool, authMode: AuthMode.Local, logger: false });
+    app = buildApp({ pool: db.app, authMode: AuthMode.Local, logger: false });
     await app.ready();
   }, 120_000);
 
   afterAll(async () => {
     await app.close();
-    await pool.end();
     await db.drop();
   });
 
@@ -202,7 +218,7 @@ describe.runIf(adminUrl && appUrl)('practice rules in the daily rollup', () => {
       [failing, PracticeRuleId.ToolFailures, 2],
       [long, PracticeRuleId.LongSession, 1],
       [orphaned, PracticeRuleId.UnlinkedSubagent, 1],
-      [quick, PracticeRuleId.EmptySession, 1],
+      [quick, PracticeRuleId.EmptySession, 2],
     ]);
   });
 
@@ -220,7 +236,7 @@ describe.runIf(adminUrl && appUrl)('practice rules in the daily rollup', () => {
     const body = await health();
     expect(body.dataThrough).toBe(day);
     expect(body.rules.map((rule) => [rule.ruleId, rule.engineers, rule.findings])).toEqual([
-      [PracticeRuleId.EmptySession, 1, 1],
+      [PracticeRuleId.EmptySession, 1, 2],
       [PracticeRuleId.ToolFailures, 1, 2],
       [PracticeRuleId.UnlinkedSubagent, 1, 1],
       [PracticeRuleId.LongSession, 1, 1],
