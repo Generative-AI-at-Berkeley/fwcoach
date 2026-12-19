@@ -12,3 +12,9 @@
 .num {
   font-variant-numeric: tabular-nums;
 }
+
+.cost {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--spacing-075);
+}

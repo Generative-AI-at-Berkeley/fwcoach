@@ -1,4 +1,6 @@
-import { NOT_MEASURED, NOT_PRICED } from '@/lib/format';
+import type { api } from '@fwcoach/contracts';
+
+import { formatCoverage, formatUsd, NOT_MEASURED, NOT_PRICED } from '@/lib/format';
 
 import styles from './value.module.css';
 
@@ -39,4 +41,14 @@ export function Value({ value, format, missing = 'measured' }: ValueProps) {
 /** A second, quieter line under a cell's main value. */
 export function Secondary({ children }: { children: string }) {
   return <span className={styles.secondary}>{children}</span>;
+}
+
+/** A cost and its coverage. AGENTS.md: a cost always shows its coverage. */
+export function CostValue({ cost }: { cost: api.Cost }) {
+  return (
+    <span className={styles.cost}>
+      <Value value={cost.costUsd} format={formatUsd} missing="priced" />
+      <Secondary>{formatCoverage(cost.costCoverage, 'usage priced')}</Secondary>
+    </span>
+  );
 }
