@@ -15,12 +15,13 @@ import { ROUTES } from '@/config/constants';
 import { useRange, useWithRange } from '@/hooks/use-range';
 import { apiClient } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/format';
+import { RangeEnd } from '@/lib/range';
 import { queryKeys } from '@/lib/query-keys';
 
 import styles from './views.module.css';
 
 function Log() {
-  const { range } = useRange();
+  const { range } = useRange(RangeEnd.Today);
   const withRange = useWithRange();
   const pages = useCursorPages();
   const query = useQuery({
@@ -97,9 +98,9 @@ function Log() {
 
 /** Who looked at whom. Admins only (BE-2 serves it). */
 export function AccessLogView() {
-  const { days } = useRange();
+  const { days } = useRange(RangeEnd.Today);
   return (
-    <Page title="Access log">
+    <Page title="Access log" rangeEnd={RangeEnd.Today}>
       {/* A new period starts again from the first page. */}
       <Log key={days} />
     </Page>

@@ -17,6 +17,7 @@ import { useRange } from '@/hooks/use-range';
 import { apiClient } from '@/lib/api-client';
 import { formatCount, formatDateTime, formatDay, formatPercent } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
+import { RangeEnd } from '@/lib/range';
 
 import styles from './views.module.css';
 
@@ -236,13 +237,14 @@ function Health({ data }: { data: api.FleetHealth }) {
 
 /** Whether collectors are reporting and what the pipeline drops. Admins only (BE-4 serves it). */
 export function FleetView() {
-  const { range } = useRange();
+  // Uploads are counted as they arrive, so today is in the period.
+  const { range } = useRange(RangeEnd.Today);
   const query = useQuery({
     queryKey: queryKeys.fleetHealth(range),
     queryFn: () => apiClient.fleetHealth(range),
   });
   return (
-    <Page title="Fleet health" dataThrough={query.data?.dataThrough}>
+    <Page title="Fleet health" rangeEnd={RangeEnd.Today}>
       <QueryView query={query}>{(data) => <Health data={data} />}</QueryView>
     </Page>
   );

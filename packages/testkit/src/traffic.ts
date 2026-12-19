@@ -97,13 +97,14 @@ const lacksSkill = (personIndex: number) => personIndex % 4 === 3;
 /**
  * Sessions added to some people's day so each practice rule has something to
  * find (services/api/src/jobs/practice-rollup.ts): one that ends with no tool
- * calls, one with five failures of the same tool in a row, and one past 200
- * tool calls.
+ * calls, one with five failures of the same tool in a row, one past 200
+ * tool calls, and a subagent run whose parent is missing.
  */
 export const PracticeSession = {
   Empty: 'empty',
   FailureStreak: 'failure-streak',
   Long: 'long',
+  Orphan: 'orphan',
 } as const;
 export type PracticeSession = (typeof PracticeSession)[keyof typeof PracticeSession];
 
@@ -112,6 +113,7 @@ function practiceSessions(personIndex: number): PracticeSession[] {
     ...(personIndex % 6 === 1 ? [PracticeSession.Empty] : []),
     ...(personIndex % 6 === 4 ? [PracticeSession.FailureStreak] : []),
     ...(personIndex % 10 === 7 ? [PracticeSession.Long] : []),
+    ...(personIndex % 8 === 5 ? [PracticeSession.Orphan] : []),
   ];
 }
 
@@ -120,6 +122,7 @@ const PRACTICE_BODY: Record<PracticeSession, { template: EventType; count: numbe
   [PracticeSession.Empty]: { template: EventType.SessionStart, count: 0 },
   [PracticeSession.FailureStreak]: { template: EventType.ToolFailed, count: 5 },
   [PracticeSession.Long]: { template: EventType.PostToolUse, count: 201 },
+  [PracticeSession.Orphan]: { template: EventType.PostToolUse, count: 3 },
 };
 /** The collector's ArtifactKind.Skill: the `type` of a skill invocation. */
 const SKILL_ARTIFACT_TYPE = 'skills';
@@ -263,10 +266,20 @@ export function generateDay(
       const sessionId = eventId('synthetic-session', employeeId, day, sessions + k);
       const start = midnight + (20 + k) * 3_600_000;
       const { template, count } = PRACTICE_BODY[kind];
-      event(harness, sessionId, start, EventType.SessionStart);
-      for (let i = 1; i <= count; i++) event(harness, sessionId, start + i * 10_000, template);
+      // A subagent run whose parent is gone is its own session. It carries the
+      // orphan flag and no parent_session_id, never a guessed parent (ADR 0003).
+      const ext =
+        kind === PracticeSession.Orphan
+          ? {
+              is_subagent: true,
+              subagent_id: eventId('synthetic-orphan-subagent', sessionId),
+              orphan: true,
+            }
+          : {};
+      event(harness, sessionId, start, EventType.SessionStart, ext);
+      for (let i = 1; i <= count; i++) event(harness, sessionId, start + i * 10_000, template, ext);
       // An empty session ends inside a minute. The others run longer than that.
-      event(harness, sessionId, start + (count + 2) * 10_000, EventType.SessionEnd);
+      event(harness, sessionId, start + (count + 2) * 10_000, EventType.SessionEnd, ext);
     });
     return { employeeId, deviceId, token, events };
   });

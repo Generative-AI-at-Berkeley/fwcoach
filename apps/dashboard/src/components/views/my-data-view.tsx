@@ -9,18 +9,12 @@ import { Section } from '@/components/common/section';
 import { EmptyState, QueryView } from '@/components/common/states';
 import { Figure, Summary } from '@/components/common/summary';
 import { TableFrame } from '@/components/common/table-frame';
-import { Value } from '@/components/common/value';
+import { CostValue, Value } from '@/components/common/value';
 import { Page } from '@/components/layout/page';
 import { harnessLabel } from '@/config/labels';
 import { useRange } from '@/hooks/use-range';
 import { apiClient } from '@/lib/api-client';
-import {
-  formatCompact,
-  formatCount,
-  formatCoverage,
-  formatDateTime,
-  formatUsd,
-} from '@/lib/format';
+import { formatCompact, formatCount, formatDateTime } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
 
 import styles from './views.module.css';
@@ -95,18 +89,7 @@ function Overview({ data }: { data: api.MyData }) {
                   id: 'cost',
                   header: 'Estimated cost',
                   size: 150,
-                  cell: ({ row }) => (
-                    <span className={styles.stacked}>
-                      <Value
-                        value={row.original.cost.costUsd}
-                        format={formatUsd}
-                        missing="priced"
-                      />
-                      <span className={styles.fields}>
-                        {formatCoverage(row.original.cost.costCoverage, 'priced')}
-                      </span>
-                    </span>
-                  ),
+                  cell: ({ row }) => <CostValue cost={row.original.cost} />,
                 },
               ]}
             />

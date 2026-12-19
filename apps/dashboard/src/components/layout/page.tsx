@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 
 import { useRange, useWithRange } from '@/hooks/use-range';
 import { formatDay, formatRange } from '@/lib/format';
-import { parsePreset, RANGE_PRESETS } from '@/lib/range';
+import { parsePreset, RANGE_PRESETS, RangeEnd } from '@/lib/range';
 
 import styles from './page.module.css';
 
@@ -21,6 +21,8 @@ interface PageProps {
   crumbs?: readonly Crumb[];
   /** Last day the API has finished rolling up. Undefined while loading. */
   dataThrough?: string | null;
+  /** Where the period stops. Must match the `useRange` call of the view inside. */
+  rangeEnd?: RangeEnd;
   children: ReactNode;
 }
 
@@ -36,10 +38,16 @@ function lastDayOf(to: string): string {
  * lives in the URL (`?days=`), so a shared link opens the same view. A note
  * appears only when the data stops short of the period.
  */
-export function Page({ title, crumbs, dataThrough, children }: PageProps) {
+export function Page({
+  title,
+  crumbs,
+  dataThrough,
+  rangeEnd = RangeEnd.Yesterday,
+  children,
+}: PageProps) {
   const router = useRouter();
   const withRange = useWithRange();
-  const { days, range, setDays } = useRange();
+  const { days, range, setDays } = useRange(rangeEnd);
   const lagging =
     dataThrough === null || (dataThrough !== undefined && dataThrough < lastDayOf(range.to));
   return (

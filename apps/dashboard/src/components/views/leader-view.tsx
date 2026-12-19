@@ -13,7 +13,7 @@ import { Section } from '@/components/common/section';
 import { TableFrame } from '@/components/common/table-frame';
 import { EmptyState, QueryView } from '@/components/common/states';
 import { Figure, Summary } from '@/components/common/summary';
-import { Secondary, Value } from '@/components/common/value';
+import { CostValue, Secondary, Value } from '@/components/common/value';
 import { Page } from '@/components/layout/page';
 import { ROUTES } from '@/config/constants';
 import { harnessLabel } from '@/config/labels';
@@ -125,14 +125,7 @@ function TeamsTable({
                 id: 'cost',
                 header: 'Estimated cost',
                 size: 220,
-                cell: ({ row }) => (
-                  <span className={styles.shareTop}>
-                    <Value value={row.original.cost.costUsd} format={formatUsd} missing="priced" />
-                    <Secondary>
-                      {formatCoverage(row.original.cost.costCoverage, 'usage priced')}
-                    </Secondary>
-                  </span>
-                ),
+                cell: ({ row }) => <CostValue cost={row.original.cost} />,
               },
               { id: 'go', header: '', size: 48, cell: () => <RowChevron /> },
             ]}

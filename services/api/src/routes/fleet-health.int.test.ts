@@ -236,6 +236,24 @@ describe.runIf(adminUrl && apiUrl)('fleet health', () => {
     expect((after.dataThrough ?? '') < day(NOW)).toBe(true);
   });
 
+  it('buckets each upload on the UTC day it was received, across several days', () => {
+    // received_at is assigned by the server, so the chart's days are arrival days.
+    const expected = new Map<string, number>();
+    const hours = [...devices.flatMap((d) => [d.silentHours + 20, d.silentHours]), 3];
+    for (const h of hours) {
+      const key = day(hoursBefore(h));
+      expected.set(key, (expected.get(key) ?? 0) + 1);
+    }
+    expect(expected.size).toBeGreaterThan(2);
+    const batches = (health: api.FleetHealth, key: string) =>
+      health.uploads.find((row) => row.day === key)?.batches ?? 0;
+    for (const [key, count] of expected) {
+      expect(batches(after, key) - batches(before, key)).toBe(count);
+    }
+    const days = after.uploads.map((row) => row.day);
+    expect(days).toEqual([...days].sort());
+  });
+
   it('sums buffer evictions from heartbeats, and counts harness devices without the collector', () => {
     expect((after.bufferEvictions ?? 0) - (before.bufferEvictions ?? 0)).toBe(10);
     const claude = (health: api.FleetHealth) =>
