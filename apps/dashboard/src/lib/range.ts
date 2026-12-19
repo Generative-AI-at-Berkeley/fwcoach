@@ -28,11 +28,22 @@ export function parsePreset(value: string | null): RangePreset {
 }
 
 /**
- * The last N whole UTC days, `to` exclusive (docs/api.md). Today is left out
- * because its rollup has not run yet.
+ * Where a view's period stops. Rolled-up views stop at yesterday, because
+ * today's rollup has not run yet. Views of raw records (uploads, the access
+ * log) are written as they happen, so they include today: a view made a
+ * minute ago must show up in the access log now, not tomorrow.
  */
-export function lastDays(days: number = DEFAULT_RANGE_DAYS, now: Date = new Date()): DayRange {
-  const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+export const RangeEnd = { Yesterday: 'yesterday', Today: 'today' } as const;
+export type RangeEnd = (typeof RangeEnd)[keyof typeof RangeEnd];
+
+/** The last N whole UTC days ending at `end`, `to` exclusive (docs/api.md). */
+export function lastDays(
+  days: number = DEFAULT_RANGE_DAYS,
+  now: Date = new Date(),
+  end: RangeEnd = RangeEnd.Yesterday,
+): DayRange {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const to = new Date(end === RangeEnd.Today ? today + DAY_MS : today);
   return { from: isoDay(new Date(to.getTime() - days * DAY_MS)), to: isoDay(to) };
 }
 

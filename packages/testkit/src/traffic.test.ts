@@ -231,6 +231,21 @@ describe('generateDay', () => {
         expect(bodyBytes(device.events)).toBeLessThan(INGEST_BODY_LIMIT);
     });
 
+    it('has a subagent run with no parent, flagged as an orphan and given no parent', () => {
+      const orphans = sessions.filter((s) => s.every((e) => e.ext.fwcoach?.orphan === true));
+      expect(orphans.length).toBeGreaterThan(0);
+      for (const s of orphans) {
+        expect(new Set(s.map((e) => e.ext.fwcoach?.subagent_id)).size).toBe(1);
+        for (const e of s) {
+          expect(e.ext.fwcoach?.is_subagent).toBe(true);
+          expect(e.ext.fwcoach?.parent_session_id).toBeUndefined();
+        }
+      }
+      // Only the orphan session carries the flag.
+      const flagged = sessions.flat().filter((e) => e.ext.fwcoach?.orphan === true);
+      expect(flagged.length).toBe(orphans.flat().length);
+    });
+
     it('leaves a skill others use off some inventories, and those people never invoke it', () => {
       const installs = (events: TelemetryEvent[]) =>
         events

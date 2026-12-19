@@ -27,16 +27,26 @@ export function formatPercent(share: number | null): string {
   return share === null ? NOT_MEASURED : percent.format(share);
 }
 
-export function formatUsd(value: number | null): string {
-  return value === null ? NOT_PRICED : usd.format(value);
-}
-
 const cents = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+
+/** Below this a cost reads to the cent. Whole dollars would round a real $0.40 to "$0". */
+const WHOLE_DOLLARS_FROM = 100;
+
+/**
+ * A cost. Zero is "$0" because it was measured as zero. A priced cost above
+ * zero never reads "$0": small amounts show cents, under a cent "<$0.01".
+ */
+export function formatUsd(value: number | null): string {
+  if (value === null) return NOT_PRICED;
+  if (value === 0) return usd.format(0);
+  if (value > 0 && value < 0.005) return '<$0.01';
+  return Math.abs(value) < WHOLE_DOLLARS_FROM ? cents.format(value) : usd.format(value);
+}
 
 /**
  * One `?explain=true` line, an exact decimal string, to the cent for display

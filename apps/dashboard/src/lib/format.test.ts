@@ -22,6 +22,14 @@ describe('format', () => {
     expect(adoptionShare(0, 8)).toBe(0);
   });
 
+  it('never shows a priced nonzero cost as $0', () => {
+    expect(formatUsd(0.4)).toBe('$0.40');
+    expect(formatUsd(0.003)).toBe('<$0.01');
+    expect(formatUsd(12.5)).toBe('$12.50');
+    expect(formatUsd(0)).toBe('$0');
+    expect(formatUsd(1234.4)).toBe('$1,234');
+  });
+
   it('never shows a priced cost line under a cent as $0.00', () => {
     expect(formatUsdCents('0.0012')).toBe('<$0.01');
     expect(formatUsdCents('0')).toBe('$0.00');
