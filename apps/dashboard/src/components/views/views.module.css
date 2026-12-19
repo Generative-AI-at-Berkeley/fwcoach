@@ -187,10 +187,6 @@
   border-radius: var(--border-radius-small);
 }
 
-.wrapped {
-  white-space: normal;
-}
-
 .fields {
   color: var(--color-text-secondary);
   font-size: 12px;

@@ -551,3 +551,28 @@ test('the breadcrumb shows each name whole', async ({ page }) => {
     );
   expect(cut).toEqual([]);
 });
+
+test('practice health lists every department in full', async ({ page }) => {
+  test.skip(ON_STACK, 'Rewrites the mock response.');
+  const names = ['Platform engineering', 'Developer experience', 'Payments and billing'];
+  await rewrite(page, PRACTICE, (body) => {
+    for (const rule of body['rules'] as { departments: unknown[] }[]) {
+      rule.departments = names.map((name, i) => ({
+        orgUnitId: `org-${String(i)}`,
+        name,
+        engineers: 2,
+      }));
+    }
+  });
+  await page.goto('/practice');
+  const cell = row(page, 'Empty sessions').getByText(names.map((n) => `${n} 2`).join(', '));
+  await expect(cell).toBeVisible();
+  const cut = await cell.evaluate((el) => {
+    // The cell's own box, and any box around it that clips.
+    for (let e: Element | null = el; e && e.tagName !== 'TD'; e = e.parentElement) {
+      if (e.scrollWidth > e.clientWidth + 1) return true;
+    }
+    return false;
+  });
+  expect(cut).toBe(false);
+});
