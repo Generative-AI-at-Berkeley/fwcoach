@@ -39,13 +39,18 @@ const HARNESS_LABEL: Record<string, string> = {
 
 const share = (part: number, whole: number) =>
   whole === 0 ? NOT_MEASURED : percent.format(part / whole);
-const cost = (value: number | null) => (value === null ? NOT_PRICED : usd.format(value));
 const cents = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+// Under $100 a cost reads to the cent, and a priced cost under a cent never reads "$0".
+const cost = (value: number | null) => {
+  if (value === null) return NOT_PRICED;
+  if (value > 0 && value < 0.005) return '<$0.01';
+  return value !== 0 && Math.abs(value) < 100 ? cents.format(value) : usd.format(value);
+};
 const centsOf = (decimal: string) =>
   Number(decimal) > 0 && Number(decimal) < 0.005 ? '<$0.01' : cents.format(Number(decimal));
 const band = (from: number, to: number) =>
