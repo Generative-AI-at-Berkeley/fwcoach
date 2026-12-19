@@ -10,6 +10,10 @@ on:
       duration:
         description: Seconds per run
         default: '60'
+      profile:
+        description: Write a CPU profile of ingest-mock and a top snapshot to the artifact
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/bench.yml
@@ -61,8 +65,14 @@ jobs:
       - name: start ingest-mock with the rate limit out of the way
         run: |
           mkdir -p bench-results
+          cd services/ingest-mock
+          PROF=${{ inputs.profile && '--cpu-prof --cpu-prof-dir=../../bench-results' || '' }}
+          # Plain node, not the dev script's watch mode, so SIGINT reaches the
+          # process that writes the profile.
           INGEST_RATE_PER_MINUTE=1000000 INGEST_RATE_BURST=1000000 \
-            nohup pnpm --filter @fwcoach/ingest-mock dev > bench-results/ingest-mock.log 2>&1 &
+            nohup node $PROF --conditions=@fwcoach/source --import tsx src/main.ts \
+            > ../../bench-results/ingest-mock.log 2>&1 &
+          echo $! > ../../bench-results/ingest-mock.pid
           for _ in $(seq 60); do
             curl -sf http://localhost:4318/readyz > /dev/null && exit 0
             sleep 1
@@ -73,9 +83,17 @@ jobs:
         run: |
           set -o pipefail
           status=0
+          # Who has the CPU halfway through the closed-loop run.
+          (sleep $((BENCH_DURATION_SECONDS / 2 + 5)); top -b -n 1 -w 200 | head -25) > bench-results/top.txt &
           pnpm --filter @fwcoach/ingest-mock bench | tee bench-results/closed-loop.txt || status=1
           BENCH_RATE=20 pnpm --filter @fwcoach/ingest-mock bench | tee bench-results/rate-20.txt || status=1
           exit "$status"
+      - name: stop ingest-mock, which writes the profile when asked for one
+        if: always()
+        run: |
+          pid=$(cat bench-results/ingest-mock.pid)
+          kill -INT "$pid" || true
+          for _ in $(seq 20); do kill -0 "$pid" 2> /dev/null || exit 0; sleep 1; done
       - name: results table
         if: always()
         run: |
