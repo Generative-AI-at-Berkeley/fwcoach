@@ -81,6 +81,10 @@ const events: SeedEvent[] = [
   event(quick, 'q-slow', EventType.SessionEnd, at(3, 300)),
   // No end that day: not known to be empty.
   event(quick, 'q-open', EventType.SessionStart, at(4, 0)),
+  // Short, and its only tool call failed. It still called a tool.
+  event(quick, 'q-failed', EventType.SessionStart, at(5, 0)),
+  event(quick, 'q-failed', EventType.ToolFailed, at(5, 5), tool('Read')),
+  event(quick, 'q-failed', EventType.SessionEnd, at(5, 10)),
 
   // One session past the limit, one exactly at it.
   event(long, 'l-over', EventType.SessionStart, at(1, 0)),
@@ -100,6 +104,19 @@ const events: SeedEvent[] = [
   ...tools(failing, 'f-1', EventType.ToolFailed, 'Shell', 1, 205, 3),
   event(failing, 'f-2', EventType.SessionStart, at(2, 0)),
   ...tools(failing, 'f-2', EventType.ToolFailed, 'Grep', 2, 1, FAILURE_STREAK * 2),
+  // The user cut a Bash call short five times. Interrupts are not failures,
+  // and one in the middle of a run breaks it up.
+  event(failing, 'f-3', EventType.SessionStart, at(3, 0)),
+  ...Array.from({ length: FAILURE_STREAK }, (_, i) =>
+    event(failing, 'f-3', EventType.ToolFailed, at(3, 1 + i), {
+      data: { tool: { name: 'Bash', is_interrupt: true } },
+    }),
+  ),
+  ...tools(failing, 'f-3', EventType.ToolFailed, 'Bash', 3, 10, FAILURE_STREAK - 1),
+  event(failing, 'f-3', EventType.ToolFailed, at(3, 20), {
+    data: { tool: { name: 'Bash', is_interrupt: true } },
+  }),
+  ...tools(failing, 'f-3', EventType.ToolFailed, 'Bash', 3, 21, 1),
 
   // A subagent run whose parent session was not found.
   event(orphaned, 'o-child', EventType.PostToolUse, at(1, 0), {
