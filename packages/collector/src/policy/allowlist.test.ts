@@ -488,6 +488,31 @@ describe('applyPolicy tool names and MCP (ADR 0015)', () => {
     },
   );
 
+  it.each([Harness.Kiro, Harness.Cursor])(
+    'sends a single-underscore MCP name as mcp:custom when two cataloged servers could split it (%s)',
+    (harness) => {
+      const known: KnownCatalog = { mcpServers: new Set(['github', 'github_private']) };
+      const out = sent(toolEvent(harness, 'mcp_github_private_query'), 'L1', known);
+      expect(out.data).toEqual({ tool: { name: 'mcp:custom' } });
+    },
+  );
+
+  it('sends a single-underscore MCP name when only one cataloged server prefixes it', () => {
+    const known: KnownCatalog = { mcpServers: new Set(['github', 'jira']) };
+    expect(sent(toolEvent(Harness.Kiro, 'mcp_github_create_issue'), 'L1', known).data).toEqual({
+      tool: { name: 'mcp_github_create_issue' },
+    });
+  });
+
+  it('keeps the double-underscore MCP form when overlapping servers are cataloged', () => {
+    const known: KnownCatalog = { mcpServers: new Set(['github', 'github_private']) };
+    for (const name of ['mcp__github__private_query', 'mcp__github_private__query']) {
+      expect(sent(toolEvent(Harness.ClaudeCode, name), 'L1', known).data).toEqual({
+        tool: { name },
+      });
+    }
+  });
+
   it('allows one exact MCP tool via known.tools without opening the whole server', () => {
     const known: KnownCatalog = { tools: new Set(['mcp__private_srv__safe_tool']) };
     expect(

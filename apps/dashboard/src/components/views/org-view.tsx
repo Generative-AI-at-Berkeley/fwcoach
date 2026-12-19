@@ -9,7 +9,7 @@ import { Section } from '@/components/common/section';
 import { TableFrame } from '@/components/common/table-frame';
 import { EmptyState, QueryView } from '@/components/common/states';
 import { Figure, Summary } from '@/components/common/summary';
-import { Secondary, Value } from '@/components/common/value';
+import { CostValue, Secondary, Value } from '@/components/common/value';
 import { Page } from '@/components/layout/page';
 import { harnessLabel, priceClassLabel, priceUnitLabel, quantityUnitLabel } from '@/config/labels';
 import { useRange } from '@/hooks/use-range';
@@ -256,13 +256,7 @@ export function OrgView({ orgUnitId }: { orgUnitId: string }) {
                     {
                       id: 'cost',
                       header: 'Estimated cost',
-                      cell: ({ row }) => (
-                        <Value
-                          value={row.original.cost.costUsd}
-                          format={formatUsd}
-                          missing="priced"
-                        />
-                      ),
+                      cell: ({ row }) => <CostValue cost={row.original.cost} />,
                     },
                   ]}
                 />
