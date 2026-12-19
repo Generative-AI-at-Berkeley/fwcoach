@@ -1,0 +1,105 @@
+name: ingest bench
+
+# BE-1 AC8 (#142): 500-event batches at 20 devices, p95 under 200 ms. Runs on
+# a fresh runner because a shared laptop is too noisy to judge it. Not part of
+# ci-ok. The pull_request trigger fires only when this file changes, so a
+# change to the bench itself is measured before it merges.
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: Seconds per run
+        default: '60'
+  pull_request:
+    paths:
+      - .github/workflows/bench.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: postgres://fwcoach:fwcoach@localhost:5432/fwcoach?sslmode=disable
+  APP_DATABASE_URL: postgres://fwcoach_api:fwcoach_api@localhost:5432/fwcoach?sslmode=disable
+  BENCH_DURATION_SECONDS: ${{ inputs.duration || '60' }}
+
+jobs:
+  bench:
+    name: ingest bench (Postgres ${{ matrix.postgres }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # 18 is what compose and CI run. 16 is the issue's laptop Postgres.
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_USER: fwcoach
+          POSTGRES_PASSWORD: fwcoach
+          POSTGRES_DB: fwcoach
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U fwcoach -d fwcoach"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: create the service user, as db/init does in compose
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/init/01-service-user.sql
+      - run: pnpm exec dbmate --wait --no-dump-schema up
+      - name: start ingest-mock with the rate limit out of the way
+        run: |
+          mkdir -p bench-results
+          INGEST_RATE_PER_MINUTE=1000000 INGEST_RATE_BURST=1000000 \
+            nohup pnpm --filter @fwcoach/ingest-mock dev > bench-results/ingest-mock.log 2>&1 &
+          for _ in $(seq 60); do
+            curl -sf http://localhost:4318/readyz > /dev/null && exit 0
+            sleep 1
+          done
+          echo "ingest-mock did not become ready. See bench-results/ingest-mock.log."
+          exit 1
+      - name: bench, 20 devices, closed loop and 20 batches/s
+        run: |
+          set -o pipefail
+          status=0
+          pnpm --filter @fwcoach/ingest-mock bench | tee bench-results/closed-loop.txt || status=1
+          BENCH_RATE=20 pnpm --filter @fwcoach/ingest-mock bench | tee bench-results/rate-20.txt || status=1
+          exit "$status"
+      - name: results table
+        if: always()
+        run: |
+          {
+            echo "### Ingest bench, Postgres ${{ matrix.postgres }}"
+            echo
+            echo "Runner: $(nproc) vCPU, $(awk '/MemTotal/ {printf "%.1f GiB", $2/1048576}' /proc/meminfo), $(lscpu | sed -n 's/^Model name: *//p'). Postgres, ingest-mock and the load generator share it."
+            echo
+            echo "| Devices | Mode | Batches/s | p50 | p95 | p99 | max | non-2xx | Result |"
+            echo "|---|---|---|---|---|---|---|---|---|"
+            for f in closed-loop rate-20; do
+              file="bench-results/$f.txt"
+              [ -f "$file" ] || continue
+              mode=$([ "$f" = closed-loop ] && echo 'closed loop' || echo '20 batches/s')
+              rate=$(sed -n '/events)/s/.*s, \([0-9.]*\) batches\/s$/\1/p' "$file")
+              read -r p50 p95 p99 max < <(sed -n 's/^ *p50 \([0-9.]*\) ms, p95 \([0-9.]*\) ms, p99 \([0-9.]*\) ms, max \([0-9.]*\) ms/\1 \2 \3 \4/p' "$file")
+              non2xx=$(sed -n 's/^ *non-2xx \([0-9]*\),.*/\1/p' "$file")
+              result=$(grep -q 'Within budget' "$file" && echo pass || echo fail)
+              echo "| 20 | $mode | $rate | $p50 ms | $p95 ms | $p99 ms | $max ms | $non2xx | $result |"
+            done
+          } | tee bench-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench-results-pg${{ matrix.postgres }}
+          path: bench-results/
+          if-no-files-found: warn
