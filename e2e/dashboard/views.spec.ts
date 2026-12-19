@@ -494,7 +494,7 @@ test('the skill status list names the tool, since a skill is listed once per too
   await expect(item).toContainText(new RegExp(Object.values(HARNESS_LABEL).join('|')));
 });
 
-for (const path of ['/org', '/skills']) {
+for (const path of ['/org', '/skills', '/practice']) {
   test(`no table text on ${path} is cut off`, async ({ page }) => {
     await page.goto(path);
     await page.waitForLoadState('networkidle');

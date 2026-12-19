@@ -250,7 +250,12 @@ function RulesTable({
               cell: ({ row }) => {
                 const where = row.original.departments.filter((d) => d.engineers > 0);
                 if (where.length === 0) return <span className={styles.secondary}>None</span>;
-                return where.map((d) => `${d.name} ${formatCount(d.engineers)}`).join(', ');
+                // Wraps rather than truncating: every department is part of the answer.
+                return (
+                  <span className={styles.wrapped}>
+                    {where.map((d) => `${d.name} ${formatCount(d.engineers)}`).join(', ')}
+                  </span>
+                );
               },
             },
           ]}
