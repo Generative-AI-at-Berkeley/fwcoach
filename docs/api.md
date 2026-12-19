@@ -1,8 +1,7 @@
 # Query API
 
 `services/api`. Read-only paths for dashboards, from spec 7.5. Ingestion is
-not here (ADR 0002). Routes are registered in `src/routes/v1.ts` and return
-501 until their ticket lands.
+not here (ADR 0002). Routes are registered in `src/routes/v1.ts`.
 
 The OpenAPI 3.1 document is [openapi.json](openapi.json). It is generated from
 the Zod schemas in `packages/contracts/src/api` by `pnpm gen:openapi`, and CI
@@ -84,8 +83,9 @@ Data reads go through `withCaller` in `src/db.ts`.
 - Dates are UTC days as `YYYY-MM-DD`. Ranges are `from` inclusive, `to` exclusive.
 - Every cost comes with its coverage: `{ "costUsd": 1234.5, "costCoverage": 0.82 }`.
   `costUsd` is `null` when nothing could be priced.
-- Any route that returns a cost accepts `?explain=true`, which adds the
-  `price_book` rows used and the usage each one priced. Line items sum to the total.
+- The org overview and the leader rollup accept `?explain=true`, which adds the
+  `price_book` rows used and the usage each one priced. The org trend and
+  `/v1/me/data` do not, and ignore it. Line items sum to the total.
   Each cost then carries `explain`, a list of `api.CostLine` sorted by price
   id: the price row, the `quantity` it priced and the `costUsd` that came to.
   Both are exact decimal strings, and the lines' `costUsd` add up exactly to
@@ -188,7 +188,8 @@ Managers see their reports as of each day, admins everyone. Rules come from
 - The daily rollup evaluates the rules (`services/api/src/jobs/practice-rollup.ts`)
   and records the day in `app.practice_evaluated_day`. Only those days count.
   `dataThrough` is the last of them, and with none in the range `dataThrough`
-  is null and `rules` is empty, never a list of zeros.
+  is null, `rules` is empty, and `totals.activeEngineers`,
+  `engineersWithFindings` and `engineersWithCritical` are null, never zeros.
 - Findings are read under the same access rule as the other rollups.
 
 ### Skill adoption
@@ -270,10 +271,14 @@ gets 404.
 - `suggestedSkills` are skills that people in the engineer's department used
   in the range and the engineer does not have installed on the
   `skillsInstalled` day. `departmentActiveShare` is the share of the
-  department's current people who used the skill, the whole department, not
-  only the caller's subtree. It comes from `app.department_skill_share`, which
-  returns shares only. A department under 5 people gets none, and a skill
-  under 3 users is left out. Ordered by share, then name.
+  department's people who used the skill, the whole department, not only the
+  caller's subtree. The department is the engineer's current one, and it
+  includes people who left during the range. It comes from
+  `app.department_skill_share`, which returns shares only. A department under
+  5 people gets none, and a skill under 3 users is left out. A caller who can
+  see all but 1 to 4 people in the department gets none either, since they
+  could subtract what they see and learn what the rest used. Ordered by share,
+  then name.
 - Every 200 writes exactly one `access_log` row in the same transaction as
   the read, viewing yourself included. A 400, 403 or 404 writes none.
 

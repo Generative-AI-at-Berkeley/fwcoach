@@ -49,17 +49,19 @@ export type PracticeRule = z.infer<typeof PracticeRule>;
 
 /**
  * Distinct engineers across all rules. Per-rule counts cannot be summed (one
- * engineer can trip several rules), so the API counts these itself.
+ * engineer can trip several rules), so the API counts these itself. The three
+ * counts that depend on evaluated days are null when `dataThrough` is null:
+ * nothing was checked, which is not the same as zero findings.
  */
 export const PracticeTotals = z.strictObject({
   /** Engineers the caller may see (their subtree, or everyone for an admin). */
   engineersInScope: z.number().int().nonnegative(),
   /** Had at least one session in the range. Findings can only come from them. */
-  activeEngineers: z.number().int().nonnegative(),
+  activeEngineers: z.number().int().nonnegative().nullable(),
   /** Had at least one finding of any rule in the range. */
-  engineersWithFindings: z.number().int().nonnegative(),
+  engineersWithFindings: z.number().int().nonnegative().nullable(),
   /** Had at least one finding of a critical rule in the range. */
-  engineersWithCritical: z.number().int().nonnegative(),
+  engineersWithCritical: z.number().int().nonnegative().nullable(),
   /** Distinct engineers with any finding, per day. */
   trend: z.array(
     z.strictObject({ day: Day, engineersWithFindings: z.number().int().nonnegative() }),

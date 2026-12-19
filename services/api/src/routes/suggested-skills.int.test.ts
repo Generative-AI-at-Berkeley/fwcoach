@@ -20,6 +20,10 @@ import { createPool } from '../db.js';
  * sug-x, who reports to sug-o in another department. sug-m may not read
  * sug-x's rows, but sug-x counts in the share. sug-gone left before the range.
  * sug-tiny has 3 people, under the 5-person floor.
+ *
+ * sug-m sees every current member of sug-dept but sug-x, so a share would let
+ * sug-m subtract what they can see and learn what sug-x used. sug-e1 sees only
+ * themselves, which leaves 6 people unseen.
  */
 const ownerUrl = process.env['DATABASE_URL'];
 const appUrl = process.env['APP_DATABASE_URL'];
@@ -161,25 +165,32 @@ describe.runIf(ownerUrl && appUrl)('suggested skills', () => {
   });
 
   it("returns the department's share per skill, most used first, minus installed skills", async () => {
-    const { detail } = await suggested('sug-e1', as('sug-m'));
+    const { detail } = await suggested('sug-e1', as('sug-e1'));
     expect(detail.suggestedSkills).toEqual([
       { skillId: 'sug-wide', name: 'Skill sug-wide', departmentActiveShare: 5 / 7 },
       { skillId: 'sug-popular', name: 'Skill sug-popular', departmentActiveShare: 3 / 7 },
     ]);
   });
 
-  it('gives every allowed viewer the same department figure', async () => {
-    const byManager = (await suggested('sug-e1', as('sug-m'))).detail.suggestedSkills;
-    expect((await suggested('sug-e1', as('sug-e1'))).detail.suggestedSkills).toEqual(byManager);
+  it('gives the engineer and an admin the same department figure', async () => {
+    const bySelf = (await suggested('sug-e1', as('sug-e1'))).detail.suggestedSkills;
+    expect(bySelf).not.toEqual([]);
     expect(
       (await suggested('sug-e1', as('sug-admin', 'platform_admin'))).detail.suggestedSkills,
-    ).toEqual(byManager);
+    ).toEqual(bySelf);
+  });
+
+  it('returns nothing to a caller who cannot see under 5 people in the department', async () => {
+    // sug-m sees sug-e2 and sug-e3 use sug-popular. With its 3/7 share, sug-m
+    // would know sug-x used it too.
+    expect((await suggested('sug-e1', as('sug-m'))).detail.suggestedSkills).toEqual([]);
+    expect((await share('sug-m', 'sug-e1')).rows).toEqual([]);
   });
 
   it('suppresses departments under 5 people and skills under 3 users', async () => {
     expect((await suggested('sug-t1', as('sug-t1'))).detail.suggestedSkills).toEqual([]);
     // sug-rare has two current users. The one who left does not count.
-    const ids = (await suggested('sug-e1', as('sug-m'))).detail.suggestedSkills.map(
+    const ids = (await suggested('sug-e1', as('sug-e1'))).detail.suggestedSkills.map(
       (s) => s.skillId,
     );
     expect(ids).not.toContain('sug-rare');
