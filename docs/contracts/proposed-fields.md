@@ -254,6 +254,10 @@ that sums tokens must treat this event as "not measured", never as zero.
 2. Can `credits` move out of `ext` into `data` once accepted, or should it stay
    a top-level block next to `model`?
 3. Will the pipeline reject `source.ide: "kiro"` today, or store it?
+4. Does the pipeline accept a `token_usage` event without
+   `data.generation.loop_count`? We leave it out when the harness does not
+   record how many model requests a turn made (a Cursor bubble whose session
+   record is gone, a Kiro turn with no request IDs), instead of sending `0`.
 
 ## Additions from AG-2 and AG-3
 

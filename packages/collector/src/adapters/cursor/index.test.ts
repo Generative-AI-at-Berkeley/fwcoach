@@ -176,6 +176,18 @@ describe('CursorAdapter.collect', () => {
     });
   });
 
+  it('keeps the tool IDs the IDE records at L1', async () => {
+    writeSession();
+    const { observations } = await collect();
+    const names = observations.flatMap((observation) => {
+      const result = applyPolicy(normalize(observation, ctx), ContentLevel.L1);
+      if (result.action !== 'send') throw new Error(`dropped: ${result.reason}`);
+      const tool = (result.event.data as { tool?: { name?: string } }).tool;
+      return tool?.name === undefined ? [] : [tool.name];
+    });
+    expect(names).toEqual(['edit_file_v2', 'run_terminal_command_v2', 'read_file_v2']);
+  });
+
   it('gives the same event IDs when the same rows are read again', async () => {
     writeSession();
     const ids = async () =>
@@ -270,6 +282,10 @@ describe('CursorAdapter subagents', () => {
     expect(observations[2]).toMatchObject({
       session: { sessionId: SESSION, conversationId: CHILD },
       subagent: { parentSessionId: SESSION, subagentId: CHILD },
+    });
+    const invoked = applyPolicy(normalize(observations[1]!, ctx), ContentLevel.L1);
+    expect(invoked.action === 'send' && invoked.event.data).toMatchObject({
+      tool: { name: 'task_v2' },
     });
     for (const observation of observations) {
       expect(JSON.stringify(normalize(observation, ctx))).not.toContain(CANARY);
