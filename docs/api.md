@@ -270,10 +270,14 @@ gets 404.
 - `suggestedSkills` are skills that people in the engineer's department used
   in the range and the engineer does not have installed on the
   `skillsInstalled` day. `departmentActiveShare` is the share of the
-  department's current people who used the skill, the whole department, not
-  only the caller's subtree. It comes from `app.department_skill_share`, which
-  returns shares only. A department under 5 people gets none, and a skill
-  under 3 users is left out. Ordered by share, then name.
+  department's people who used the skill, the whole department, not only the
+  caller's subtree. The department is the engineer's current one, and it
+  includes people who left during the range. It comes from
+  `app.department_skill_share`, which returns shares only. A department under
+  5 people gets none, and a skill under 3 users is left out. A caller who can
+  see all but 1 to 4 people in the department gets none either, since they
+  could subtract what they see and learn what the rest used. Ordered by share,
+  then name.
 - Every 200 writes exactly one `access_log` row in the same transaction as
   the read, viewing yourself included. A 400, 403 or 404 writes none.
 
