@@ -3,7 +3,7 @@
 import { type KeyboardEvent, type PointerEvent, useId, useState } from 'react';
 
 import { useWidth } from '@/hooks/use-width';
-import { formatCount, formatDay } from '@/lib/format';
+import { formatCompact, formatCount, formatDay, formatPercent, formatUsd } from '@/lib/format';
 
 import styles from './charts.module.css';
 
@@ -84,10 +84,38 @@ export interface TrendSeries {
   kind: 'primary' | 'compare';
 }
 
-function niceMax(value: number): number {
+/**
+ * What a trend's values measure. It decides how the point label, the axis and
+ * the tooltip read, so a count never shows "13.0" and a share never shows 0.4.
+ */
+export const ChartValue = {
+  Count: 'count',
+  Tokens: 'tokens',
+  Cost: 'cost',
+  Percent: 'percent',
+} as const;
+export type ChartValue = (typeof ChartValue)[keyof typeof ChartValue];
+
+const FORMAT: Record<ChartValue, (value: number) => string> = {
+  [ChartValue.Count]: formatCount,
+  [ChartValue.Tokens]: formatCompact,
+  [ChartValue.Cost]: formatUsd,
+  [ChartValue.Percent]: formatPercent,
+};
+
+/**
+ * Top of the y axis. The middle tick is half of it, so for whole-number series
+ * the top is even and the middle tick is a whole number too. A share tops at 100%.
+ */
+export function niceMax(value: number, kind: ChartValue): number {
+  if (kind === ChartValue.Percent) return 1;
   if (value <= 4) return 4;
+  const whole = kind === ChartValue.Count || kind === ChartValue.Tokens;
   const step = 10 ** Math.floor(Math.log10(value));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * step >= value) return m * step;
+  for (const m of [1, 2, 2.5, 5, 10]) {
+    const top = m * step;
+    if (top >= value && (!whole || top % 2 === 0)) return top;
+  }
   return value;
 }
 
@@ -100,24 +128,25 @@ export function TrendChart({
   days,
   series,
   unit,
-  format = formatCount,
+  value,
   height = 200,
 }: {
   days: readonly string[];
   series: readonly TrendSeries[];
   /** Plural noun for the tooltip, like "engineers". */
   unit: string;
-  /** How a value reads in the tooltip and axis. */
-  format?: (value: number) => string;
+  /** What the values measure. The point label, axis and tooltip format follow it. */
+  value: ChartValue;
   height?: number;
 }) {
+  const format = FORMAT[value];
   const [ref, width] = useWidth<HTMLDivElement>(640);
   const [hover, setHover] = useState<number | null>(null);
   const titleId = useId();
   const primary = series.find((s) => s.kind === 'primary');
   if (!primary || days.length < 2) return null;
 
-  const max = niceMax(Math.max(1, ...series.flatMap((s) => s.values)));
+  const max = niceMax(Math.max(1, ...series.flatMap((s) => s.values)), value);
   const left = 28;
   const right = 12;
   const top = 20;
@@ -156,6 +185,7 @@ export function TrendChart({
     <div
       ref={ref}
       className={styles.trend}
+      data-value={value}
       tabIndex={0}
       role="group"
       aria-labelledby={titleId}
@@ -187,7 +217,7 @@ export function TrendChart({
               textAnchor="end"
               dominantBaseline="middle"
             >
-              {formatCount(tick)}
+              {format(tick)}
             </text>
           </g>
         ))}

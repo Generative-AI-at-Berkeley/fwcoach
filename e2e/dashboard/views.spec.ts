@@ -39,13 +39,18 @@ const HARNESS_LABEL: Record<string, string> = {
 
 const share = (part: number, whole: number) =>
   whole === 0 ? NOT_MEASURED : percent.format(part / whole);
-const cost = (value: number | null) => (value === null ? NOT_PRICED : usd.format(value));
 const cents = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+// Under $100 a cost reads to the cent, and a priced cost under a cent never reads "$0".
+const cost = (value: number | null) => {
+  if (value === null) return NOT_PRICED;
+  if (value > 0 && value < 0.005) return '<$0.01';
+  return value !== 0 && Math.abs(value) < 100 ? cents.format(value) : usd.format(value);
+};
 const centsOf = (decimal: string) =>
   Number(decimal) > 0 && Number(decimal) < 0.005 ? '<$0.01' : cents.format(Number(decimal));
 const band = (from: number, to: number) =>
@@ -527,6 +532,54 @@ for (const path of ['/org', '/skills', '/practice']) {
   });
 }
 
+/** How many lines each element's text takes, from the line boxes of its text. */
+function linesOf(elements: Locator): Promise<number[]> {
+  return elements.evaluateAll((els) =>
+    els.map((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    }),
+  );
+}
+
+for (const path of ['/practice', '/leaders', '/me']) {
+  test(`no item in a table cell list on ${path} breaks across lines`, async ({ page }) => {
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    // A list of departments or tools may wrap between items, never inside one.
+    const items = page.locator('td li');
+    const lines = await linesOf(items);
+    const texts = await items.allTextContents();
+    expect(texts.filter((_, i) => (lines[i] ?? 0) > 1)).toEqual([]);
+  });
+}
+
+// Every trend chart today plots a count, a 7-day average of one included.
+for (const path of ['/org', '/skills', '/practice']) {
+  test(`count charts on ${path} read as whole numbers`, async ({ page }) => {
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    const charts = page.locator('[data-value="count"]');
+    await expect(charts.first()).toBeVisible();
+    const labels: string[] = [];
+    for (const chart of await charts.all()) {
+      const svg = chart.locator('svg').first();
+      // The resting point label and the y axis.
+      labels.push(...(await svg.locator('text').allTextContents()));
+      // The tooltip, at both ends and the middle.
+      const box = await svg.boundingBox();
+      if (!box) throw new Error(`A count chart on ${path} has no box.`);
+      for (const at of [0.1, 0.5, 0.98]) {
+        await svg.hover({ position: { x: box.width * at, y: box.height / 2 } });
+        labels.push(...(await chart.getByRole('status').allTextContents()));
+      }
+    }
+    expect(labels.length).toBeGreaterThan(0);
+    expect(labels.filter((label) => /\d\.\d/.test(label))).toEqual([]);
+  });
+}
+
 test('the breadcrumb shows each name whole', async ({ page }) => {
   test.skip(ON_STACK, 'e-111 is in the mock org only.');
   // Three names of a usual length do not fit one phone line, and each fits Dew's 200px crumb.
@@ -565,9 +618,11 @@ test('practice health lists every department in full', async ({ page }) => {
     }
   });
   await page.goto('/practice');
-  const cell = row(page, 'Empty sessions').getByText(names.map((n) => `${n} 2`).join(', '));
-  await expect(cell).toBeVisible();
-  const cut = await cell.evaluate((el) => {
+  const items = row(page, 'Empty sessions').locator('td li');
+  await expect(items).toHaveText(names.map((n) => `${n} 2`));
+  expect(await linesOf(items)).toEqual(names.map(() => 1));
+  const list = items.first().locator('xpath=..');
+  const cut = await list.evaluate((el) => {
     // The cell's own box, and any box around it that clips.
     for (let e: Element | null = el; e && e.tagName !== 'TD'; e = e.parentElement) {
       if (e.scrollWidth > e.clientWidth + 1) return true;

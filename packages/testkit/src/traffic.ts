@@ -108,13 +108,39 @@ export const PracticeSession = {
 } as const;
 export type PracticeSession = (typeof PracticeSession)[keyof typeof PracticeSession];
 
-function practiceSessions(personIndex: number): PracticeSession[] {
-  return [
-    ...(personIndex % 6 === 1 ? [PracticeSession.Empty] : []),
-    ...(personIndex % 6 === 4 ? [PracticeSession.FailureStreak] : []),
-    ...(personIndex % 10 === 7 ? [PracticeSession.Long] : []),
-    ...(personIndex % 8 === 5 ? [PracticeSession.Orphan] : []),
-  ];
+/** People prone to each practice session. Most of a rule's findings come from them. */
+const HABIT: Record<PracticeSession, (personIndex: number) => boolean> = {
+  [PracticeSession.Empty]: (i) => i % 6 === 1,
+  [PracticeSession.FailureStreak]: (i) => i % 6 === 4,
+  [PracticeSession.Long]: (i) => i % 10 === 7,
+  [PracticeSession.Orphan]: (i) => i % 8 === 5,
+};
+/** How often a prone person has the session on a given day, and how often anyone else does. */
+const HABIT_RATE = 0.6;
+const STRAY_RATE = 0.03;
+
+/** A uniform draw in [0, 1) from stable facts. It leaves the day's random() stream alone. */
+function draw(...parts: readonly (string | number)[]): number {
+  return Number.parseInt(eventId('synthetic-practice-draw', ...parts).slice(0, 8), 16) / 2 ** 32;
+}
+
+/**
+ * Each person's practice sessions for the day, in PracticeSession order.
+ * Who has one varies by day, so the practice trends move like real data
+ * instead of the same people tripping the same rules every day. One prone
+ * person, picked by the day, always has it, so every rule finds something.
+ */
+function practiceSessions(employees: readonly string[], day: string): PracticeSession[][] {
+  const plan = employees.map((): PracticeSession[] => []);
+  for (const kind of Object.values(PracticeSession)) {
+    const prone = employees.flatMap((_, i) => (HABIT[kind](i) ? [i] : []));
+    const anchor = prone[Math.floor(draw(day, kind) * prone.length)];
+    employees.forEach((employeeId, i) => {
+      const rate = HABIT[kind](i) ? HABIT_RATE : STRAY_RATE;
+      if (i === anchor || draw(employeeId, day, kind) < rate) plan[i]?.push(kind);
+    });
+  }
+  return plan;
 }
 
 /** Event templates for each practice session, between its sessionStart and sessionEnd. */
@@ -155,6 +181,7 @@ export function generateDay(
   const midnight = Date.parse(`${day}T00:00:00Z`);
   // A person who moved in a reorg has two records but one laptop.
   const employees = [...new Set(people.map((p) => p.employeeId))].sort();
+  const practice = practiceSessions(employees, day);
 
   const devices = employees.map((employeeId, personIndex): DeviceTraffic => {
     const token = `synthetic-token-${employeeId}`;
@@ -261,7 +288,7 @@ export function generateDay(
     }
     // After the regular sessions, evenly spaced and without random(), so the
     // rest of the day stays as it was.
-    practiceSessions(personIndex).forEach((kind, k) => {
+    (practice[personIndex] ?? []).forEach((kind, k) => {
       const harness = HARNESSES[personIndex % HARNESSES.length] ?? Harness.ClaudeCode;
       const sessionId = eventId('synthetic-session', employeeId, day, sessions + k);
       const start = midnight + (20 + k) * 3_600_000;

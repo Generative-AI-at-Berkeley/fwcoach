@@ -3,7 +3,8 @@
 import { Table } from '@freshworks/dew-components';
 import { api } from '@fwcoach/contracts';
 
-import { Meter, Sparkline, TrendChart } from '@/components/common/charts';
+import { ChartValue, Meter, Sparkline, TrendChart } from '@/components/common/charts';
+import { ItemList } from '@/components/common/item-list';
 import { usePaged } from '@/components/common/pager';
 import { Section } from '@/components/common/section';
 import { SeverityLabel } from '@/components/common/status';
@@ -122,7 +123,7 @@ function DailyFindings({
           series={series}
           height={276}
           unit="engineers a day"
-          format={(value) => value.toFixed(1)}
+          value={ChartValue.Count}
         />
       ) : (
         <EmptyState title="Not enough days" description="Pick a longer period to see a trend." />
@@ -253,9 +254,7 @@ function RulesTable({
                 if (where.length === 0) return <span className={styles.secondary}>None</span>;
                 // Wraps rather than truncating: every department is part of the answer.
                 return (
-                  <span className={styles.wrapped}>
-                    {where.map((d) => `${d.name} ${formatCount(d.engineers)}`).join(', ')}
-                  </span>
+                  <ItemList items={where.map((d) => `${d.name} ${formatCount(d.engineers)}`)} />
                 );
               },
             },

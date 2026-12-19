@@ -4,7 +4,7 @@ import { Table } from '@freshworks/dew-components';
 import type { api } from '@fwcoach/contracts';
 import { useQuery } from '@tanstack/react-query';
 
-import { Histogram, Meter, TrendChart } from '@/components/common/charts';
+import { ChartValue, Histogram, Meter, TrendChart } from '@/components/common/charts';
 import { Section } from '@/components/common/section';
 import { TableFrame } from '@/components/common/table-frame';
 import { EmptyState, QueryView } from '@/components/common/states';
@@ -133,6 +133,7 @@ function UsageTrend({ orgUnitId }: { orgUnitId: string }) {
               <TrendChart
                 days={days}
                 unit="engineers"
+                value={ChartValue.Count}
                 height={TREND_HEIGHT}
                 series={[
                   {
@@ -150,6 +151,7 @@ function UsageTrend({ orgUnitId }: { orgUnitId: string }) {
               <TrendChart
                 days={days}
                 unit="sessions"
+                value={ChartValue.Count}
                 height={TREND_HEIGHT}
                 series={[
                   { label: 'Sessions', kind: 'primary', values: data.days.map((d) => d.sessions) },

@@ -6,7 +6,7 @@ import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 
-import { Meter, Sparkline, TrendChart } from '@/components/common/charts';
+import { ChartValue, Meter, Sparkline, TrendChart } from '@/components/common/charts';
 import { usePaged } from '@/components/common/pager';
 import { Section } from '@/components/common/section';
 import { StatusLabel } from '@/components/common/status';
@@ -132,7 +132,7 @@ function DailyActive({
           series={series}
           height={276}
           unit="engineers a day"
-          format={(value) => value.toFixed(1)}
+          value={ChartValue.Count}
         />
       ) : (
         <EmptyState title="Not enough days" description="Pick a longer period to see a trend." />

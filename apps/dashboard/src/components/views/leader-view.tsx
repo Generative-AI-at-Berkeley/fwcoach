@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
 import { Meter } from '@/components/common/charts';
+import { ItemList } from '@/components/common/item-list';
 import { PersonName, RowChevron } from '@/components/common/person';
 import { usePaged } from '@/components/common/pager';
 import { Section } from '@/components/common/section';
@@ -161,7 +162,12 @@ function ReportsTable({ rollup }: { rollup: api.LeaderRollup }) {
             {
               id: 'tools',
               header: 'Their tools',
-              cell: ({ row }) => row.original.harnesses.map(harnessLabel).join(', ') || 'None yet',
+              cell: ({ row }) =>
+                row.original.harnesses.length === 0 ? (
+                  'None yet'
+                ) : (
+                  <ItemList items={row.original.harnesses.map(harnessLabel)} />
+                ),
             },
             {
               id: 'unused',
