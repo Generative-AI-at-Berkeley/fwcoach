@@ -102,8 +102,12 @@ export function decodeBatch(request: OtlpLogsRequest): DecodedRecord[] {
   return out;
 }
 
+// Built once. Building it per record was a third of decodeBatch's time at
+// 500 records a batch (BE-1 AC8, #142).
+const Base64 = z.base64();
+
 function decodeRecord(index: number, bytesValue: string): DecodedRecord {
-  if (!z.base64().safeParse(bytesValue).success) {
+  if (!Base64.safeParse(bytesValue).success) {
     return { ok: false, index, error: 'body.bytesValue is not base64' };
   }
   let json: unknown;

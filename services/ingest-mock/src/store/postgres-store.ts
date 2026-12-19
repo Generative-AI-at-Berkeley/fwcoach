@@ -27,12 +27,16 @@ const CLAIM = `
   on conflict (msg_id) do nothing
   returning msg_id`;
 
+// The rows travel as one JSON array, not one array parameter per column.
+// pg escapes every element of a text array in JavaScript, which for 500 JSON
+// payloads cost more than the rest of the insert's client side together
+// (BE-1 AC8, #142). JSON.stringify does the same job natively.
 const INSERT_EVENTS = `
   insert into app.event
     (msg_id, occurred_at, device_id, engineer_id, batch_id, harness, event_type, session_id, payload)
-  select m, o, $1, $9, $2, h, t, s, p
-  from unnest($3::uuid[], $4::timestamptz[], $5::text[], $6::text[], $7::text[], $8::jsonb[])
-    as rows (m, o, h, t, s, p)`;
+  select m, o, $1, $4, $2, h, t, s, p
+  from json_to_recordset($3::json)
+    as rows (m uuid, o timestamptz, h text, t text, s text, p jsonb)`;
 
 // received_at defaults to now() in both tables, which is fixed for the
 // transaction, so every rejection lands in its batch's month partition and
@@ -117,12 +121,16 @@ export class PostgresEventStore implements EventStore {
           await client.query(INSERT_EVENTS, [
             deviceId,
             batchId,
-            rows.map((m) => m.msg_id),
-            rows.map((m) => m.payload.occurred_at),
-            rows.map((m) => m.payload.source.ide),
-            rows.map((m) => m.payload.event_type),
-            rows.map((m) => m.payload.session.session_id),
-            rows.map((m) => JSON.stringify(m.payload)),
+            JSON.stringify(
+              rows.map((m) => ({
+                m: m.msg_id,
+                o: m.payload.occurred_at,
+                h: m.payload.source.ide,
+                t: m.payload.event_type,
+                s: m.payload.session.session_id,
+                p: m.payload,
+              })),
+            ),
             upload.engineerId ?? null,
           ]);
         }
