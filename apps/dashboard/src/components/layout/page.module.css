@@ -70,4 +70,15 @@
   .body {
     padding-inline: var(--spacing-200);
   }
+
+  /* Dew's crumbs shrink to fit one line, which cut names short on a phone.
+     Wrapping keeps each name whole. */
+  .titleBlock :global(nav ol) {
+    flex-wrap: wrap;
+  }
+
+  .titleBlock :global(nav li) {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
 }

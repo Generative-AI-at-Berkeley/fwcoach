@@ -20,7 +20,7 @@ export function SessionNote() {
       className={styles.identity}
       title="Development identity from DASHBOARD_DEV_ENGINEER. Replaced by sign-in later."
     >
-      <Tag variant="gray">{`Signed in as ${session.data.engineerId}`}</Tag>
+      <Tag variant="gray">{`Signed in as ${session.data.displayName ?? session.data.engineerId}`}</Tag>
     </span>
   );
 }

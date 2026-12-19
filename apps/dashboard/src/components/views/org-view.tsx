@@ -77,6 +77,8 @@ function CostBreakdown({ cost }: { cost: api.Cost }) {
             {
               id: 'rate',
               header: 'Rate',
+              // Room for "$0.5 per 1M tokens" when the table is at its 720px minimum.
+              size: 180,
               cell: ({ row }) =>
                 `${formatUnitPrice(row.original.price.unitPriceUsd)} ${priceUnitLabel(row.original.price.unit)}`,
             },
