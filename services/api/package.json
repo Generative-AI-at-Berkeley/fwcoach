@@ -15,7 +15,7 @@
     "@fastify/helmet": "13.2.1",
     "@fastify/rate-limit": "11.3.0",
     "@fwcoach/contracts": "workspace:*",
-    "fastify": "5.12.9",
+    "fastify": "5.12.10",
     "jose": "6.3.1",
     "pg": "8.23.1",
     "prom-client": "15.1.3",

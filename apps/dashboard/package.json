@@ -15,15 +15,15 @@
     "@freshworks/dew-components": "1.0.1",
     "@freshworks/dew-styles": "1.0.0",
     "@fwcoach/contracts": "workspace:*",
-    "@tanstack/react-query": "5.108.7",
-    "next": "16.5.1",
+    "@tanstack/react-query": "5.108.8",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "0.0.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0"
   }
 }
