@@ -10,8 +10,9 @@ import {
   CANARY,
   CursorStateFixture,
   fakeId,
+  fillSynthetic,
   writeWorkspace,
-} from '../../../test/cursor-state-db.js';
+} from '../../../scripts/cursor-state-db.js';
 import { normalize } from '../../normalize/normalizer.js';
 import { applyPolicy, ContentLevel } from '../../policy/content-level.js';
 import type { CollectResult, Cursor, Observation } from '../types.js';
@@ -525,6 +526,41 @@ describe('CursorAdapter incremental reads', () => {
       true,
     );
   }, 30_000);
+
+  // The benchmark database (scripts/bench-cursor.ts) is built by fillSynthetic.
+  // This checks a small one parses whole, so the timings measure real work.
+  it.each([13, 16])(
+    'reads every session of a generated database with composer version %i',
+    async (composerVersion) => {
+      fixture.close();
+      rmSync(userDir, { recursive: true, force: true });
+      const filled = fillSynthetic(userDir, {
+        targetBytes: 200_000,
+        composerVersion,
+        bubblesPerSession: 20,
+        paddingPerBubble: 512,
+      });
+      fixture = new CursorStateFixture(userDir);
+      const seen: Observation[] = [];
+      let cursor: Cursor | undefined;
+      for (let passes = 0; passes < 1_000; passes += 1) {
+        const pass = await collect(cursor, { maxRows: 100, joinWindow: 20 });
+        for (const observation of pass.observations) seen.push(observation);
+        if (JSON.stringify(pass.cursor) === JSON.stringify(cursor)) break;
+        cursor = pass.cursor;
+      }
+      const count = (type: string) => seen.filter((o) => o.type === type).length;
+      expect(filled.sessions).toBeGreaterThan(3);
+      expect(count(EventType.SessionStart)).toBe(filled.sessions);
+      // Bubbles 9 and 19 are edits, and 1, 5, 9, 13 and 17 carry tokens.
+      expect(count(EventType.PostToolUse)).toBe(filled.sessions * 2);
+      expect(count(EventType.TokenUsage)).toBe(filled.sessions * 5);
+      expect(seen.every((o) => o.type !== EventType.PostToolUse || o.edit !== undefined)).toBe(
+        true,
+      );
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
 
   it('stops at an abort and picks up from there', async () => {
     writeSession();
