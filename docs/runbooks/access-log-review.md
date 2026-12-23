@@ -1,7 +1,8 @@
 # Access log review
 
-Every allowed view of one engineer's page writes a row to `app.access_log`
-in the same transaction as the read ([ADR 0010](../decisions/0010-access-checked-twice.md)).
+Every allowed view of one engineer's page, and every aggregate over fewer
+than 5 people, writes a row per person to `app.access_log` in the same
+transaction as the read ([ADR 0010](../decisions/0010-access-checked-twice.md)).
 This runbook is how a platform admin checks who looked at whom.
 
 ## Who can read it
@@ -24,6 +25,8 @@ one. The retention job never drops `access_log`.
   ```
 
 Each entry has the viewer, the subject, the route template and the UTC time.
+An aggregate route template, such as `/v1/leaders/{managerId}/rollup`, means
+the viewer opened a report over fewer than 5 people that included the subject.
 It never has a query string or what the viewer saw.
 
 ## What to look for
@@ -57,5 +60,7 @@ names, times and routes. Do not send them other people's rows.
 
 - `/v1/me/data` does not write the log. It shows callers only themselves.
 - Reading the access log does not write the log.
-- Rollup reports (`/v1/org`, `/v1/leaders`, `/v1/skills/adoption`) return
-  totals and distributions, not one person's page, and do not write the log.
+- Aggregate reports (`/v1/org`, `/v1/leaders`, `/v1/skills/adoption`,
+  `/v1/practice/health`) over 5 or more people do not write the log. Over
+  fewer, they write one row per person with the aggregate's route template
+  ([api.md](../api.md#small-populations-write-the-access-log)).

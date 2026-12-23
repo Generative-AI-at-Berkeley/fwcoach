@@ -2,6 +2,8 @@ import { api, HarnessSchema } from '@fwcoach/contracts';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 
+import type { AccessPolicy } from '../access/policy.js';
+import { AggregateRoute, recordSmallPopulations } from '../access/small-population.js';
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
 import { problem } from '../problem.js';
@@ -118,7 +120,7 @@ function skillRows(installed: Skill[], used: Use[]) {
     .sort((a, b) => a.name.localeCompare(b.name) || a.skillId.localeCompare(b.skillId));
 }
 
-export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool) {
+export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool, policy: AccessPolicy) {
   app.get('/skills/adoption', async (request, reply) => {
     const range = reportRange(request.query);
     if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range.');
@@ -143,16 +145,16 @@ export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool) {
         if (!privileges[0]?.ready)
           return problem(reply, 503, 'Skill adoption access is unavailable.');
         const through = await dataThrough(client, range);
-        const { rows: roster } = await client.query<{ count: number }>(
+        const { rows: roster } = await client.query<{ employee_id: string }>(
           `
-        select count(*)::int as count from app.engineer
+        select employee_id from app.engineer
         where $4 or exists (
           select from (select day from app.rollup_day where day between $2 and $3
             union select $2::date) d where app.reports_to($1, employee_id, d.day)
         )`,
           [principal.engineerId, range.from, through ?? range.from, admin],
         );
-        const engineersInScope = roster[0]?.count ?? 0;
+        const engineersInScope = roster.length;
         if (!admin && engineersInScope === 0) {
           const { rows } = await client.query<{ allowed: boolean }>(
             `
@@ -163,6 +165,9 @@ export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool) {
           );
           if (!rows[0]?.allowed) return problem(reply, 403, 'No authorized reports in this scope.');
         }
+        await recordSmallPopulations(policy, client, principal, AggregateRoute.SkillAdoption, [
+          roster.map((row) => row.employee_id),
+        ]);
         const installed = through
           ? (await client.query<Skill>(installedQuery, [through, principal.engineerId, admin])).rows
           : [];
@@ -191,7 +196,7 @@ export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool) {
           },
         });
       },
-      { snapshot: true },
+      { audited: true },
     );
   });
 }
