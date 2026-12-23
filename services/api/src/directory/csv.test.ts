@@ -67,11 +67,19 @@ describe('parseRoster', () => {
     expect(() => parseRoster(text)).toThrow('Roster line 3: work_email is empty.');
   });
 
-  it.each(['01/02/2026', '2026-13-01', '2026-1-1'])('refuses the date %s', (date) => {
-    expect(() => parseRoster(`${HEADER}\ne1,e1@example.com,One,dept-1,,${date}\n`)).toThrow(
-      /Roster line 2: effective_from must be a date/,
-    );
+  it('counts blank lines and quoted line breaks when it names a line', () => {
+    const text = `${HEADER}\n\ne1,e1@example.com,"One\nTwo",dept-1,,2026-01-01\ne2,,Two,dept-1,e1,2026-01-01\n`;
+    expect(() => parseRoster(text)).toThrow('Roster line 5: work_email is empty.');
   });
+
+  it.each(['01/02/2026', '2026-13-01', '2026-1-1', '2026-02-30', '2026-04-31'])(
+    'refuses the date %s',
+    (date) => {
+      expect(() => parseRoster(`${HEADER}\ne1,e1@example.com,One,dept-1,,${date}\n`)).toThrow(
+        /Roster line 2: effective_from must be a date/,
+      );
+    },
+  );
 
   it('refuses an empty file and an unclosed quote', () => {
     expect(() => parseRoster('')).toThrow(/Roster is empty/);

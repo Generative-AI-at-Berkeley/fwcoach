@@ -37,18 +37,16 @@ const BOM = String.fromCharCode(0xfeff);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parseRoster(text: string): DirectoryRecord[] {
-  const [header, ...lines] = parseCsv(text);
+  const [header, ...rows] = parseCsv(text);
   if (header === undefined) throw new Error('Roster is empty. Export it again with a header line.');
 
-  const columns = header.map((name) => name.trim().toLowerCase());
+  const columns = header.cells.map((name) => name.trim().toLowerCase());
   const missing = requiredColumns(columns).filter((name) => !columns.includes(name));
   if (missing.length > 0) {
     throw new Error(`Roster has no ${missing.join(', ')} column. Check the export's header line.`);
   }
 
-  return lines.map((cells, i) => {
-    // Line 1 is the header.
-    const line = i + 2;
+  return rows.map(({ cells, line }) => {
     const cell = (name: Column) => cells[columns.indexOf(name)]?.trim() ?? '';
     const required = (name: Column) => {
       const value = cell(name);
@@ -72,7 +70,8 @@ function toRecord(
 ): DirectoryRecord {
   const effectiveFrom = required(Column.EffectiveFrom);
   const date = new Date(`${effectiveFrom}T00:00:00Z`);
-  if (!DAY.test(effectiveFrom) || Number.isNaN(date.getTime())) {
+  // Date rolls 2026-02-30 over to 2026-03-02, which would move a manager edge.
+  if (!DAY.test(effectiveFrom) || Number.isNaN(date.getTime()) || utcDay(date) !== effectiveFrom) {
     throw new Error(`Roster line ${String(line)}: effective_from must be a date like 2026-01-31.`);
   }
   const departmentId = cell(Column.DepartmentId) || cell(Column.CostCenter);
@@ -104,25 +103,39 @@ function requiredColumns(present: readonly string[]): Column[] {
   ];
 }
 
+function utcDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** One CSV record and the file line it starts on, for error messages. */
+interface CsvRow {
+  cells: string[];
+  line: number;
+}
+
 /**
  * RFC 4180: quoted fields may hold commas, line breaks and doubled quotes.
  * Skips blank lines and a leading byte order mark, which spreadsheet exports add.
  */
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
+function parseCsv(text: string): CsvRow[] {
+  const rows: CsvRow[] = [];
   let row: string[] = [];
   let field = '';
   let quoted = false;
+  let line = 1;
+  let rowLine = 1;
   const endRow = () => {
     row.push(field);
     field = '';
-    if (row.some((value) => value.trim() !== '')) rows.push(row);
+    if (row.some((value) => value.trim() !== '')) rows.push({ cells: row, line: rowLine });
     row = [];
+    rowLine = line;
   };
 
   const input = text.startsWith(BOM) ? text.slice(1) : text;
   for (let i = 0; i < input.length; i += 1) {
     const char = input.charAt(i);
+    if (char === '\n') line += 1;
     if (quoted) {
       if (char !== '"') field += char;
       else if (input.charAt(i + 1) === '"') {
