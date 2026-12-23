@@ -7,16 +7,8 @@ import { withCaller } from '../db.js';
 import { findPerson } from '../directory/people.js';
 import { DETAIL_RETENTION_MONTHS } from '../jobs/retention.js';
 import { costTotal } from '../pricing/cost-totals.js';
-import { problem } from '../problem.js';
-import {
-  CURSOR_PROBLEM,
-  CursorResult,
-  encodeCursor,
-  parseCursor,
-  parseRange,
-  RANGE_PROBLEM,
-  type DayRange,
-} from './query.js';
+import { problem, ProblemDetail } from '../problem.js';
+import { CursorResult, encodeCursor, parseCursor, parseRange, type DayRange } from './query.js';
 import { dataThrough } from './report-scope.js';
 
 const PAGE_SIZE = 100;
@@ -42,9 +34,9 @@ type EventCursor = z.infer<typeof EventCursor>;
 export function registerMyData(app: FastifyInstance, pool: pg.Pool): void {
   app.get('/me/data', async (request, reply) => {
     const range = parseRange(request.query);
-    if (range === null) return problem(reply, 400, RANGE_PROBLEM);
+    if (range === null) return problem(reply, 400, ProblemDetail.DateRange);
     const cursor = parseCursor(request.query, EventCursor);
-    if (cursor === CursorResult.Invalid) return problem(reply, 400, CURSOR_PROBLEM);
+    if (cursor === CursorResult.Invalid) return problem(reply, 400, ProblemDetail.Cursor);
     const after = cursor === CursorResult.Absent ? null : cursor;
 
     const { principal } = request;
@@ -52,11 +44,7 @@ export function registerMyData(app: FastifyInstance, pool: pg.Pool): void {
       myData(client, principal.engineerId, range, after),
     );
     if (data === null) {
-      return problem(
-        reply,
-        404,
-        'You are not in the directory, so there is nothing to show. Ask a platform admin to check the roster.',
-      );
+      return problem(reply, 404, ProblemDetail.NotInDirectory);
     }
     return data;
   });

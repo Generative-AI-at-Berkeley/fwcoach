@@ -462,7 +462,7 @@ test('practice health with no rule catalog says what is missing', async ({ page 
         json: api.typedProblem(
           api.ProblemType.RuleCatalogMissing,
           503,
-          'No practice rules are installed, so nothing has been evaluated.',
+          'No practice rules are installed, so nothing has been evaluated. Ask a platform admin to install the rule catalog.',
         ),
       }),
   );

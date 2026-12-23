@@ -13,7 +13,7 @@ import {
   readCostLines,
   type CostFacts,
 } from '../pricing/cost-totals.js';
-import { problem } from '../problem.js';
+import { problem, ProblemDetail } from '../problem.js';
 import { dataThrough, reportPolicyReady, reportRange } from './report-scope.js';
 
 const depthQuery = z.looseObject({
@@ -110,7 +110,7 @@ const leaderMembership = `select e.employee_id as engineer_id, d.day
 
 type OrgScope =
   | { ok: true; unit: { id: string; name: string }; roster: string[] }
-  | { ok: false; status: 403 | 404 | 503; detail: string };
+  | { ok: false; status: 403 | 404 | 503; detail: ProblemDetail };
 
 /**
  * Who the org routes count, and whether the caller may see them. Params are
@@ -122,18 +122,18 @@ async function orgScope(
   admin: boolean,
 ): Promise<OrgScope> {
   if (!(await reportPolicyReady(client)))
-    return { ok: false, status: 503, detail: 'Rollup access is unavailable.' };
+    return { ok: false, status: 503, detail: ProblemDetail.ReportsUnavailable };
   const roster = await client.query<{ engineer_id: string }>(
     `select distinct engineer_id from (${orgMembership}) member`,
     params,
   );
   if (!admin && roster.rows.length === 0)
-    return { ok: false, status: 403, detail: 'This org is outside your scope.' };
+    return { ok: false, status: 403, detail: ProblemDetail.OrgOutOfScope };
   const unit = await client.query<{ id: string; name: string }>(
     'select id, name from app.org_unit where id = $1',
     [params[2]],
   );
-  if (!unit.rows[0]) return { ok: false, status: 404, detail: 'Org unit was not found.' };
+  if (!unit.rows[0]) return { ok: false, status: 404, detail: ProblemDetail.OrgNotFound };
   return { ok: true, unit: unit.rows[0], roster: roster.rows.map((row) => row.engineer_id) };
 }
 
@@ -179,12 +179,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
   app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/overview', async (request, reply) => {
     const range = reportRange(request.query);
     const query = explainQuery.safeParse(request.query);
-    if (!range || !query.success)
-      return problem(
-        reply,
-        400,
-        'Provide a valid UTC from and to range, and explain=true or false.',
-      );
+    if (!range || !query.success) return problem(reply, 400, ProblemDetail.OrgQuery);
     const caller = request.principal;
     const admin = caller.roles.includes(Role.PlatformAdmin);
     return withCaller(
@@ -249,7 +244,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
 
   app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/trend', async (request, reply) => {
     const range = reportRange(request.query);
-    if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range.');
+    if (!range) return problem(reply, 400, ProblemDetail.ReportRange);
     const caller = request.principal;
     const admin = caller.roles.includes(Role.PlatformAdmin);
     return withCaller(
@@ -294,7 +289,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
       const query = depthQuery.safeParse(request.query);
       const explain = explainQuery.safeParse(request.query);
       if (!range || !query.success || !explain.success)
-        return problem(reply, 400, 'Provide a valid UTC range, depth, and explain=true or false.');
+        return problem(reply, 400, ProblemDetail.LeaderQuery);
       const explainLines = async (client: pg.PoolClient, member: string, params: unknown[]) =>
         explain.data.explain
           ? mergeCostLines(await readCostLines(client, member, params))
@@ -307,19 +302,19 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
         caller,
         async (client) => {
           if (!(await reportPolicyReady(client)))
-            return problem(reply, 503, 'Rollup access is unavailable.');
+            return problem(reply, 503, ProblemDetail.ReportsUnavailable);
           const params = [range.from, range.to, target, caller.engineerId, admin];
           const roster = await client.query<{ engineer_id: string }>(
             `select distinct engineer_id from (${leaderMembership}) member`,
             params,
           );
           if (!admin && roster.rows.length === 0)
-            return problem(reply, 403, 'This leader is outside your scope.');
+            return problem(reply, 403, ProblemDetail.LeaderOutOfScope);
           const manager = await client.query<{ id: string; name: string }>(
             'select employee_id as id, display_name as name from app.engineer where employee_id = $1',
             [target],
           );
-          if (!manager.rows[0]) return problem(reply, 404, 'Leader was not found.');
+          if (!manager.rows[0]) return problem(reply, 404, ProblemDetail.LeaderNotFound);
           const { rows } = await client.query<Usage>(
             `with member as (${leaderMembership}), ${measurements}`,
             params,

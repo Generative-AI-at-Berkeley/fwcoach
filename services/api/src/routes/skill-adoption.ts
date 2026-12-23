@@ -6,7 +6,7 @@ import type { AccessPolicy } from '../access/policy.js';
 import { AggregateRoute, recordSmallPopulations } from '../access/small-population.js';
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
-import { problem } from '../problem.js';
+import { problem, ProblemDetail } from '../problem.js';
 import { dataThrough, reportPolicyReady, reportRange } from './report-scope.js';
 
 type Skill = { harness: string; skill_id: string; name: string; engineer: string };
@@ -123,7 +123,7 @@ function skillRows(installed: Skill[], used: Use[]) {
 export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool, policy: AccessPolicy) {
   app.get('/skills/adoption', async (request, reply) => {
     const range = reportRange(request.query);
-    if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range.');
+    if (!range) return problem(reply, 400, ProblemDetail.ReportRange);
     const principal = request.principal;
     const admin = principal.roles.includes(Role.PlatformAdmin);
     return withCaller(
@@ -131,7 +131,7 @@ export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool, polic
       principal,
       async (client) => {
         if (!(await reportPolicyReady(client)))
-          return problem(reply, 503, 'Rollup access is unavailable.');
+          return problem(reply, 503, ProblemDetail.ReportsUnavailable);
         const { rows: privileges } = await client.query<{ ready: boolean }>(`
         select has_table_privilege('app.skill_dim', 'select')
         and row_security_active('app.skill_inventory_snapshot')
@@ -143,7 +143,7 @@ export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool, polic
         and has_table_privilege('app.skill_first_observed', 'select')
         and has_table_privilege('app.skill_usage_fact', 'select') as ready`);
         if (!privileges[0]?.ready)
-          return problem(reply, 503, 'Skill adoption access is unavailable.');
+          return problem(reply, 503, ProblemDetail.SkillAdoptionUnavailable);
         const through = await dataThrough(client, range);
         const { rows: roster } = await client.query<{ employee_id: string }>(
           `
@@ -163,7 +163,7 @@ export function registerSkillAdoption(app: FastifyInstance, pool: pg.Pool, polic
         `,
             [principal.engineerId, range.from, range.to],
           );
-          if (!rows[0]?.allowed) return problem(reply, 403, 'No authorized reports in this scope.');
+          if (!rows[0]?.allowed) return problem(reply, 403, ProblemDetail.NoReports);
         }
         await recordSmallPopulations(policy, client, principal, AggregateRoute.SkillAdoption, [
           roster.map((row) => row.employee_id),

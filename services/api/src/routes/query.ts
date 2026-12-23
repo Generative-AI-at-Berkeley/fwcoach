@@ -12,11 +12,6 @@ export interface DayRange {
   to: string;
 }
 
-export const RANGE_PROBLEM =
-  'Invalid date range. Send from and to as YYYY-MM-DD, with from before to and at most 366 days apart.';
-export const CURSOR_PROBLEM =
-  'Invalid cursor. Send the nextCursor from the previous page unchanged, or leave it out for the first page.';
-
 const RangeQuery = z.looseObject({ from: api.Day.optional(), to: api.Day.optional() });
 
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);

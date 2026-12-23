@@ -4,7 +4,7 @@ import type pg from 'pg';
 
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
-import { problem } from '../problem.js';
+import { problem, ProblemDetail } from '../problem.js';
 import { reportRange, type ReportRange } from './report-scope.js';
 
 const DAY_MS = 86_400_000;
@@ -208,7 +208,7 @@ export function registerFleetHealth(app: FastifyInstance, pool: pg.Pool) {
   app.get('/fleet/health', async (request, reply) => {
     const caller = request.principal;
     if (!caller.roles.includes(Role.PlatformAdmin)) {
-      return problem(reply, 403, 'Fleet health is for platform administrators.');
+      return problem(reply, 403, ProblemDetail.FleetAdminOnly);
     }
     const query = request.query as Record<string, unknown>;
     const asOf = new Date();
@@ -216,7 +216,7 @@ export function registerFleetHealth(app: FastifyInstance, pool: pg.Pool) {
       query['from'] === undefined && query['to'] === undefined
         ? defaultRange(asOf)
         : reportRange(query);
-    if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range, or neither.');
+    if (!range) return problem(reply, 400, ProblemDetail.FleetRange);
     return withCaller(pool, caller, (client) => readFleetHealth(client, range, asOf), {
       snapshot: true,
     });
