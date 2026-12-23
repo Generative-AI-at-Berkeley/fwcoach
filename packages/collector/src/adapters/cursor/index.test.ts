@@ -6,7 +6,12 @@ import { join } from 'node:path';
 import { EventType, Harness } from '@fwcoach/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CANARY, CursorStateFixture, fakeId } from '../../../test/cursor-state-db.js';
+import {
+  CANARY,
+  CursorStateFixture,
+  fakeId,
+  writeWorkspace,
+} from '../../../test/cursor-state-db.js';
 import { normalize } from '../../normalize/normalizer.js';
 import { applyPolicy, ContentLevel } from '../../policy/content-level.js';
 import type { CollectResult, Cursor, Observation } from '../types.js';
@@ -320,6 +325,91 @@ describe('CursorAdapter subagents', () => {
   });
 });
 
+describe('CursorAdapter workspaces', () => {
+  const repoNames = (observations: Observation[]) => observations.map((o) => o.repoName);
+
+  function writeUnnamedSession() {
+    fixture.composer(SESSION, { bubbles: [fakeId(10)] });
+    fixture.bubble(SESSION, fakeId(10), {
+      tool: { name: 'read_file_v2', status: 'completed', toolCallId: 'tool_read_1' },
+    });
+  }
+
+  it('names the workspace from workspaceStorage when the session record has none', async () => {
+    writeWorkspace(userDir, 'a1', { folder: `file:///home/dev/${CANARY}-dir/other%20repo` }, [
+      SESSION,
+    ]);
+    writeUnnamedSession();
+    const { observations } = await collect();
+    expect(repoNames(observations)).toEqual(['other repo', 'other repo']);
+    for (const observation of observations) {
+      expect(JSON.stringify(normalize(observation, ctx))).not.toContain(CANARY);
+    }
+  });
+
+  it('keeps the workspace the session record names', async () => {
+    writeWorkspace(userDir, 'a1', { folder: 'file:///home/dev/other-repo' }, [SESSION]);
+    writeSession();
+    const { observations } = await collect();
+    expect(new Set(repoNames(observations))).toEqual(new Set(['example-repo']));
+  });
+
+  it('names a subagent run from its parent workspace', async () => {
+    const child = fakeId(2);
+    writeWorkspace(userDir, 'a1', { folder: 'file:///home/dev/other-repo' }, [SESSION]);
+    fixture.composer(SESSION, { bubbles: [fakeId(10)] });
+    fixture.composer(child, { bubbles: [fakeId(20)], subagentOf: { parent: SESSION } });
+    fixture.bubble(child, fakeId(20), {
+      tool: { name: 'read_file_v2', status: 'completed', toolCallId: 'tool_read_c' },
+    });
+    const { observations } = await collect();
+    expect(repoNames(observations)).toEqual(['other-repo', 'other-repo']);
+  });
+
+  it('leaves the name out for a multi-root workspace or a session in no workspace', async () => {
+    writeWorkspace(userDir, 'a1', { workspace: 'file:///home/dev/two.code-workspace' }, [SESSION]);
+    writeUnnamedSession();
+    fixture.composer(fakeId(3), { bubbles: [fakeId(30)] });
+    const { observations } = await collect();
+    expect(observations.length).toBeGreaterThan(0);
+    for (const observation of observations) expect(observation).not.toHaveProperty('repoName');
+  });
+
+  it('skips a workspace database it cannot read and names the rest', async () => {
+    writeWorkspace(userDir, 'a1', { folder: 'file:///home/dev/other-repo' }, [SESSION]);
+    mkdirSync(join(userDir, 'workspaceStorage', 'b2'), { recursive: true });
+    writeFileSync(
+      join(userDir, 'workspaceStorage', 'b2', 'workspace.json'),
+      JSON.stringify({ folder: `file:///home/dev/${CANARY}-repo` }),
+    );
+    writeFileSync(join(userDir, 'workspaceStorage', 'b2', 'state.vscdb'), 'not a database');
+    mkdirSync(join(userDir, 'workspaceStorage', 'c3'), { recursive: true });
+    writeFileSync(join(userDir, 'workspaceStorage', 'c3', 'workspace.json'), '{"folder":');
+    writeUnnamedSession();
+    const { observations } = await collect();
+    expect(repoNames(observations)).toEqual(['other-repo', 'other-repo']);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ unreadableWorkspaces: 1 }),
+      expect.any(String),
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(CANARY);
+  });
+
+  it('picks up a workspace that lists the session after an earlier pass', async () => {
+    writeUnnamedSession();
+    const cursorAdapter = adapter();
+    const signal = new AbortController().signal;
+    const first = await cursorAdapter.collect({ since: undefined, signal });
+    expect(repoNames(first.observations)).toEqual([undefined, undefined]);
+    writeWorkspace(userDir, 'a1', { folder: 'file:///home/dev/other-repo' }, [SESSION]);
+    fixture.bubble(SESSION, fakeId(11), {
+      tool: { name: 'read_file_v2', status: 'completed', toolCallId: 'tool_read_2' },
+    });
+    const second = await cursorAdapter.collect({ since: first.cursor, signal });
+    expect(repoNames(second.observations)).toEqual(['other-repo']);
+  });
+});
+
 describe('CursorAdapter incremental reads', () => {
   it('reads nothing when nothing was written', async () => {
     writeSession();
@@ -481,19 +571,27 @@ describe('CursorAdapter agentKv join', () => {
 });
 
 describe('CursorAdapter reads without touching the file', () => {
+  const workspaceDb = () => join(userDir, 'workspaceStorage', 'a1', 'state.vscdb');
+  const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
   const snapshot = () => ({
     files: readdirSync(join(userDir, 'globalStorage')).sort(),
-    sha256: createHash('sha256').update(readFileSync(fixture.path)).digest('hex'),
+    workspaceFiles: readdirSync(join(userDir, 'workspaceStorage', 'a1')).sort(),
+    sha256: sha256(fixture.path),
+    workspaceSha256: sha256(workspaceDb()),
   });
 
-  it('leaves the database and its folder byte for byte as they were', async () => {
+  it('leaves the databases and their folders byte for byte as they were', async () => {
+    writeWorkspace(userDir, 'a1', { folder: 'file:///home/dev/other-repo' }, [fakeId(3)]);
     writeSession();
+    fixture.composer(fakeId(3), { bubbles: [fakeId(30)] });
     const before = snapshot();
     await adapter().detect();
     const first = await collect();
+    expect(first.observations.some((o) => o.repoName === 'other-repo')).toBe(true);
     await collect(first.cursor);
     expect(snapshot()).toEqual(before);
     expect(before.files).toEqual(['state.vscdb']);
+    expect(before.workspaceFiles).toEqual(['state.vscdb', 'workspace.json']);
   });
 
   it('reads while Cursor holds the write lock, and does not block it', async () => {

@@ -15,6 +15,9 @@ export const KeyPrefix = {
   AgentKv: 'agentKv:',
 } as const;
 
+/** The `ItemTable` key in a workspace's `state.vscdb` that lists its sessions. */
+export const WORKSPACE_COMPOSERS_KEY = 'composer.composerData';
+
 /** `toolFormerData.status` on a tool bubble. `loading` is a call that has not finished. */
 export const ToolStatus = { Completed: 'completed', Error: 'error' } as const;
 
