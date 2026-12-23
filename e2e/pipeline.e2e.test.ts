@@ -40,7 +40,14 @@ import {
   TelemetryEvent,
   type OtlpLogsRequest,
 } from '@fwcoach/contracts';
-import { generateDay, type DayTraffic, type SyntheticPerson } from '@fwcoach/testkit';
+import {
+  generateDay,
+  seedOrg,
+  unseedOrg,
+  type DayTraffic,
+  type OrgRows,
+  type SyntheticPerson,
+} from '@fwcoach/testkit';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -997,10 +1004,119 @@ describe('end to end', () => {
   });
 
   describe('access', () => {
-    it.todo(
-      'BE-2: a manager sees their subtree, including the team that moved in the reorg, only from the reorg date',
-    );
-    it.todo('BE-2: a non-manager gets 403 on another engineer');
-    it.todo('BE-2: every individual view writes an access_log row an admin can read');
+    // The run's org, loaded into the directory tables the API reads. Its
+    // reorg is on DAY: one team moves to a lead in another department.
+    const owner = new pg.Client({ connectionString: databaseUrl });
+    let rows: OrgRows;
+    let movers: { employeeId: string; oldLead: string; newLead: string }[];
+    let top: string;
+    let peer: string;
+
+    const addDays = (day: string, n: number) =>
+      new Date(Date.parse(day) + n * 86_400_000).toISOString().slice(0, 10);
+    /** Ends the day before the reorg. */
+    const before = () => `from=${addDays(DAY, -7)}&to=${DAY}`;
+    /** The reorg day alone. */
+    const after = () => `from=${DAY}&to=${addDays(DAY, 1)}`;
+    const engineer = (subject: string, range: string, viewer: string) =>
+      fetch(new URL(`/v1/engineers/${subject}?${range}`, apiUrl), {
+        headers: { 'x-dev-engineer': viewer },
+      });
+    const accessLog = async (subject: string) => {
+      // Views happen today, the day after DAY.
+      const res = await fetch(
+        new URL(
+          `/v1/admin/access-log?from=${DAY}&to=${addDays(DAY, 2)}&subject=${subject}`,
+          apiUrl,
+        ),
+        { headers: { 'x-dev-engineer': top, 'x-dev-roles': 'platform_admin' } },
+      );
+      expect(res.status).toBe(200);
+      return api.AccessLog.parse(await res.json());
+    };
+
+    beforeAll(async () => {
+      await owner.connect();
+      rows = await seedOrg(owner, org);
+      const reorg = Date.parse(`${DAY}T00:00:00Z`);
+      movers = org
+        .filter((p) => p.effectiveFrom.getTime() === reorg)
+        .map((moved) => {
+          const first = org.find((p) => p.employeeId === moved.employeeId);
+          if (first?.managerId == null || moved.managerId === null) {
+            throw new Error(`syntheticOrg moved ${moved.employeeId} without a manager each side.`);
+          }
+          return {
+            employeeId: moved.employeeId,
+            oldLead: first.managerId,
+            newLead: moved.managerId,
+          };
+        });
+      const managers = new Set(org.flatMap((p) => p.managerId ?? []));
+      const roots = org.filter((p) => p.managerId === null);
+      const moved = new Set(movers.map((m) => m.employeeId));
+      const others = org.filter((p) => !managers.has(p.employeeId) && !moved.has(p.employeeId));
+      if (movers.length === 0 || roots.length !== 1 || others[0] === undefined) {
+        throw new Error('syntheticOrg needs one root, a reorg on DAY and an engineer who stays.');
+      }
+      top = roots[0]?.employeeId ?? '';
+      peer = others[0].employeeId;
+    });
+    afterAll(async () => {
+      // access_log is append-only and keeps its rows; they name only synthetic IDs.
+      await unseedOrg(owner, rows);
+      await owner.end();
+    });
+
+    it('BE-2: a manager sees their subtree, including the team that moved in the reorg, only from the reorg date', async () => {
+      for (const { employeeId, oldLead, newLead } of movers) {
+        const statuses = {
+          newBefore: (await engineer(employeeId, before(), newLead)).status,
+          newAfter: (await engineer(employeeId, after(), newLead)).status,
+          oldBefore: (await engineer(employeeId, before(), oldLead)).status,
+          oldAfter: (await engineer(employeeId, after(), oldLead)).status,
+          topBefore: (await engineer(employeeId, before(), top)).status,
+          topAfter: (await engineer(employeeId, after(), top)).status,
+        };
+        expect(statuses).toEqual({
+          newBefore: 403,
+          newAfter: 200,
+          oldBefore: 200,
+          oldAfter: 403,
+          topBefore: 200,
+          topAfter: 200,
+        });
+      }
+    });
+
+    it('BE-2: a non-manager gets 403 on another engineer', async () => {
+      const [mover] = movers;
+      if (mover === undefined) throw new Error('No mover.');
+      const viewed = (await accessLog(mover.employeeId)).total;
+      for (const subject of [mover.employeeId, mover.newLead, top, 'syn-nobody']) {
+        const res = await engineer(subject, after(), peer);
+        expect(res.status).toBe(403);
+        api.Problem.parse(await res.json());
+      }
+      // A refused view is not a view.
+      expect((await accessLog(mover.employeeId)).total).toBe(viewed);
+    });
+
+    it('BE-2: every individual view writes an access_log row an admin can read', async () => {
+      const [mover] = movers;
+      if (mover === undefined) throw new Error('No mover.');
+      const viewed = (await accessLog(mover.employeeId)).total;
+      const res = await engineer(mover.employeeId, after(), mover.newLead);
+      expect(res.status).toBe(200);
+      api.EngineerDetail.parse(await res.json());
+
+      const log = await accessLog(mover.employeeId);
+      expect(log.total).toBe(viewed + 1);
+      expect(log.entries[0]).toMatchObject({
+        viewer: { id: mover.newLead },
+        subject: { id: mover.employeeId },
+        route: '/v1/engineers/{engineerId}',
+      });
+    });
   });
 });
