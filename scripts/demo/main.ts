@@ -30,7 +30,9 @@ import {
 
 import { inheritedEnv, loadConfig, type DemoConfig } from './config.js';
 
-const PROJECT = 'fwcoach-demo';
+// Loaded once at start: `down` needs the project name as much as `up` does.
+const config = loadConfig();
+const PROJECT = config.project;
 const AGENT_VERSION = 'demo';
 /** Where the dashboard container reaches the API, inside the compose network. */
 const API_URL_IN_COMPOSE = 'http://api:8080';
@@ -503,6 +505,6 @@ function down(): void {
 }
 
 const command = process.argv[2] ?? 'up';
-if (command === 'up') await up(loadConfig());
+if (command === 'up') await up(config);
 else if (command === 'down') down();
 else fail(`Unknown command "${command}". Use pnpm demo or pnpm demo:down.`);
