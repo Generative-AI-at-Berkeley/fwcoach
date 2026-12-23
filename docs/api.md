@@ -32,8 +32,10 @@ at startup:
 | `API_OIDC_GROUPS_CLAIM` | The claim that lists groups. Optional, default `groups`. |
 
 A person whose directory row has no `sso_subject` is matched by the token's
-`email` claim against `work_email`. A valid token for someone who is not in
-the directory, or who has left, gets 401. Dev headers are ignored in this mode.
+`email` claim against `work_email`, only when the token's `email_verified`
+claim is `true`. A valid token for someone who is not in the directory gets 401. A valid token that matches only by an unverified email, or matches
+someone the directory marks as departed (`departed_at`), gets 403 with a
+`detail` that says what to fix. Dev headers are ignored in this mode.
 
 Roles: `engineer` (everyone), `manager` (has a direct report in
 `manager_edge` today, never assigned and never claimable by header or

@@ -4,7 +4,7 @@ import type pg from 'pg';
 
 import { sqlAccessPolicy } from '../access/policy.js';
 import type { IdentityResolver, Principal } from '../auth/principal.js';
-import { resolvePrincipal } from '../auth/principal.js';
+import { Refusal, resolvePrincipal } from '../auth/principal.js';
 import type { HttpLimits } from '../config.js';
 import { problem, ProblemDetail } from '../problem.js';
 import { registerAccessLog } from './access-log.js';
@@ -14,6 +14,14 @@ import { registerMyData } from './me.js';
 import { registerPracticeHealth } from './practice-health.js';
 import { registerSkillAdoption } from './skill-adoption.js';
 import { registerUsageReports } from './usage-reports.js';
+
+/** What a signed-in caller who is refused is told, and what to do about it. */
+const REFUSED: Record<Refusal, string> = {
+  [Refusal.Departed]:
+    'Sign-in refused: the directory lists you as having left the company. If you still work here, ask for the next roster export to include you.',
+  [Refusal.EmailNotVerified]:
+    'Sign-in refused: the directory has no SSO subject for you, and your token does not set email_verified to true. Verify your email with your identity provider, or ask for your SSO subject to be added to the roster export.',
+};
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -44,6 +52,10 @@ export function v1(config: V1Options) {
       const principal = await resolvePrincipal(config.identity, config.pool, request);
       if (principal === null) {
         await problem(reply, 401, ProblemDetail.NotSignedIn);
+        return;
+      }
+      if ('refused' in principal) {
+        await problem(reply, 403, REFUSED[principal.refused]);
         return;
       }
       request.principal = principal;

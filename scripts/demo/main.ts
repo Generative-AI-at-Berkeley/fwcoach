@@ -213,6 +213,8 @@ function seedOrg(config: DemoConfig): SyntheticPerson[] {
       'dist/jobs/cli.js',
       'directory-sync',
       '/dev/stdin',
+      // The synthetic org is the whole demo company, exported today.
+      new Date().toISOString().slice(0, 10),
     ],
     { quiet: true, input: rosterCsv(people) },
   );

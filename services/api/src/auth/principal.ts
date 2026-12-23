@@ -21,10 +21,27 @@ interface Identity {
 }
 
 /**
- * One per auth mode (ADR 0011). Returns null when the request carries no
- * usable identity, which the v1 hook answers with 401.
+ * Why a caller with a valid token is still refused. The v1 hook answers
+ * each with 403 and what to fix, where no identity at all gets 401.
  */
-export type IdentityResolver = (request: FastifyRequest) => Promise<Identity | null>;
+export const Refusal = {
+  /** The directory marks them as having left (engineer.departed_at). */
+  Departed: 'departed',
+  /** Matched only by the email claim, which the IdP did not mark verified. */
+  EmailNotVerified: 'email_not_verified',
+} as const;
+export type Refusal = (typeof Refusal)[keyof typeof Refusal];
+
+export interface Refused {
+  refused: Refusal;
+}
+
+/**
+ * One per auth mode (ADR 0011). Returns null when the request carries no
+ * usable identity, which the v1 hook answers with 401, or a refusal for a
+ * known person who may not sign in.
+ */
+export type IdentityResolver = (request: FastifyRequest) => Promise<Identity | Refused | null>;
 
 /**
  * local: reads `X-Dev-Engineer: <employee id>`, and `X-Dev-Roles: platform_admin`
@@ -50,9 +67,9 @@ export async function resolvePrincipal(
   resolve: IdentityResolver,
   pool: pg.Pool,
   request: FastifyRequest,
-): Promise<Principal | null> {
+): Promise<Principal | Refused | null> {
   const identity = await resolve(request);
-  if (identity === null) return null;
+  if (identity === null || 'refused' in identity) return identity;
 
   const roles: Role[] = [Role.Engineer];
   if (identity.platformAdmin) roles.push(Role.PlatformAdmin);

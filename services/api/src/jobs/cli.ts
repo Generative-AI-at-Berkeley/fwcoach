@@ -1,6 +1,6 @@
 import { JobDatabase, loadJobConfig } from '../config.js';
 import { createPool } from '../db.js';
-import { csvDirectorySource } from '../directory/csv.js';
+import { csvDirectorySource, parseUtcDay } from '../directory/csv.js';
 import { syncDirectory } from '../directory/sync.js';
 import { loadSeed, readSeed } from '../pricing/seed.js';
 import { applyRetention } from './retention.js';
@@ -16,8 +16,9 @@ import { JobName, runJob } from './run-job.js';
  * loads the price book seed. It only adds rows, so it is safe on any database.
  * Retention takes --dry-run to list what it would drop without dropping it:
  *   pnpm --filter @fwcoach/api job retention --dry-run
- *   roster: pnpm --filter @fwcoach/api job directory-sync /path/to/roster.csv
- * loads a roster export. It connects with DIRECTORY_DATABASE_URL, because the
+ *   roster: pnpm --filter @fwcoach/api job directory-sync /path/to/roster.csv 2026-12-01
+ * loads a roster export taken on that day. Anyone in the directory but not in
+ * the export is marked as departed on it. It connects with DIRECTORY_DATABASE_URL, because the
  * API's login cannot write the org tables.
  * Set JOB_METRICS_DIR to record each run for node_exporter (docs/observability.md).
  */
@@ -69,13 +70,18 @@ try {
     const seed = await readSeed(arg);
     await runJob(JobName.Prices, () => loadSeed(pool, seed), { metricsDir });
   } else if (name === JobName.DirectorySync) {
-    if (arg === undefined) {
-      throw new Error('Pass the roster file: directory-sync <path to roster.csv>.');
+    const rosterDate = explicitDay === undefined ? null : parseUtcDay(explicitDay);
+    if (arg === undefined || rosterDate === null || extra !== undefined) {
+      throw new Error(
+        'Use directory-sync <path to roster.csv> <YYYY-MM-DD>, the day the roster was exported. Anyone not in it is marked as departed on that day.',
+      );
     }
     const source = await csvDirectorySource(arg);
-    await runJob(JobName.DirectorySync, async () => (await syncDirectory(pool, source)).people, {
-      metricsDir,
-    });
+    await runJob(
+      JobName.DirectorySync,
+      async () => (await syncDirectory(pool, source, rosterDate)).people,
+      { metricsDir },
+    );
   } else {
     throw new Error(
       `Unknown job "${name ?? ''}". Expected rollup, retention, prices or directory-sync.`,

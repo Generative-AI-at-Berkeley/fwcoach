@@ -68,10 +68,8 @@ function toRecord(
   required: (name: Column) => string,
   line: number,
 ): DirectoryRecord {
-  const effectiveFrom = required(Column.EffectiveFrom);
-  const date = new Date(`${effectiveFrom}T00:00:00Z`);
-  // Date rolls 2026-02-30 over to 2026-03-02, which would move a manager edge.
-  if (!DAY.test(effectiveFrom) || Number.isNaN(date.getTime()) || utcDay(date) !== effectiveFrom) {
+  const date = parseUtcDay(required(Column.EffectiveFrom));
+  if (date === null) {
     throw new Error(`Roster line ${String(line)}: effective_from must be a date like 2026-01-31.`);
   }
   const departmentId = cell(Column.DepartmentId) || cell(Column.CostCenter);
@@ -103,8 +101,12 @@ function requiredColumns(present: readonly string[]): Column[] {
   ];
 }
 
-function utcDay(date: Date): string {
-  return date.toISOString().slice(0, 10);
+/** Midnight UTC of a YYYY-MM-DD day, or null when the text is not a real day. */
+export function parseUtcDay(text: string): Date | null {
+  const date = new Date(`${text}T00:00:00Z`);
+  // Date rolls 2026-02-30 over to 2026-03-02, which would move a manager edge.
+  if (!DAY.test(text) || Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 10) === text ? date : null;
 }
 
 /** One CSV record and the file line it starts on, for error messages. */

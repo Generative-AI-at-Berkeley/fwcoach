@@ -6,6 +6,7 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { createPool } from '../db.js';
+import { createReportDb, type ReportDb } from '../routes/report-db.js';
 import { csvDirectorySource } from './csv.js';
 import { recordsSource } from './source.js';
 import { syncDirectory } from './sync.js';
@@ -59,7 +60,8 @@ describe.runIf(ownerUrl && appUrl)('syncDirectory', () => {
       await owner.query('delete from app.org_unit where id like $1', [prefix]);
     }
   };
-  const sync = (records: DirectoryRecord[]) => syncDirectory(pool, recordsSource('test', records));
+  const sync = (records: DirectoryRecord[]) =>
+    syncDirectory(pool, recordsSource('test', records), null);
 
   beforeAll(async () => {
     await owner.connect();
@@ -73,11 +75,13 @@ describe.runIf(ownerUrl && appUrl)('syncDirectory', () => {
 
   it('loads the synthetic CSV roster, and loading it again changes nothing', async () => {
     const source = await csvDirectorySource(FIXTURE);
-    expect(await syncDirectory(pool, source)).toEqual({
+    expect(await syncDirectory(pool, source, null)).toEqual({
       people: 6,
       orgUnits: 2,
       edgesOpened: 6,
       edgesClosed: 1,
+      departed: 0,
+      rejoined: 0,
     });
     const first = await edges('csv-');
     expect(first.filter((edge) => edge.e === 'csv-005')).toEqual([
@@ -85,7 +89,10 @@ describe.runIf(ownerUrl && appUrl)('syncDirectory', () => {
       { e: 'csv-005', m: 'csv-003', from: '2026-06-01', to: null },
     ]);
 
-    expect(await syncDirectory(pool, source)).toMatchObject({ edgesOpened: 0, edgesClosed: 0 });
+    expect(await syncDirectory(pool, source, null)).toMatchObject({
+      edgesOpened: 0,
+      edgesClosed: 0,
+    });
     expect(await edges('csv-')).toEqual(first);
   });
 
@@ -168,11 +175,85 @@ describe.runIf(ownerUrl && appUrl)('syncDirectory', () => {
   it('cannot run as the API service user', async () => {
     const apiPool = createPool(appUrl ?? '');
     try {
-      await expect(syncDirectory(apiPool, recordsSource('test', BASE))).rejects.toThrow(
+      await expect(syncDirectory(apiPool, recordsSource('test', BASE), null)).rejects.toThrow(
         /permission denied/,
       );
     } finally {
       await apiPool.end();
     }
+  });
+});
+
+/**
+ * A complete roster marks everyone it leaves out as departed, so these run
+ * in a database of their own: in the shared one, a complete roster would
+ * mark every other test file's people as departed.
+ */
+describe.runIf(ownerUrl && appUrl)('syncDirectory with a complete roster', () => {
+  let db: ReportDb;
+  const day = (text: string) => new Date(`${text}T00:00:00Z`);
+  const load = (records: DirectoryRecord[], asOf: string) =>
+    syncDirectory(db.owner, recordsSource('test', records), day(asOf));
+  const state = async () => {
+    const edges = await db.owner.query<{ e: string; m: string; from: string; to: string | null }>(
+      `select engineer_id as e, manager_id as m, valid_from::text as "from", valid_to::text as "to"
+         from app.manager_edge order by engineer_id, valid_from`,
+    );
+    const left = await db.owner.query<{ id: string; on: string }>(
+      `select employee_id as id, (departed_at at time zone 'UTC')::date::text as on
+         from app.engineer where departed_at is not null order by employee_id`,
+    );
+    return { edges: edges.rows, departed: left.rows };
+  };
+  const E2_BEFORE = { e: 'dsy-e2', m: 'dsy-m1', from: '2026-01-01', to: '2026-07-01' };
+  const WITH_E2 = [...BASE, person('dsy-e2', 'dsy-m1', '2026-01-01')];
+
+  beforeAll(async () => {
+    db = await createReportDb(ownerUrl ?? '', appUrl ?? '');
+  }, 120_000);
+  afterAll(() => db.drop());
+
+  it('marks someone missing from the roster as departed on its date and closes their edge, once', async () => {
+    await load(WITH_E2, '2026-03-01');
+    expect(await load(BASE, '2026-07-01')).toMatchObject({ departed: 1, edgesClosed: 1 });
+    const after = await state();
+    expect(after.departed).toEqual([{ id: 'dsy-e2', on: '2026-07-01' }]);
+    expect(after.edges).toContainEqual(E2_BEFORE);
+
+    expect(await load(BASE, '2026-07-01')).toMatchObject({
+      departed: 0,
+      edgesOpened: 0,
+      edgesClosed: 0,
+    });
+    // A later roster that still leaves them out keeps the first date.
+    await load(BASE, '2026-08-01');
+    expect(await state()).toEqual(after);
+  });
+
+  it('re-activates someone who reappears, with a new edge from the roster date', async () => {
+    expect(await load(WITH_E2, '2026-10-01')).toMatchObject({ rejoined: 1, edgesOpened: 1 });
+    const after = await state();
+    expect(after.departed).toEqual([]);
+    expect(after.edges.filter((edge) => edge.e === 'dsy-e2')).toEqual([
+      E2_BEFORE,
+      { e: 'dsy-e2', m: 'dsy-m1', from: '2026-10-01', to: null },
+    ]);
+    expect(await load(WITH_E2, '2026-10-01')).toMatchObject({
+      rejoined: 0,
+      edgesOpened: 0,
+      edgesClosed: 0,
+    });
+    expect(await state()).toEqual(after);
+  });
+
+  it("refuses a roster dated on or before the start of a missing person's current edge", async () => {
+    const before = await state();
+    await expect(load(BASE, '2026-10-01')).rejects.toThrow(/contradicts reporting history/);
+    expect(await state()).toEqual(before);
+  });
+
+  it('marks nobody departed when the load is not a complete roster', async () => {
+    await syncDirectory(db.owner, recordsSource('test', [BASE[0] as DirectoryRecord]), null);
+    expect((await state()).departed).toEqual([]);
   });
 });
