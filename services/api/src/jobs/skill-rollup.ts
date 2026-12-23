@@ -1,4 +1,4 @@
-import { EventType } from '@fwcoach/contracts';
+import { EventType, NamePlaceholder } from '@fwcoach/contracts';
 import type pg from 'pg';
 
 import { DETAIL_RETENTION_MONTHS } from './retention.js';
@@ -11,6 +11,12 @@ const skillId = `case when coalesce(payload #>> '{data,artifact,plugin}', '') <>
   and strpos(payload #>> '{data,artifact,name}', ':') = 0
   then (payload #>> '{data,artifact,plugin}') || ':' || (payload #>> '{data,artifact,name}')
   else payload #>> '{data,artifact,name}' end`;
+
+// The collector sends every skill outside the catalog as `custom`, and every
+// name at L0 as `withheld` (ADR 0015). One placeholder stands for many
+// different skills, so counting it as a skill would merge them into one that
+// does not exist. They are left out of every skill table.
+const placeholders = Object.values(NamePlaceholder);
 
 const sourceInventory = `
   select day, engineer_id, device_id, harness, observed_at, msg_id, skills, complete_scopes
@@ -97,6 +103,7 @@ export async function rebuildSkills(client: pg.PoolClient, day: string): Promise
         select jsonb_agg(jsonb_build_object('id', skill->>'id', 'name', skill->>'name', 'scope', skill->>'scope'))
         from jsonb_array_elements(payload #> '{ext,fwcoach,skills}') skill
         where skill->>'id' <> '' and skill->>'name' <> ''
+          and skill->>'id' <> all($3::text[])
           and skill->>'scope' in ('user', 'workspace', 'plugin')
       ), '[]'::jsonb),
       case when jsonb_typeof(payload #> '{ext,fwcoach,complete_skill_scopes}') = 'array'
@@ -109,7 +116,7 @@ export async function rebuildSkills(client: pg.PoolClient, day: string): Promise
     from app.event
     where ${dayFilter} and event_type = $2
       and jsonb_typeof(payload #> '{ext,fwcoach,skills}') = 'array'`,
-    [day, EventType.InventorySnapshot],
+    [day, EventType.InventorySnapshot, placeholders],
   );
   const affectsLaterDays = Boolean(removed.rowCount || snapshots.rowCount);
   const refreshDays = `select day from app.rollup_day where $2 and day > $1 union select $1::date`;
@@ -148,9 +155,10 @@ export async function rebuildSkills(client: pg.PoolClient, day: string): Promise
     from app.event where ${dayFilter} and event_type = $2
       and payload #>> '{data,artifact,type}' = 'skills'
       and payload #>> '{data,artifact,resolved}' = 'true' and (${skillId}) <> ''
+      and (${skillId}) <> all($3::text[])
     group by 1, 2, 3 on conflict do nothing
   `,
-    [day, EventType.CommandInvoked],
+    [day, EventType.CommandInvoked, placeholders],
   );
   const usage = await client.query(
     `
@@ -161,8 +169,9 @@ export async function rebuildSkills(client: pg.PoolClient, day: string): Promise
     )
     insert into app.skill_usage_fact (day, engineer_id, harness, skill_id, invocations)
     select $1::date, engineer_id, harness, skill_id, count(*) from invocations
-    where skill_id <> '' group by engineer_id, harness, skill_id`,
-    [day, EventType.CommandInvoked],
+    where skill_id <> '' and skill_id <> all($3::text[])
+    group by engineer_id, harness, skill_id`,
+    [day, EventType.CommandInvoked, placeholders],
   );
   return (snapshots.rowCount ?? 0) + (usage.rowCount ?? 0);
 }

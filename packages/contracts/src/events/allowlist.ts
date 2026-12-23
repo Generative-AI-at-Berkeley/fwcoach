@@ -15,6 +15,21 @@ import { Harness } from '../harness.js';
  * name at L0, goes out with a fixed placeholder instead of its value. The
  * collector decides the placeholder (policy/allowlist.ts).
  */
+/**
+ * What the collector sends in place of a name the level or the catalog does
+ * not allow (ADR 0015). Several different names share one placeholder, so
+ * the backend never reports one as if it were a single skill, tool or server.
+ */
+export const NamePlaceholder = {
+  /** L1, a skill, command, subagent or non-MCP tool name that is not built in or in the catalog. */
+  Custom: 'custom',
+  /** L1, an MCP tool whose server and tool name are not in the catalog. */
+  McpCustom: 'mcp:custom',
+  /** Any other string: a name at L0, or a value with the wrong shape. */
+  Withheld: 'withheld',
+} as const;
+export type NamePlaceholder = (typeof NamePlaceholder)[keyof typeof NamePlaceholder];
+
 export interface FieldAllowlist {
   /** Paths whose value is sent at L0. */
   readonly L0: readonly string[];
@@ -69,6 +84,16 @@ const ENVELOPE_PATHS = [
 export const ENVELOPE_FIELDS: FieldAllowlist = { L0: ENVELOPE_PATHS, L1: ENVELOPE_PATHS };
 
 const NONE: FieldAllowlist = { L0: [], L1: [] };
+
+const INVENTORY_COUNTS = [
+  'data.inventory.ide',
+  'data.inventory.n_plugins',
+  'data.inventory.rules.plugin',
+  'data.inventory.rules.user',
+  'data.inventory.rules.workspace',
+  'data.inventory.rules.workflow',
+  'data.inventory.rules.workflow_team',
+];
 
 // TODO(AG-3): tables for the pdlc_* types and the pdlc block's stage keys.
 // Until then their data and every pdlc key but `active` are removed.
@@ -159,22 +184,19 @@ export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
     ],
   },
   // The rule sources the v2 payload document lists. A new source needs a row.
+  // Rule counts are counts, so every scope goes out at both levels. The skill
+  // list is names, so it goes out at L1 only: an ID or name outside the
+  // catalog as `custom`, and the plugin only with a catalog ID (ADR 0015).
   [EventType.InventorySnapshot]: {
-    L0: [
-      'data.inventory.ide',
-      'data.inventory.n_plugins',
-      'data.inventory.rules.plugin',
-      'data.inventory.rules.user',
-      'data.inventory.rules.workflow',
-      'data.inventory.rules.workflow_team',
-    ],
+    L0: INVENTORY_COUNTS,
     L1: [
-      'data.inventory.ide',
-      'data.inventory.n_plugins',
-      'data.inventory.rules.plugin',
-      'data.inventory.rules.user',
-      'data.inventory.rules.workflow',
-      'data.inventory.rules.workflow_team',
+      ...INVENTORY_COUNTS,
+      'ext.fwcoach.skills[].id',
+      'ext.fwcoach.skills[].name',
+      'ext.fwcoach.skills[].scope',
+      'ext.fwcoach.skills[].plugin',
+      'ext.fwcoach.skills[].content_hash',
+      'ext.fwcoach.skills[].modified_at',
     ],
   },
   // Artifact names go out at L1 only if they are in the catalog, and plugin,

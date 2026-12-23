@@ -89,7 +89,13 @@ describe('InventoryAdapter', () => {
       },
     ]);
     expect(JSON.stringify(event)).not.toContain('CANARY');
-    expect(applyPolicy(event, ContentLevel.L1).action).toBe('send');
+    // What leaves the device (#201): no catalog loaded, so both names are custom.
+    const result = applyPolicy(event, ContentLevel.L1);
+    if (result.action !== 'send') throw new Error(`expected send, got drop: ${result.reason}`);
+    expect(result.event.ext.fwcoach?.skills?.map((s) => [s.id, s.name, s.scope])).toEqual([
+      ['custom', 'custom', 'plugin'],
+      ['custom', 'custom', 'user'],
+    ]);
   });
 
   it('sends once a day when nothing changes', async () => {

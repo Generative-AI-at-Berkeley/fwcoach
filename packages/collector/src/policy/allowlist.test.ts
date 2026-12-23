@@ -398,6 +398,104 @@ function toolEvent(harness: Harness, toolName: string): TelemetryEvent {
   } as TelemetryEvent;
 }
 
+const SKILL_HASH = 'c'.repeat(64);
+const SKILL_DATE = '2026-11-20T10:00:00.000Z';
+
+// What InventoryAdapter puts on the event, plus the scanner's own fields
+// (description, path) in case an adapter ever maps them by mistake.
+function inventoryWith(skills: Record<string, unknown>[]): TelemetryEvent {
+  const base = fixture('inventory_snapshot');
+  return {
+    ...base,
+    msg: 'inventory snapshot: 3 skills',
+    data: {
+      inventory: {
+        ide: 'claude-code',
+        n_plugins: 1,
+        rules: { user: 2, plugin: 1, workspace: 0 },
+      },
+    },
+    ext: { fwcoach: { skills } },
+  } as unknown as TelemetryEvent;
+}
+
+const catalogSkill = {
+  id: 'example-plugin:review',
+  name: 'review',
+  scope: 'plugin',
+  plugin: 'example-plugin',
+  content_hash: SKILL_HASH,
+  modified_at: SKILL_DATE,
+};
+const customSkills = [
+  {
+    id: 'CANARY-project-deploy',
+    name: 'CANARY-project-deploy',
+    scope: 'user',
+    plugin: null,
+    content_hash: SKILL_HASH,
+    modified_at: SKILL_DATE,
+    description: 'CANARY description',
+    local_path: '/home/dev/CANARY/.claude/skills/deploy/SKILL.md',
+  },
+  {
+    id: 'CANARY-private:triage',
+    name: 'triage',
+    scope: 'plugin',
+    plugin: 'CANARY-private',
+    content_hash: SKILL_HASH,
+    modified_at: SKILL_DATE,
+  },
+];
+const masked = (scope: string) => ({
+  id: 'custom',
+  name: 'custom',
+  scope,
+  plugin: null,
+  content_hash: SKILL_HASH,
+  modified_at: SKILL_DATE,
+});
+
+describe('applyPolicy inventory skills (ADR 0015)', () => {
+  const known = new Set(['example-plugin:review']);
+
+  it('sends a catalog skill as it is and a custom one as custom, at L1', () => {
+    const out = sent(inventoryWith([catalogSkill, ...customSkills]), 'L1', known);
+    expect(out.ext.fwcoach?.skills).toEqual([catalogSkill, masked('user'), masked('plugin')]);
+    expect(() => TelemetryEvent.parse(out)).not.toThrow();
+  });
+
+  it('sends no custom name, plugin, description or path', () => {
+    const out = JSON.stringify(sent(inventoryWith([catalogSkill, ...customSkills]), 'L1', known));
+    expect(out).not.toContain('CANARY');
+    expect(out).not.toContain('description');
+    expect(out).not.toContain('/home/');
+  });
+
+  it('masks every skill when no catalog is loaded, as the daemon runs today', () => {
+    const out = sent(inventoryWith([catalogSkill]), 'L1');
+    expect(out.ext.fwcoach?.skills).toEqual([masked('plugin')]);
+  });
+
+  it('sends rule counts for every scope, workspace included, at both levels', () => {
+    for (const level of ['L0', 'L1'] as const) {
+      expect(sent(inventoryWith([catalogSkill]), level, known).data).toEqual({
+        inventory: {
+          ide: 'claude-code',
+          n_plugins: 1,
+          rules: { user: 2, plugin: 1, workspace: 0 },
+        },
+      });
+    }
+  });
+
+  it('sends no skill list at L0, where no names go out', () => {
+    const out = sent(inventoryWith([catalogSkill, ...customSkills]), 'L0', known);
+    expect(out.ext).toEqual({ fwcoach: {} });
+    expect(() => TelemetryEvent.parse(out)).not.toThrow();
+  });
+});
+
 describe('applyPolicy tool names and MCP (ADR 0015)', () => {
   it.each([
     [Harness.ClaudeCode, 'Bash', 'Bash'],

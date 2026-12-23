@@ -242,7 +242,8 @@ credits or cost.
 Installed skills and rules are read by the skill scanner (AG-4), not by these
 adapters: `~/.cursor/skills/<name>/SKILL.md`, `~/.cursor/skills-cursor/` for
 the ones Cursor ships, `<workspace>/.cursor/rules/*.mdc` and the older
-`<workspace>/.cursorrules`.
+`<workspace>/.cursorrules`. A skill outside the catalog goes out as `custom`
+([proposed fields](../contracts/proposed-fields.md#skills-on-inventory_snapshot)).
 
 A user bubble has `cursorRules[]` and `cursorCommands[]`, which look like the
 rules and commands attached to that prompt. Both were empty on every bubble in

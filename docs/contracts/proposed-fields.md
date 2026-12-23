@@ -108,6 +108,19 @@ Sent once a day and when the installed set changes.
 Never a path, a description or file contents. `data.inventory` keeps the v2
 counts unchanged.
 
+What leaves the device (ADR 0015, `FIELD_ALLOWLIST` in `packages/contracts`):
+
+- L0 sends no `skills` list, only the `data.inventory` counts.
+- L1 sends the list. An entry whose `id` is in the catalog goes out as it is.
+  Any other entry goes out with `id` and `name` set to `custom` and `plugin`
+  set to `null`. `scope`, `content_hash` and `modified_at` are sent either way.
+- `data.inventory.rules` counts go out for every scope, `workspace` included,
+  at both levels. A count is not a name.
+
+The backend leaves `custom` and `withheld` out of every skill table (BE-3,
+`services/api/src/jobs/skill-rollup.ts`). One placeholder stands for many
+different skills, so it is never reported as a skill.
+
 ## Full payload examples
 
 All values are synthetic. Only `source`, `session`, `data` and `ext` differ

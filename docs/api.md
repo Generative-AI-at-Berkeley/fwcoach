@@ -252,8 +252,12 @@ A partial inventory can add evidence of an install. Only an explicitly
 complete snapshot for the same scope clears a prior install.
 
 The same migration protects the skill facts and grants the API read access.
-The per-skill inventory and completeness fields must be passed through
-by the collector and ingest contract before use with live data.
+The collector sends the per-skill inventory at L1 (ADR 0015). Skills outside
+the catalog arrive as `custom`, and names at L0 as `withheld`. Neither is a
+real skill, so the rollup leaves both out: they never appear as a skill row,
+in `skillsInstalled` or `suggestedSkills`, or in the totals. The collector
+does not send `complete_skill_scopes` yet, so no snapshot clears a prior
+install.
 
 Synthetic skill response after one engineer uninstalled:
 

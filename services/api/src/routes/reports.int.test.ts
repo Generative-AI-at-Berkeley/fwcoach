@@ -1,4 +1,4 @@
-import { api, EventType, Harness } from '@fwcoach/contracts';
+import { api, EventType, Harness, NamePlaceholder } from '@fwcoach/contracts';
 import { parseProblem } from '@fwcoach/testkit';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -58,13 +58,24 @@ function tokens(generation: string, total: number, child?: string) {
     ...(child && { ext: { fwcoach: { is_subagent: true, subagent_id: child } } }),
   };
 }
-function inventory(...skills: { id: string; name: string; scope: string }[]) {
+function inventory(...skills: { id: string; name: string; scope: string; plugin?: null }[]) {
   return { ext: { fwcoach: { skills, complete_skill_scopes: [] } } };
 }
 const review = { id: 'acme:review', name: 'review', scope: 'plugin' };
 const unused = { id: 'unused', name: 'unused', scope: 'user' };
 const invokeReview = {
   data: { artifact: { name: 'review', type: 'skills', resolved: true, plugin: 'acme' } },
+};
+// Two skills outside the catalog, as the collector sends them (ADR 0015):
+// the same placeholder ID and name, so they must not count as one skill.
+const masked = {
+  id: NamePlaceholder.Custom,
+  name: NamePlaceholder.Custom,
+  scope: 'user',
+  plugin: null,
+};
+const invokeCustom = {
+  data: { artifact: { name: NamePlaceholder.Custom, type: 'skills', resolved: true } },
 };
 
 const claude = Harness.ClaudeCode;
@@ -83,7 +94,7 @@ const events: SeedEvent[] = [
     engineer: a,
     harness: claude,
     type: EventType.InventorySnapshot,
-    payload: inventory(review, unused),
+    payload: inventory(review, unused, masked, { ...masked, scope: 'workspace' }),
   },
   {
     day: before,
@@ -139,6 +150,14 @@ const events: SeedEvent[] = [
     type: EventType.CommandInvoked,
     session: 'a-3',
     payload: invokeReview,
+  },
+  {
+    day: after,
+    engineer: a,
+    harness: claude,
+    type: EventType.CommandInvoked,
+    session: 'a-3',
+    payload: invokeCustom,
   },
   {
     day: after,
