@@ -8,6 +8,7 @@ import { REQUEST_ID_HEADER } from '@fwcoach/contracts';
 
 import type { ServerMode } from '@/config/enums';
 import type { ServerConfig } from '@/config/server';
+import { logger } from '@/lib/logger';
 
 export type ApiServerConfig = Extract<ServerConfig, { mode: typeof ServerMode.Api }>;
 
@@ -47,15 +48,27 @@ export async function fetchApi(
       signal: AbortSignal.timeout(config.apiTimeoutMs),
     });
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'TimeoutError') {
+    // The API's address is internal, so it goes to this server's log and
+    // never into the problem the browser sees. The request ID links the two.
+    const timedOut = error instanceof DOMException && error.name === 'TimeoutError';
+    logger.error(
+      {
+        requestId,
+        apiBaseUrl: config.apiBaseUrl,
+        timeoutMs: config.apiTimeoutMs,
+        error: error instanceof Error ? error.name : 'unknown',
+      },
+      timedOut ? 'API did not answer in time' : 'API unreachable',
+    );
+    if (timedOut) {
       throw new UpstreamError(
         504,
-        `The API at ${config.apiBaseUrl} did not answer within ${config.apiTimeoutMs} ms. Check its health with /readyz, or raise API_TIMEOUT_MS.`,
+        `The API did not answer within ${config.apiTimeoutMs} ms. Try again in a minute. If it keeps happening, an operator can raise API_TIMEOUT_MS or check the dashboard log for this request ID.`,
       );
     }
     throw new UpstreamError(
       502,
-      `Could not reach the API at ${config.apiBaseUrl}. Start it with pnpm dev:api, or check API_BASE_URL.`,
+      'Could not reach the API. Try again in a minute. If it keeps happening, an operator can check API_BASE_URL and the dashboard log for this request ID.',
     );
   }
 }

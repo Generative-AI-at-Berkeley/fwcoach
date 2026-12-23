@@ -281,9 +281,9 @@ test.describe('numbers match the API', () => {
     }
 
     // People and teams are listed by name, never by a usage metric (spec 8).
-    const cards = [`Teams under ${data.manager.name}`];
-    // The card for named reports shows only when the API sends some (#82 sends none).
-    if (data.directReports.length > 0) cards.push(`Reporting to ${data.manager.name}`);
+    // The leader on both stacks has direct reports, so both cards show.
+    expect(data.directReports.length).toBeGreaterThan(0);
+    const cards = [`Teams under ${data.manager.name}`, `Reporting to ${data.manager.name}`];
     for (const title of cards) {
       const card = page.locator('.fw-card').filter({ hasText: title });
       const names = await card.locator('tbody tr td:first-child').allInnerTexts();
@@ -291,6 +291,18 @@ test.describe('numbers match the API', () => {
       expect(shown.length).toBeGreaterThan(0);
       expect(shown).toEqual([...shown].sort((a, b) => a.localeCompare(b)));
     }
+  });
+
+  test('a direct report opens their engineer page', async ({ page }) => {
+    const data = await open(page, '/leaders', LEADER, (body) => api.LeaderRollup.parse(body));
+    const first = [...data.directReports].sort((a, b) => a.name.localeCompare(b.name))[0];
+    if (!first) throw new Error('The leader has no direct reports to open.');
+    const reports = page
+      .locator('.fw-card')
+      .filter({ hasText: `Reporting to ${data.manager.name}` });
+    await reports.getByRole('row').filter({ hasText: first.name }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/engineers/${encodeURIComponent(first.engineerId)}`));
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(first.name);
   });
 
   test('leader drill-down adds the teams below at two levels', async ({ page }) => {

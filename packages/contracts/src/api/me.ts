@@ -21,12 +21,27 @@ export const MyEvent = z.strictObject({
 });
 export type MyEvent = z.infer<typeof MyEvent>;
 
+/**
+ * What the API treats the caller as. `manager` is derived from the directory
+ * (a direct report today) and is never claimable. The dashboard uses roles
+ * only to choose which pages to offer. Every route still checks access.
+ */
+export const Role = {
+  Engineer: 'engineer',
+  Manager: 'manager',
+  PlatformAdmin: 'platform_admin',
+} as const;
+export type Role = (typeof Role)[keyof typeof Role];
+export const RoleSchema = z.enum([Role.Engineer, Role.Manager, Role.PlatformAdmin]);
+
 export const MyData = z.strictObject({
   engineer: z.strictObject({
     id: z.string(),
     name: z.string(),
     orgUnit: z.strictObject({ id: z.string(), name: z.string() }),
   }),
+  /** The caller's roles as of today. Additive: added for the dashboard's landing page. */
+  roles: z.array(RoleSchema),
   range: Range,
   dataThrough: Day.nullable(),
   devices: z.array(

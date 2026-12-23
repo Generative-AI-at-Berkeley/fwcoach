@@ -137,12 +137,17 @@ describe.runIf(adminUrl && appUrl)('access_log for aggregates of small populatio
     expect(await logged()).toEqual(rowsFor(smallLead, smallTeam, AggregateRoute.LeaderRollup));
   });
 
-  it('a large leader rollup logs only the members of a team under five', async () => {
+  it('a large leader rollup logs the members of a team under five and each named report', async () => {
     const res = await get(`/v1/leaders/${bigLead}/rollup?${range}`, bigLead);
     const body = api.LeaderRollup.parse(res.json());
     expect(body.total.engineers).toBe(7);
     expect(body.teams).toEqual([expect.objectContaining({ managerId: subLead, engineers: 1 })]);
-    expect(await logged()).toEqual(rowsFor(bigLead, [subReport], AggregateRoute.LeaderRollup));
+    // The six direct reports are named in directReports, so each is a view.
+    const named = [...bigTeam, subLead];
+    expect(body.directReports.map((report) => report.engineerId).sort()).toEqual(named.sort());
+    expect(await logged()).toEqual(
+      rowsFor(bigLead, [...named, subReport], AggregateRoute.LeaderRollup),
+    );
   });
 
   it('a 403 logs nothing', async () => {

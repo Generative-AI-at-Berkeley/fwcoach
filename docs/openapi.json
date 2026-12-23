@@ -1470,6 +1470,12 @@
             "required": ["id", "name", "orgUnit"],
             "additionalProperties": false
           },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleSchema"
+            }
+          },
           "range": {
             "$ref": "#/components/schemas/Range"
           },
@@ -1564,6 +1570,7 @@
         },
         "required": [
           "engineer",
+          "roles",
           "range",
           "dataThrough",
           "devices",
@@ -2010,6 +2017,10 @@
         },
         "required": ["engineerId", "name", "harnesses", "skillsInstalled", "skillsNeverUsed"],
         "additionalProperties": false
+      },
+      "RoleSchema": {
+        "type": "string",
+        "enum": ["engineer", "manager", "platform_admin"]
       },
       "SkillAdoption": {
         "type": "object",

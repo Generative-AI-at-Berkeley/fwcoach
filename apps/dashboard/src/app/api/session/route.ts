@@ -13,17 +13,18 @@ export const dynamic = 'force-dynamic';
 
 const NO_STORE = { 'cache-control': 'no-store' };
 
-type Names = Pick<Session, 'displayName' | 'orgUnitName'>;
+type Directory = Pick<Session, 'displayName' | 'orgUnitName' | 'isManager'>;
 
 /**
- * The caller's names from the directory, through `GET /v1/me/data`. A 404
- * there means the caller is not in the directory, which is a known state:
- * the header shows the IDs and the My data page explains why. Any other
- * failure is an error, not a reason to show IDs quietly.
+ * The caller's names and roles from the directory, through `GET /v1/me/data`.
+ * A 404 there means the caller is not in the directory, which is a known
+ * state: the header shows the IDs and the My data page explains why. Someone
+ * not in the directory has no reports. Any other failure is an error, not a
+ * reason to show IDs quietly.
  */
-async function directoryNames(config: ApiServerConfig, requestId: string): Promise<Names> {
+async function fromDirectory(config: ApiServerConfig, requestId: string): Promise<Directory> {
   const response = await fetchApi(config, 'me/data', requestId);
-  if (response.status === 404) return { displayName: null, orgUnitName: null };
+  if (response.status === 404) return { displayName: null, orgUnitName: null, isManager: false };
   if (!response.ok) {
     throw new UpstreamError(
       502,
@@ -37,9 +38,10 @@ async function directoryNames(config: ApiServerConfig, requestId: string): Promi
       'The response from /v1/me/data does not match the contract in packages/contracts. The API and dashboard disagree on its shape.',
     );
   }
-  const { engineer } = parsed.data;
+  const { engineer, roles } = parsed.data;
   return {
     displayName: engineer.name,
+    isManager: roles.includes(api.Role.Manager),
     // The org unit shown is the configured one. Its name only applies if the
     // directory puts the caller in that same unit.
     orgUnitName: engineer.orgUnit.id === config.devOrgUnit ? engineer.orgUnit.name : null,
@@ -61,9 +63,9 @@ export async function GET(): Promise<Response> {
     return NextResponse.json(session, { headers: NO_STORE });
   }
 
-  let names;
+  let directory;
   try {
-    names = await directoryNames(config, requestId);
+    directory = await fromDirectory(config, requestId);
   } catch (error) {
     if (error instanceof UpstreamError) {
       return problemResponse(error.status, error.message, requestId);
@@ -74,7 +76,7 @@ export async function GET(): Promise<Response> {
     mode: ServerMode.Api,
     engineerId: config.devEngineer,
     orgUnitId: config.devOrgUnit,
-    ...names,
+    ...directory,
     isAdmin: (config.devRoles ?? '')
       .split(',')
       .map((role) => role.trim())

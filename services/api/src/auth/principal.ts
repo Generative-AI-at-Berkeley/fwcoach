@@ -1,13 +1,10 @@
+import { api } from '@fwcoach/contracts';
 import type { FastifyRequest } from 'fastify';
 import type pg from 'pg';
 
-export const Role = {
-  Engineer: 'engineer',
-  /** Has at least one direct report today. Derived, never assigned. */
-  Manager: 'manager',
-  PlatformAdmin: 'platform_admin',
-} as const;
-export type Role = (typeof Role)[keyof typeof Role];
+/** Defined in the contract, because `/v1/me/data` returns the caller's roles. */
+export const Role = api.Role;
+export type Role = api.Role;
 
 export interface Principal {
   engineerId: string;

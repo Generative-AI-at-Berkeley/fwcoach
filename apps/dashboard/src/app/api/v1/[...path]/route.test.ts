@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { logger } from '@/lib/logger';
+
 import { GET } from './route';
+
+vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
 
 const call = (path: string[], init?: RequestInit) =>
   GET(
@@ -14,6 +18,7 @@ const call = (path: string[], init?: RequestInit) =>
   );
 
 afterEach(() => {
+  vi.clearAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -86,6 +91,12 @@ describe('API proxy', () => {
     const body = (await response.json()) as { detail: string; requestId: string };
     expect(body.detail).toContain('Could not reach the API');
     expect(body.requestId).toBe(response.headers.get('x-request-id'));
+    // The internal address is logged on this server, never sent to the browser.
+    expect(body.detail).not.toContain('api.test');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ apiBaseUrl: 'http://api.test', requestId: body.requestId }),
+      'API unreachable',
+    );
   });
 
   it('answers 504 when the API does not answer in time', async () => {
@@ -106,12 +117,18 @@ describe('API proxy', () => {
     const response = await call(['skills', 'adoption']);
     expect(response.status).toBe(504);
     expect(response.headers.get('content-type')).toBe('application/problem+json');
-    expect(await response.json()).toMatchObject({
+    const body: unknown = await response.json();
+    expect(body).toMatchObject({
       type: 'about:blank',
       title: 'Gateway Timeout',
       status: 504,
       detail: expect.stringContaining('API_TIMEOUT_MS') as unknown,
       requestId: response.headers.get('x-request-id'),
     });
+    expect(JSON.stringify(body)).not.toContain('api.test');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ apiBaseUrl: 'http://api.test' }),
+      'API did not answer in time',
+    );
   });
 });

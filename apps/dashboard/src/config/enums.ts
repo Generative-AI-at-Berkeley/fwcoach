@@ -14,6 +14,18 @@ export type ServerMode = (typeof ServerMode)[keyof typeof ServerMode];
  */
 export const PLATFORM_ADMIN_ROLE = 'platform_admin';
 
+/**
+ * Who a page is for. Navigation offers a page only to its audience, so
+ * default navigation never lands on a 403. The API still checks every route.
+ */
+export const Audience = {
+  Everyone: 'everyone',
+  /** Someone with a direct report today, or an admin. */
+  Managers: 'managers',
+  Admins: 'admins',
+} as const;
+export type Audience = (typeof Audience)[keyof typeof Audience];
+
 export const Theme = {
   Light: 'light',
   Dark: 'dark',

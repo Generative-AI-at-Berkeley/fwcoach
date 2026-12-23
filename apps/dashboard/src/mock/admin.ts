@@ -1,4 +1,4 @@
-import type { api } from '@fwcoach/contracts';
+import { api } from '@fwcoach/contracts';
 
 import type { DayRange } from '@/lib/range';
 import { eachDay } from '@/lib/range';
@@ -198,6 +198,7 @@ export function myData(range: DayRange, cursor: string | null): api.MyData {
       name: me?.name ?? MOCK_VIEWER.displayName,
       orgUnit: { id: MOCK_VIEWER.orgUnitId, name: ORG_UNITS[MOCK_VIEWER.orgUnitId] },
     },
+    roles: [api.Role.Engineer, api.Role.Manager, api.Role.PlatformAdmin],
     range,
     dataThrough: lastDay(range),
     devices: [

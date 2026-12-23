@@ -3,6 +3,7 @@ import { parseProblem } from '@fwcoach/testkit';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { AggregateRoute } from '../access/small-population.js';
 import { buildApp } from '../app.js';
 import { Role } from '../auth/principal.js';
 import { AuthMode } from '../config.js';
@@ -611,11 +612,57 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
     });
   });
 
-  it('no route returns individual engineers, so none can be ordered by usage', async () => {
+  it('lists direct reports as of the last day by name, with signals only from visible days', async () => {
+    const own = api.LeaderRollup.parse((await get(`/v1/leaders/${m1}/rollup?${range}`, m1)).json());
+    // b moved to m2 before the last day, so m1 lists only a.
+    expect(own.directReports).toEqual([
+      {
+        engineerId: a,
+        name: 'Synthetic A',
+        harnesses: [claude],
+        skillsInstalled: 2,
+        skillsNeverUsed: 1,
+      },
+    ]);
+
+    const m2Rollup = api.LeaderRollup.parse(
+      (await get(`/v1/leaders/${m2}/rollup?${range}`, m2)).json(),
+    );
+    // b's Cursor session before the reorg and inventory are m1's days, not m2's.
+    expect(m2Rollup.directReports.map((r) => [r.engineerId, r.harnesses])).toEqual([
+      [b, [Harness.Cursor]],
+      [c, [Harness.Kiro]],
+    ]);
+
+    const top = api.LeaderRollup.parse(
+      (await get(`/v1/leaders/${lead}/rollup?${range}`, lead)).json(),
+    );
+    expect(top.directReports.map((r) => r.name)).toEqual([
+      'Synthetic Manager One',
+      'Synthetic Manager Two',
+    ]);
+  });
+
+  it('logs each listed report as a view, and a refused rollup logs nobody', async () => {
+    const logged = async () =>
+      (
+        await db.owner.query<{ subject_id: string }>(
+          'select subject_id from app.access_log where viewer_id = $1 and route = $2 order by subject_id',
+          [m2, AggregateRoute.LeaderRollup],
+        )
+      ).rows.map((row) => row.subject_id);
+    const start = await logged();
+    expect((await get(`/v1/leaders/${m2}/rollup?${range}`, m2)).statusCode).toBe(200);
+    expect(await logged()).toEqual([...start, b, c].sort());
+    const afterRefusal = await logged();
+    expect((await get(`/v1/leaders/${m1}/rollup?${range}`, m2)).statusCode).toBe(403);
+    expect(await logged()).toEqual(afterRefusal);
+  });
+
+  it('no route orders people by usage: reports name nobody, leaders list people by name', async () => {
     const paths = [
       `/v1/org/ou-eng/overview?${range}`,
       `/v1/org/ou-eng/trend?${range}`,
-      `/v1/leaders/${lead}/rollup?${range}&depth=2`,
       `/v1/skills/adoption?${range}`,
       `/v1/practice/health?${range}`,
     ];
@@ -625,9 +672,12 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
       for (const id of individuals) expect(res.body, path).not.toContain(id);
       expect(res.body, path).not.toContain('engineerId');
     }
-    const leader = api.LeaderRollup.parse((await get(paths[2] ?? '', lead, true)).json());
-    expect(leader.directReports).toEqual([]);
-    // Teams are named, and come back by manager name, not by any total.
+    const leader = api.LeaderRollup.parse(
+      (await get(`/v1/leaders/${lead}/rollup?${range}&depth=2`, lead, true)).json(),
+    );
+    // Direct reports and teams come back by name, not by any total.
+    const people = leader.directReports.map((report) => report.name);
+    expect(people).toEqual([...people].sort((x, y) => x.localeCompare(y)));
     const names = leader.teams.map((team) => team.managerName);
     expect(names).toEqual([...names].sort((x, y) => x.localeCompare(y)));
   });

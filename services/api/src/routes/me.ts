@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 
+import type { Principal } from '../auth/principal.js';
 import { withCaller } from '../db.js';
 import { findPerson } from '../directory/people.js';
 import { DETAIL_RETENTION_MONTHS } from '../jobs/retention.js';
@@ -55,7 +56,7 @@ export function registerMyData(app: FastifyInstance, pool: pg.Pool): void {
 
     const { principal } = request;
     const data = await withCaller(pool, principal, (client) =>
-      myData(client, principal.engineerId, range, after, query.data.explain),
+      myData(client, principal, range, after, query.data.explain),
     );
     if (data === null) {
       return problem(reply, 404, ProblemDetail.NotInDirectory);
@@ -66,7 +67,7 @@ export function registerMyData(app: FastifyInstance, pool: pg.Pool): void {
 
 async function myData(
   client: pg.PoolClient,
-  engineerId: string,
+  { engineerId, roles }: Principal,
   range: DayRange,
   after: EventCursor | null,
   explain: boolean,
@@ -164,6 +165,7 @@ async function myData(
 
   return {
     engineer,
+    roles,
     range,
     dataThrough: await dataThrough(client, range),
     devices: devices.rows,

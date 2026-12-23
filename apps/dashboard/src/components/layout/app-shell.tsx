@@ -8,7 +8,7 @@ import { type ReactNode, useSyncExternalStore } from 'react';
 import { FreshworksLogo } from '@/components/layout/freshworks-logo';
 import { SessionNote } from '@/components/layout/session-note';
 import { ThemeToggle } from '@/components/layout/theme-toggle';
-import { LANDING_ROUTE, NAV_GROUPS } from '@/config/nav';
+import { visibleNavGroups } from '@/config/nav';
 import { useWithRange } from '@/hooks/use-range';
 import { useSession } from '@/hooks/use-session';
 
@@ -23,7 +23,6 @@ const noop = () => () => undefined;
 function Rail() {
   const pathname = usePathname();
   const session = useSession();
-  const isAdmin = session.data?.isAdmin ?? false;
   // Dew's Tooltip reads `document` while rendering, so it joins after hydration.
   const mounted = useSyncExternalStore(
     noop,
@@ -34,7 +33,7 @@ function Rail() {
   const withRange = useWithRange();
   return (
     <nav className={styles.rail} aria-label="Main">
-      {NAV_GROUPS.filter((group) => !group.adminOnly || isAdmin).map((group) => (
+      {visibleNavGroups(session.data ?? null).map((group) => (
         <ul key={group.label} className={styles.group} aria-label={group.label}>
           {group.items.map((item) => {
             const active = item.isActive(pathname);
@@ -107,7 +106,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className={styles.top}>
         <TopNavigation aria-label="Product">
           <TopNavigation.Left>
-            <NextLink href={LANDING_ROUTE} className={styles.product} aria-label="Home">
+            {/* "/" picks the landing page from the caller's roles. */}
+            <NextLink href="/" className={styles.product} aria-label="Home">
               <FreshworksLogo height={26} />
             </NextLink>
           </TopNavigation.Left>

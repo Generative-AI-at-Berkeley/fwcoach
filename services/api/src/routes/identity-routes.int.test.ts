@@ -165,6 +165,8 @@ describe.runIf(ownerUrl && appUrl)('BE-2 routes', () => {
         name: 'Test idr-a2',
         orgUnit: { id: 'idr-dept', name: 'idr-dept' },
       });
+      // No reports today, so the dashboard offers only their own pages.
+      expect(body.roles).toEqual([api.Role.Engineer]);
       expect(body.devices).toEqual([
         {
           deviceId: 'idr-device-idr-a2',
@@ -214,6 +216,7 @@ describe.runIf(ownerUrl && appUrl)('BE-2 routes', () => {
     it("returns only the caller: a manager sees their own rows, not a report's", async () => {
       const body = parseContract(api.MyData, await get(`/v1/me/data?${YEAR}`, as('idr-mb')));
       expect(body.engineer.id).toBe('idr-mb');
+      expect(body.roles).toEqual([api.Role.Engineer, api.Role.Manager]);
       expect(body.totalEvents).toBe(0);
       expect(body.devices).toEqual([]);
     });
