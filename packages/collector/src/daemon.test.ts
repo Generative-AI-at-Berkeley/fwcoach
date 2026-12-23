@@ -1121,6 +1121,46 @@ describe('emitHeartbeat', () => {
     expect(second?.data).toMatchObject({ dropped: 3 });
   });
 
+  it('reports format drift per harness since the previous heartbeat, counts only', async () => {
+    const clock = { ms: T0 };
+    const totals = { unknownRecordTypes: 2, unknownFields: 5, unparsableLines: 1 };
+    const drifting: HarnessAdapter = {
+      ...adapter(0),
+      drift: () => ({ ...totals, namesDropped: 0, names: { 'record:new-type': 2 } }),
+    };
+    const d = { ...heartbeatDeps(clock), adapters: [drifting, adapter(0)] };
+    const state = newDaemonState();
+
+    await emitHeartbeat(d, live(), state);
+    totals.unknownFields += 3;
+    clock.ms = T0 + 300_000;
+    await emitHeartbeat(d, live(), state);
+
+    const [first, second] = await d.buffer.peek({ maxEvents: 10, maxBytes: 1_000_000 });
+    expect(first?.data).toMatchObject({
+      drift: [
+        {
+          harness: Harness.ClaudeCode,
+          unknown_record_types: 2,
+          unknown_fields: 5,
+          unparsable_lines: 1,
+        },
+      ],
+    });
+    expect(second?.data).toMatchObject({
+      drift: [
+        {
+          harness: Harness.ClaudeCode,
+          unknown_record_types: 0,
+          unknown_fields: 3,
+          unparsable_lines: 0,
+        },
+      ],
+    });
+    // A drift name is a format key. Only the counts leave the machine.
+    expect(JSON.stringify(first)).not.toContain('new-type');
+  });
+
   it('reports the last successful upload from before a restart', async () => {
     const clock = { ms: T0 };
     const d = heartbeatDeps(clock);

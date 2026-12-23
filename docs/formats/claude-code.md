@@ -63,12 +63,12 @@ this table is counted as drift (`drift.ts`):
 - A record type that is not a short identifier (`^[a-z][\w-]{0,63}$`) is
   counted as `record:(other)`, and a field key that is not one as
   `field:<scope>.(other)`. A corrupt line can put any text in either, and
-  drift names go to logs and the heartbeat, so a transcript value is never a
-  name.
+  drift names go to the log, so a transcript value is never a name.
 - Up to 200 names are kept. Sightings past that are counted in
   `namesDropped` and still in the totals.
-- Every count is cumulative since the adapter started and only grows. AG-1
-  diffs two heartbeat snapshots to get drift per interval.
+- Every count is cumulative since the adapter started and only grows. Each
+  `daemon_heartbeat` carries the counts since the previous one in
+  `data.drift`, per harness. Names are not sent.
 
 ## Fields we read
 

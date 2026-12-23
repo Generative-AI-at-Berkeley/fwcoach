@@ -26,6 +26,7 @@ export {
   COLLECTOR_IDE,
   CredentialState,
   DaemonHeartbeatData,
+  HarnessDrift,
   UploadState,
 } from './events/daemon-heartbeat.js';
 export { CollectorRejectReason, EventRejectedData } from './events/event-rejected.js';

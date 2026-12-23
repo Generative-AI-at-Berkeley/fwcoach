@@ -10,6 +10,14 @@
       "expires_at": "2026-11-03T09:00:00.000Z",
       "state": "present"
     },
+    "drift": [
+      {
+        "harness": "claude-code",
+        "unknown_fields": 0,
+        "unknown_record_types": 1,
+        "unparsable_lines": 0
+      }
+    ],
     "dropped": 2,
     "upload": {
       "last_success_at": "2026-10-07T11:40:02.311Z",
