@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,6 +86,40 @@ describe('ClaudeCodeAdapter', () => {
     temps.push(dir);
     return dir;
   }
+
+  /** Every entry under `root` with its mode, size and times, sorted by path. */
+  function snapshot(root: string): string[] {
+    return readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .sort()
+      .map((entry) => {
+        const s = statSync(join(root, entry));
+        return `${entry} ${String(s.mode)} ${String(s.size)} ${String(s.mtimeMs)} ${String(s.ctimeMs)}`;
+      });
+  }
+
+  function chmodTree(root: string, file: number, dir: number): void {
+    for (const entry of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+      const path = join(root, entry);
+      chmodSync(path, statSync(path).isDirectory() ? dir : file);
+    }
+    chmodSync(root, dir);
+  }
+
+  it.each(cases)('%s: reads a read-only ~/.claude and changes nothing in it', async (name) => {
+    const root = copyCase(name);
+    chmodTree(root, 0o444, 0o555);
+    try {
+      const before = snapshot(root);
+      const first = await collect(root);
+      await collect(root, first.cursor);
+      expect(snapshot(root)).toEqual(before);
+      expect(first.observations).toEqual(
+        (await collect(join(FIXTURES, name, 'claude'))).observations,
+      );
+    } finally {
+      chmodTree(root, 0o644, 0o755);
+    }
+  });
 
   it('detects an install by its projects folder', async () => {
     await expect(

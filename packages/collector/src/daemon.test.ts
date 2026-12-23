@@ -532,6 +532,29 @@ describe('flushOnce', () => {
     expect(state.upload).toBe(UploadState.Ok);
   });
 
+  it('waits at least a Retry-After given as an HTTP-date', async () => {
+    // The uploader reads the date against the real clock. HTTP-dates have whole
+    // seconds, so 122 s ahead is at least 121 s once truncated.
+    const retryAt = new Date(Date.now() + 122_000).toUTCString();
+    let calls = 0;
+    const server = await ingest((events, res) => {
+      calls++;
+      reply(calls === 1 ? 429 : 200, {}, { 'retry-after': retryAt })(events, res);
+    });
+    const { d, clock, state } = flushDeps(server.url, { random: () => 0 });
+    await d.buffer.append([event(1)]);
+
+    await flushOnce(d, live(), state);
+    clock.ms = T0 + 120_000;
+    await flushOnce(d, live(), state);
+    expect(server.requests).toHaveLength(1);
+    clock.ms = T0 + 123_000;
+    await flushOnce(d, live(), state);
+
+    expect(server.requests).toHaveLength(2);
+    expect(await buffered(d)).toBe(0);
+  });
+
   // "No more 429s than the burst allows": the server lets `burst` requests
   // through back to back, so at most that many may be refused while the
   // collector learns its pace. Old behaviour hit a 429 on every flush. The
@@ -894,16 +917,25 @@ describe('collectOnce cursors', () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'fwcoach-cursors-'));
     writeFileSync(join(stateDir, CURSOR_FILE), '{"claude-code": ');
     const { adapter, since } = cursorAdapter();
+    const warnings: string[] = [];
+    const logger = pino({ level: 'warn' }, { write: (line: string) => warnings.push(line) });
 
     await collectOnce(
-      { ...deps([adapter]), cursors: FileCursorStore.open(stateDir, silent) },
+      { ...deps([adapter]), cursors: FileCursorStore.open(stateDir, logger) },
+      live(),
+    );
+    // A second start opens the new file without tripping over the old one.
+    await collectOnce(
+      { ...deps([adapter]), cursors: FileCursorStore.open(stateDir, logger) },
       live(),
     );
 
-    expect(since).toEqual([undefined]);
+    expect(since).toEqual([undefined, { offset: 1 }]);
     expect(
       readdirSync(stateDir).filter((f) => f.startsWith(`${CURSOR_FILE}.corrupt-`)),
     ).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('cursor file unreadable, moved aside');
   });
 });
 
