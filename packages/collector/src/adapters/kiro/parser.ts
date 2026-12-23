@@ -7,6 +7,17 @@ import type { Observation } from '../types.js';
 /** Where the credit amount on a turn's event was read (docs/formats/kiro.md). */
 export const TURN_CREDIT_SOURCE = 'kiro:messages.jsonl#usage_summary';
 export const CREDIT_UNIT = 'credit';
+/**
+ * Where the auxiliary credits were read: Kiro's per-session housekeeping,
+ * which `usage_summary` does not include. The rollup keys on this source.
+ */
+export const AUXILIARY_CREDIT_SOURCE = 'kiro:messages.jsonl#creditSplit.auxiliary';
+/**
+ * One generation per session for the auxiliary credits. The amount is a
+ * running session value, and the rollup keeps the newest value of a
+ * generation, so repeating it every turn counts it once.
+ */
+const AUXILIARY_GENERATION = 'auxiliary';
 
 /**
  * Every payload type Kiro 1.6.8 wrote in our test sessions. Anything else is
@@ -114,6 +125,8 @@ export function parseTurns(
   // sub_agent_start lines by sub-execution, so the completion can name the
   // agent and measure the run. Start and complete are in the same turn.
   const starts = new Map<string, Line>();
+  // The newest creditSplit with an auxiliary number in the turn being read.
+  let split: { line: Line; amount: number } | null = null;
   for (const p of parsed.slice(0, lastEnd + 1)) {
     if ('bad' in p) {
       if (p.bad === 'unparsable') drift.unparsable();
@@ -130,6 +143,14 @@ export function parseTurns(
     } else if (type === 'tool_result') {
       const failed = toolFailure(line, facts, toolNames);
       if (failed !== null) observations.push(failed);
+    } else if (type === 'turn_start') {
+      split = null;
+    } else if (type === 'session_metadata') {
+      const amount = auxiliaryAmount(line);
+      if (amount !== null) split = { line, amount };
+    } else if (type === 'turn_end') {
+      if (split !== null) observations.push(auxiliaryUsage(split.line, split.amount, facts));
+      split = null;
     } else if (type === 'usage_summary') {
       const usage = turnUsage(line, facts, drift);
       if (usage !== null) observations.push(usage);
@@ -329,6 +350,38 @@ function turnUsage(line: Line, facts: SessionFacts, drift: FormatDrift): Observa
         ...(Array.isArray(requestIds) && { loop_count: requestIds.length }),
         status: status ?? GenerationStatus.Unknown,
       },
+      tokens: {},
+    },
+  };
+}
+
+/** The `auxiliary` number of a `creditSplit` line, or null on any other line. */
+function auxiliaryAmount(line: Line): number | null {
+  if (line.payload['key'] !== 'creditSplit') return null;
+  const value = line.payload['value'];
+  if (typeof value !== 'object' || value === null) return null;
+  const amount = (value as Record<string, unknown>)['auxiliary'];
+  return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : null;
+}
+
+/**
+ * The auxiliary credits as of the end of a turn (docs/formats/kiro.md,
+ * "Tokens and credits"). Its own event, so the turn's credits stay what
+ * `usage_summary` says and the total matches what Kiro bills.
+ */
+function auxiliaryUsage(line: Line, amount: number, facts: SessionFacts): Observation {
+  return {
+    ...base(line, facts),
+    type: EventType.TokenUsage,
+    msg: 'token_usage',
+    credits: {
+      amount,
+      unit: CREDIT_UNIT,
+      source: AUXILIARY_CREDIT_SOURCE,
+      spent_at: line.timestamp,
+    },
+    data: {
+      generation: { id: AUXILIARY_GENERATION, status: GenerationStatus.Completed },
       tokens: {},
     },
   };

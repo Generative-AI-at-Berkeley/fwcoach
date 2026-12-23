@@ -2,10 +2,10 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { EventType } from '@fwcoach/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { KiroAdapter } from './index.js';
+import { TURN_CREDIT_SOURCE } from './parser.js';
 
 // Spec 6.1 and the AG-4 acceptance criteria: parsing 500 Kiro sessions adds
 // under 2 seconds to a cold run. 500 copies of the synthetic two-turn session,
@@ -47,7 +47,9 @@ describe('KiroAdapter performance', () => {
     const elapsed = performance.now() - started;
 
     expect(Object.keys(cursor)).toHaveLength(SESSIONS);
-    expect(observations.filter((o) => o.type === EventType.TokenUsage)).toHaveLength(SESSIONS * 2);
+    expect(observations.filter((o) => o.credits?.source === TURN_CREDIT_SOURCE)).toHaveLength(
+      SESSIONS * 2,
+    );
     if (PERF) expect(elapsed).toBeLessThan(BUDGET_MS);
   });
 });

@@ -121,7 +121,11 @@ count.
 - `auxiliary` (about 0.006 per session) is not part of `usage_summary.usage`.
   It appears at turn start with an empty `executionId`. It is likely session
   housekeeping such as title generation. Record it as its own credits record
-  so totals match what Kiro bills.
+  so totals match what Kiro bills. The adapter sends the `auxiliary` of the
+  last `creditSplit` in each turn as a `token_usage` with generation ID
+  `auxiliary`. It was the same in every turn of a session, so it is treated
+  as a running session value: the rollup keeps the newest value of a
+  generation, which counts it once per session and day.
 - `usage_summary.usage` includes `delegated`. In the spec run, final `main`
   (0.903) plus `delegated` (1.140) equalled `usage` (2.043). `delegated` grows
   only while a subagent runs and `main` only between runs. So the turn's

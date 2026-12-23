@@ -18,7 +18,7 @@ import { normalize } from '../../normalize/normalizer.js';
 import { ContentLevel, applyPolicy } from '../../policy/content-level.js';
 import type { Cursor, Observation } from '../types.js';
 import { KIRO_DIR_FORMAT, KiroAdapter } from './index.js';
-import { CREDIT_UNIT, TURN_CREDIT_SOURCE } from './parser.js';
+import { AUXILIARY_CREDIT_SOURCE, CREDIT_UNIT, TURN_CREDIT_SOURCE } from './parser.js';
 
 // Synthetic Kiro data, one folder per case: `kiro/` is a fake ~/.kiro.
 // Every free-text field and path contains CANARY. No event may contain it.
@@ -45,6 +45,13 @@ async function collect(dir: string, since?: Cursor) {
 
 function ofType(observations: Observation[], type: string): Observation[] {
   return observations.filter((o) => o.type === type);
+}
+
+/** The per-turn credit events, without the auxiliary credits Kiro bills beside them. */
+function turnCredits(observations: Observation[]): Observation[] {
+  return ofType(observations, EventType.TokenUsage).filter(
+    (o) => o.credits?.source === TURN_CREDIT_SOURCE,
+  );
 }
 
 describe('KiroAdapter.detect', () => {
@@ -96,7 +103,9 @@ describe('KiroAdapter.collect', () => {
     expect(observations.map((o) => o.type)).toEqual([
       EventType.SessionStart,
       EventType.TokenUsage,
+      EventType.TokenUsage,
       EventType.ToolFailed,
+      EventType.TokenUsage,
       EventType.TokenUsage,
     ]);
 
@@ -108,7 +117,9 @@ describe('KiroAdapter.collect', () => {
       model: { name: 'auto' },
     });
 
-    const turns = ofType(observations, EventType.TokenUsage);
+    const turns = ofType(observations, EventType.TokenUsage).filter(
+      (o) => o.credits?.source === TURN_CREDIT_SOURCE,
+    );
     expect(turns.map((t) => t.credits)).toEqual([
       {
         amount: 0.0668,
@@ -136,6 +147,28 @@ describe('KiroAdapter.collect', () => {
     const [failed] = ofType(observations, EventType.ToolFailed);
     // Kiro does not record why a tool failed, so the type is left out, not guessed.
     expect(failed?.data).toEqual({ tool: { name: 'execute_bash' } });
+  });
+
+  it('sends the auxiliary credits Kiro bills outside the turns, once per turn as its newest value', async () => {
+    const { observations } = await collect(root('normal'));
+    const auxiliary = observations.filter((o) => o.credits?.source === AUXILIARY_CREDIT_SOURCE);
+    // The rollup keeps the newest value per generation, so a constant ID
+    // per session counts the amount once however many turns repeat it.
+    expect(auxiliary.map((o) => [o.credits, o.data])).toEqual(
+      ['2026-11-20T10:00:06.000Z', '2026-11-20T10:10:06.000Z'].map((at) => [
+        { amount: 0.0058, unit: CREDIT_UNIT, source: AUXILIARY_CREDIT_SOURCE, spent_at: at },
+        { generation: { id: 'auxiliary', status: GenerationStatus.Completed }, tokens: {} },
+      ]),
+    );
+    for (const o of auxiliary) {
+      expect(o.session.sessionId).toBe(SESSION);
+      expect(normalize(o, ctx).ext.fwcoach?.credits?.source).toBe(AUXILIARY_CREDIT_SOURCE);
+    }
+  });
+
+  it('sends no auxiliary credits when the split carries no number', async () => {
+    const { observations } = await collect(root('subagent'));
+    expect(observations.filter((o) => o.credits?.source === AUXILIARY_CREDIT_SOURCE)).toEqual([]);
   });
 
   it('never invents tokens: Kiro token classes are left out, not zero', async () => {
@@ -178,7 +211,7 @@ describe('KiroAdapter.collect', () => {
   it('leaves a turn Kiro is still writing for a later pass, then reads it whole', async () => {
     const dir = copyCase('in-progress');
     const first = await collect(dir);
-    expect(ofType(first.observations, EventType.TokenUsage)).toHaveLength(1);
+    expect(turnCredits(first.observations)).toHaveLength(1);
     expect(ofType(first.observations, EventType.ToolFailed)).toHaveLength(0);
 
     // The rest of turn 2, as Kiro would append it.
@@ -190,8 +223,9 @@ describe('KiroAdapter.collect', () => {
     expect(second.observations.map((o) => o.type)).toEqual([
       EventType.ToolFailed,
       EventType.TokenUsage,
+      EventType.TokenUsage,
     ]);
-    expect(ofType(second.observations, EventType.TokenUsage)[0]?.credits?.amount).toBe(0.4732);
+    expect(turnCredits(second.observations)[0]?.credits?.amount).toBe(0.4732);
   });
 
   it('matches a single read when the same data arrives in two passes', async () => {
@@ -207,13 +241,17 @@ describe('KiroAdapter.collect', () => {
 
   it('stops before a half-written last line', async () => {
     const { observations } = await collect(root('truncated'));
-    expect(observations.map((o) => o.type)).toEqual([EventType.SessionStart, EventType.TokenUsage]);
+    expect(observations.map((o) => o.type)).toEqual([
+      EventType.SessionStart,
+      EventType.TokenUsage,
+      EventType.TokenUsage,
+    ]);
   });
 
   it('counts unknown records and unparsable lines as drift and keeps going', async () => {
     const adapter = new KiroAdapter({ root: root('drift') });
     const { observations } = await adapter.collect({ since: undefined, signal });
-    expect(ofType(observations, EventType.TokenUsage)).toHaveLength(1);
+    expect(turnCredits(observations)).toHaveLength(1);
     expect(adapter.drift()).toMatchObject({
       unknownRecordTypes: 1,
       unparsableLines: 1,
@@ -256,7 +294,7 @@ describe('KiroAdapter.collect', () => {
     const whole = readFileSync(messagesOf(root('normal')), 'utf8').split('\n');
     appendFileSync(messagesOf(dir), whole.slice(written).join('\n'));
     const third = await adapter.collect({ since: second.cursor, signal });
-    expect(ofType(third.observations, EventType.TokenUsage)).toHaveLength(1);
+    expect(turnCredits(third.observations)).toHaveLength(1);
     await adapter.collect({ since: third.cursor, signal });
     expect(adapter.drift().unparsableLines).toBe(1);
   });
@@ -269,7 +307,7 @@ describe('KiroAdapter.collect', () => {
     });
     const adapter = new KiroAdapter({ root: dir });
     const { observations } = await adapter.collect({ since: undefined, signal });
-    const turns = ofType(observations, EventType.TokenUsage);
+    const turns = turnCredits(observations);
     expect(turns).toHaveLength(2);
     for (const turn of turns) {
       expect(turn.data['generation']).toMatchObject({ status: GenerationStatus.Unknown });
@@ -286,7 +324,7 @@ describe('KiroAdapter.collect', () => {
     });
     const adapter = new KiroAdapter({ root: dir });
     const { observations } = await adapter.collect({ since: undefined, signal });
-    const [turn] = ofType(observations, EventType.TokenUsage);
+    const [turn] = turnCredits(observations);
     expect(turn?.data['generation']).not.toHaveProperty('loop_count');
     expect(() => normalize(turn!, ctx)).not.toThrow();
     expect(adapter.drift().names).toMatchObject({ 'value:usage_summary.requestIds': 2 });
@@ -303,7 +341,9 @@ describe('KiroAdapter.collect', () => {
     const second = await collect(dir, first.cursor);
     expect(second.observations.map((o) => o.type)).toEqual([
       EventType.TokenUsage,
+      EventType.TokenUsage,
       EventType.ToolFailed,
+      EventType.TokenUsage,
       EventType.TokenUsage,
     ]);
   });
