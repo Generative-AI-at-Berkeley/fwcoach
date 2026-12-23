@@ -30,7 +30,7 @@ interface ValueProps {
 export function Value({ value, format, missing = 'measured' }: ValueProps) {
   if (value === null) {
     return (
-      <span className={styles.unknown} title={MISSING[missing].why}>
+      <span className={styles.unknown} title={MISSING[missing].why} data-missing>
         {MISSING[missing].text}
       </span>
     );

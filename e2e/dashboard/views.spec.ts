@@ -631,3 +631,134 @@ test('practice health lists every department in full', async ({ page }) => {
   });
   expect(cut).toBe(false);
 });
+
+test('skill adoption compares only against a period that has data', async ({ page }) => {
+  // The view also asks for the period before. When no day in it was rolled up,
+  // the API answers zeros with dataThrough null: unknown, not zero adoption.
+  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+  await page.route(
+    (url) => SKILLS.test(url.pathname) && (url.searchParams.get('to') ?? '') < twoDaysAgo,
+    async (route) => {
+      const response = await route.fetch();
+      const data = api.SkillAdoption.parse(await response.json());
+      data.dataThrough = null;
+      data.totals = {
+        ...data.totals,
+        engineersWithSkills: 0,
+        engineersUsingSkills: 0,
+        engineersUsingLast7Days: 0,
+        trend: [],
+      };
+      data.skills = [];
+      await route.fulfill({ response, json: data });
+    },
+  );
+  await page.goto('/skills');
+  await page.waitForLoadState('networkidle');
+  const using = kpi(page, 'Engineers using skills');
+  await expect(using).toBeVisible();
+  await expect(using).not.toContainText('pts');
+});
+
+/** How many lines the first child of each element takes: the value, not the "of" after it. */
+function valueLines(elements: Locator): Promise<{ text: string; lines: number }[]> {
+  return elements.evaluateAll((els) =>
+    els.map((el) => {
+      const range = document.createRange();
+      if (el.firstChild) range.selectNode(el.firstChild);
+      const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+      return { text: el.firstChild?.textContent ?? '', lines };
+    }),
+  );
+}
+
+for (const [path, apiPath] of [
+  ['/org', ORG],
+  ['/leaders', LEADER],
+] as const) {
+  test(`no KPI value on ${path} breaks across lines, "Not measured" included`, async ({ page }) => {
+    await rewrite(page, apiPath, (body) => {
+      const totals = (path === '/org' ? body : body['total']) as Record<string, unknown>;
+      totals['cost'] = { costUsd: null, costCoverage: 0 };
+      totals['subagentShare'] = null;
+    });
+    await page.goto(path);
+    await expect(kpi(page, 'Subagent share')).toContainText(NOT_MEASURED);
+    const values = await valueLines(page.locator('[data-kpi-value]'));
+    expect(values.length).toBeGreaterThan(0);
+    expect(values.filter((v) => v.lines > 1)).toEqual([]);
+  });
+}
+
+/** Cards whose content reaches past their bottom edge, so it is cut off or drawn over the next card. */
+function spilled(page: Page): Promise<string[]> {
+  return page.locator('.fw-card').evaluateAll((cards) =>
+    cards.flatMap((card) => {
+      const bottom = card.getBoundingClientRect().bottom;
+      const over = [...card.querySelectorAll('*')].some((el) => {
+        const box = el.getBoundingClientRect();
+        return box.height > 0 && box.bottom > bottom + 1;
+      });
+      return over ? [card.getAttribute('aria-label') ?? card.textContent.slice(0, 40)] : [];
+    }),
+  );
+}
+
+for (const path of ['/skills', '/leaders', '/org', '/practice', '/me', '/admin/fleet']) {
+  test(`no card on ${path} spills its content`, async ({ page }) => {
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.fw-card').first()).toBeVisible();
+    expect(await spilled(page)).toEqual([]);
+  });
+}
+
+test('a fleet on many collector versions stays inside its card', async ({ page }) => {
+  await rewrite(page, /^\/api\/v1\/fleet\/health$/, (body) => {
+    body['agentVersions'] = Array.from({ length: 12 }, (_, i) => ({
+      version: `0.${String(12 - i)}.0`,
+      devices: 1,
+    }));
+  });
+  await page.goto('/admin/fleet');
+  await expect(page.getByRole('region', { name: 'Collector versions' })).toContainText('0.12.0');
+  expect(await spilled(page)).toEqual([]);
+});
+
+test('fleet health with no devices says so in every card', async ({ page }) => {
+  await rewrite(page, /^\/api\/v1\/fleet\/health$/, (body) => {
+    body['devices'] = { total: 0, reportingLastDay: 0, quiet: 0, silent: 0, unassigned: 0 };
+    body['agentVersions'] = [];
+    body['uploads'] = [];
+    body['rejections'] = [];
+    body['harnesses'] = [];
+    body['quietDevices'] = [];
+    body['silentDevices'] = [];
+  });
+  await page.goto('/admin/fleet');
+  await expect(kpi(page, 'Records rejected')).toContainText('No records received');
+  // No card is blank, and none says more days or an all-clear would help.
+  for (const section of await page.locator('section.fw-card').all()) {
+    const title = (await section.getAttribute('aria-label')) ?? '';
+    const text = (await section.innerText()).replace(title, '').trim();
+    expect(text, `${title} is blank`).not.toBe('');
+  }
+  await expect(page.getByText('Pick a longer period')).toHaveCount(0);
+  await expect(page.getByText('Every device is reporting')).toHaveCount(0);
+});
+
+test('my data shows an API error once', async ({ page }) => {
+  const detail = 'You are not in the directory, so there is nothing to show.';
+  await page.route(
+    (url) => url.pathname === '/api/v1/me/data',
+    (route) =>
+      route.fulfill({
+        status: 404,
+        contentType: api.PROBLEM_CONTENT_TYPE,
+        json: api.problem(404, detail),
+      }),
+  );
+  await page.goto('/me');
+  await expect(page.getByText(detail).first()).toBeVisible();
+  await expect(page.getByText(detail)).toHaveCount(1);
+});

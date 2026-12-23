@@ -77,7 +77,7 @@ export function Figure({ label, value, of, delta, note, definition }: FigureProp
           <Defined label={label} definition={definition} />
         </div>
         <div className={styles.valueRow}>
-          <p className={styles.value}>
+          <p className={styles.value} data-kpi-value>
             {value}
             {of && <span className={styles.of}> {of}</span>}
           </p>
