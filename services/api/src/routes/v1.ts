@@ -61,9 +61,9 @@ export function v1(config: V1Options) {
     registerMyData(app, config.pool);
     registerEngineerDetail(app, config.pool, sqlAccessPolicy);
     registerAccessLog(app, config.pool);
-    registerUsageReports(app, config.pool);
-    registerSkillAdoption(app, config.pool);
-    registerPracticeHealth(app, config.pool);
+    registerUsageReports(app, config.pool, sqlAccessPolicy);
+    registerSkillAdoption(app, config.pool, sqlAccessPolicy);
+    registerPracticeHealth(app, config.pool, sqlAccessPolicy);
     registerFleetHealth(app, config.pool);
   };
 }

@@ -2,6 +2,8 @@ import { api } from '@fwcoach/contracts';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 
+import type { AccessPolicy } from '../access/policy.js';
+import { AggregateRoute, recordSmallPopulations } from '../access/small-population.js';
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
 import { problem } from '../problem.js';
@@ -96,7 +98,7 @@ function ruleRows(rules: readonly RuleRow[], findings: readonly FindingRow[]): a
  * the caller's scope and never names them. Managers see their subtree as it
  * was each day, admins everyone.
  */
-export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
+export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool, policy: AccessPolicy) {
   app.get('/practice/health', async (request, reply) => {
     const range = reportRange(request.query);
     if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range.');
@@ -129,14 +131,14 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
           );
         }
         const through = await evaluatedThrough(client, range);
-        const { rows: roster } = await client.query<{ count: number }>(
-          `select count(*)::int as count from app.engineer
+        const { rows: roster } = await client.query<{ employee_id: string }>(
+          `select employee_id from app.engineer
            where $4 or exists (
              select from (select day from app.rollup_day where day between $2 and $3
                union select $2::date) d where app.reports_to($1, employee_id, d.day))`,
           [principal.engineerId, range.from, through ?? range.from, admin],
         );
-        const engineersInScope = roster[0]?.count ?? 0;
+        const engineersInScope = roster.length;
         if (!admin && engineersInScope === 0) {
           const { rows } = await client.query<{ allowed: boolean }>(
             `select exists(select 1 from app.manager_edge where manager_id = $1
@@ -145,6 +147,9 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
           );
           if (!rows[0]?.allowed) return problem(reply, 403, 'No authorized reports in this scope.');
         }
+        await recordSmallPopulations(policy, client, principal, AggregateRoute.PracticeHealth, [
+          roster.map((row) => row.employee_id),
+        ]);
         const scope = [range.from, through, principal.engineerId, admin];
         const findings = through ? (await client.query<FindingRow>(findingsQuery, scope)).rows : [];
         const active = through
@@ -179,7 +184,7 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool) {
           rules: through ? ruleRows(rules, findings) : [],
         });
       },
-      { snapshot: true },
+      { audited: true },
     );
   });
 }

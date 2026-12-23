@@ -52,7 +52,7 @@ Data reads go through `withCaller` in `src/db.ts`.
 | Route                                       | Who can call it                                                        | Ticket |
 | ------------------------------------------- | ---------------------------------------------------------------------- | ------ |
 | `GET /v1/me/data`                           | Anyone, for themselves. Includes the raw rows behind their numbers.    | BE-2   |
-| `GET /v1/org/{orgUnitId}/overview`          | Managers of that unit, admins                                          | BE-3   |
+| `GET /v1/org/{orgUnitId}/overview`          | Managers of that unit, admins. Small populations write `access_log`.   | BE-3   |
 | `GET /v1/org/{orgUnitId}/trend`             | Managers of that unit, admins. Org totals per day, no people.          | BE-3   |
 | `GET /v1/leaders/{managerId}/rollup?depth=` | That manager and their chain, admins                                   | BE-3   |
 | `GET /v1/engineers/{engineerId}`            | The engineer, their chain as of the date, admins. Writes `access_log`. | BE-2   |
@@ -100,6 +100,30 @@ Data reads go through `withCaller` in `src/db.ts`.
   actually measured, so a gap never reads as zero.
 - No endpoint returns people ordered by volume. Distributions, not rankings.
 - Unknown is `null`, never `0`.
+
+### Small populations write the access log
+
+An aggregate over a handful of people shows each of them as clearly as their
+own page does. So when the population behind an aggregate route is under 5
+people (`SMALL_POPULATION` in `services/api/src/access/small-population.ts`,
+the same floor as the department skill share), a 200 writes one
+`access_log` row per person in it, in the same transaction as the read. The
+route value is the route template, such as `/v1/org/{orgUnitId}/overview`.
+The numbers returned do not change. A 400, 403, 404 or 503 writes none.
+
+The population per route:
+
+| Route                                   | Population                                                                                                                                                                               |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/v1/org/{orgUnitId}/overview`, `trend` | Everyone in the unit's subtree whom the caller could see on the first day or any rolled-up day of the range: the response's `engineers`.                                                 |
+| `/v1/leaders/{managerId}/rollup`        | The leader's subtree as the caller could see it in the range (`total.engineers`), and separately each team in `teams`. A team under 5 logs its members even when the total is 5 or more. |
+| `/v1/skills/adoption`                   | `totals.engineersInScope`: the caller's reports on the first day or any rolled-up day of the range, or everyone for an admin.                                                            |
+| `/v1/practice/health`                   | `totals.engineersInScope`, counted the same way through the last evaluated day.                                                                                                          |
+
+A person is logged once per request, however many of its groups they are
+in. Breakdowns that count people with a property, such as findings per
+department, are not populations and do not log. `/v1/fleet/health` lists
+device owners, not usage, and does not log.
 
 ### Organization and leader rollups
 

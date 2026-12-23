@@ -3,6 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 
+import type { AccessPolicy } from '../access/policy.js';
+import { AggregateRoute, recordSmallPopulations } from '../access/small-population.js';
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
 import {
@@ -169,7 +171,11 @@ type TrendRow = {
   priced_requests: number;
 };
 
-export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
+/**
+ * Each route writes access_log for the people it covers when they are under
+ * SMALL_POPULATION (docs/api.md), in the same transaction as the read.
+ */
+export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy: AccessPolicy) {
   app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/overview', async (request, reply) => {
     const range = reportRange(request.query);
     const query = explainQuery.safeParse(request.query);
@@ -189,6 +195,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
         const scope = await orgScope(client, params, admin);
         if (!scope.ok) return problem(reply, scope.status, scope.detail);
         const { roster, unit } = scope;
+        await recordSmallPopulations(policy, client, caller, AggregateRoute.OrgOverview, [roster]);
         const { rows } = await client.query<Usage>(
           `with member as (${orgMembership}), ${measurements}`,
           params,
@@ -236,7 +243,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
           sessionsPerEngineer: distribution(roster, rows),
         });
       },
-      { snapshot: true },
+      { audited: true },
     );
   });
 
@@ -252,6 +259,9 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
         const params = [range.from, range.to, request.params.orgUnitId, caller.engineerId, admin];
         const scope = await orgScope(client, params, admin);
         if (!scope.ok) return problem(reply, scope.status, scope.detail);
+        await recordSmallPopulations(policy, client, caller, AggregateRoute.OrgTrend, [
+          scope.roster,
+        ]);
         const { rows } = await client.query<TrendRow>(orgTrend, params);
         return api.OrgTrend.parse({
           orgUnit: scope.unit,
@@ -273,7 +283,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
           })),
         });
       },
-      { snapshot: true },
+      { audited: true },
     );
   });
 
@@ -299,7 +309,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
           if (!(await reportPolicyReady(client)))
             return problem(reply, 503, 'Rollup access is unavailable.');
           const params = [range.from, range.to, target, caller.engineerId, admin];
-          const roster = await client.query(
+          const roster = await client.query<{ engineer_id: string }>(
             `select distinct engineer_id from (${leaderMembership}) member`,
             params,
           );
@@ -333,14 +343,17 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
             [...params, query.data.depth],
           );
           const summaries = [];
+          // A team under the floor shows its members even when the total does not.
+          const populations = [roster.rows.map((row) => row.engineer_id)];
           for (const team of teams.rows) {
             const member = `${leaderMembership} and d.day = any($7::date[])
             and app.reports_to($6, e.employee_id, d.day)`;
             const perTeam = [...params, team.id, team.days];
-            const members = await client.query(
+            const members = await client.query<{ engineer_id: string }>(
               `select distinct engineer_id from (${member}) s`,
               perTeam,
             );
+            populations.push(members.rows.map((row) => row.engineer_id));
             const usage = await client.query<Usage>(
               `with member as (${member}), ${measurements}`,
               perTeam,
@@ -355,6 +368,13 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
               ),
             });
           }
+          await recordSmallPopulations(
+            policy,
+            client,
+            caller,
+            AggregateRoute.LeaderRollup,
+            populations,
+          );
           const { rows: chain } = await client.query<{ id: string; name: string }>(
             `
           with recursive chain(id, level, visited) as (
@@ -386,7 +406,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool) {
             directReports: [],
           });
         },
-        { snapshot: true },
+        { audited: true },
       );
     },
   );
