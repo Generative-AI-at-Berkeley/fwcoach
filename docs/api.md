@@ -326,5 +326,6 @@ With no range it covers the last seven UTC days, today included. It returns
   collector's own events are left out.
 - `bufferEvictions` sums `buffer.evicted` over the `daemon_heartbeat` events
   in the range. It is `null` when no heartbeat arrived.
-- `credentialsExpiring` counts devices whose newest unrevoked credential has
-  expired or expires within 7 days.
+- `credentialsExpiring` counts fleet devices whose newest unrevoked
+  credential has expired or expires within 7 days. A departed owner's device
+  is not counted.
