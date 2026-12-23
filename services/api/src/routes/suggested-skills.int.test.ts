@@ -235,3 +235,74 @@ describe.runIf(ownerUrl && appUrl)('suggested skills', () => {
     expect(parseContract(api.EngineerDetail, response).suggestedSkills).toEqual([]);
   });
 });
+
+/**
+ * The unseen floor must hold on every day of the range, not only its first
+ * and last. sgb-dept has 6 people: sgb-m and the five who report to sgb-m.
+ * sgb-x reports to sgb-o, outside sgb-m's subtree, from 2026-09-05 to
+ * 2026-09-20, and uses the skill on 2026-09-10. sgb-m may read sgb-x on
+ * 2026-09-01 and 2026-09-30, but not on 2026-09-10.
+ */
+const AWAY_ORG: SyntheticPerson[] = [
+  person('sgb-m', null, 'sgb-dept'),
+  ...['sgb-e1', 'sgb-e2', 'sgb-e3', 'sgb-e4'].map((id) => person(id, 'sgb-m', 'sgb-dept')),
+  person('sgb-x', 'sgb-m', 'sgb-dept'),
+  { ...person('sgb-x', 'sgb-o', 'sgb-dept'), effectiveFrom: new Date('2026-09-05T00:00:00Z') },
+  { ...person('sgb-x', 'sgb-m', 'sgb-dept'), effectiveFrom: new Date('2026-09-20T00:00:00Z') },
+  person('sgb-o', null, 'sgb-other'),
+];
+
+describe.runIf(ownerUrl && appUrl)('suggested skills across a move away and back', () => {
+  const owner = new pg.Client({ connectionString: ownerUrl });
+  const pool = createPool(appUrl ?? '');
+  const app = buildApp({ pool, authMode: 'local', logger: false });
+  let rows: OrgRows;
+
+  const clean = async () => {
+    await owner.query("delete from app.skill_usage_fact where engineer_id like 'sgb-%'");
+    await owner.query("delete from app.skill_dim where skill_id like 'sgb-%'");
+  };
+
+  beforeAll(async () => {
+    await owner.connect();
+    await clean();
+    rows = await seedOrg(owner, AWAY_ORG);
+    await owner.query(
+      `insert into app.skill_dim (harness, skill_id, name, last_seen)
+       values ('claude-code', 'sgb-skill', 'Skill sgb-skill', '2026-09-10T00:00:00Z')`,
+    );
+    await owner.query(
+      `insert into app.skill_usage_fact (day, engineer_id, harness, skill_id, invocations)
+       select '2026-09-10', e, 'claude-code', 'sgb-skill', 1 from unnest($1::text[]) e`,
+      [['sgb-e1', 'sgb-e2', 'sgb-x']],
+    );
+    await app.ready();
+  });
+  afterAll(async () => {
+    await app.close();
+    await clean();
+    await unseedOrg(owner, rows);
+    await owner.end();
+    await pool.end();
+  });
+
+  it('returns nothing to a caller who could not see someone on a day inside the range', async () => {
+    // sgb-m sees sgb-e1 and sgb-e2 use the skill. A 3/6 share would tell
+    // sgb-m that sgb-x used it while reporting elsewhere.
+    const response = await app.inject({
+      url: `/v1/engineers/sgb-e3?${SEPTEMBER}`,
+      headers: { 'x-dev-engineer': 'sgb-m' },
+    });
+    expect(parseContract(api.EngineerDetail, response).suggestedSkills).toEqual([]);
+  });
+
+  it('still answers a caller who sees everyone on every day', async () => {
+    const response = await app.inject({
+      url: `/v1/engineers/sgb-e3?${SEPTEMBER}`,
+      headers: { 'x-dev-engineer': 'sgb-admin', 'x-dev-roles': 'platform_admin' },
+    });
+    expect(parseContract(api.EngineerDetail, response).suggestedSkills).toEqual([
+      { skillId: 'sgb-skill', name: 'Skill sgb-skill', departmentActiveShare: 3 / 6 },
+    ]);
+  });
+});
