@@ -21,16 +21,17 @@ The Cursor user folder is `~/Library/Application Support/Cursor/User` on macOS.
 On Linux it should be `~/.config/Cursor/User` and on Windows
 `%APPDATA%\Cursor\User`, as for any VS Code fork. Only macOS was checked.
 
-| Path                                                     | What                                | Format                             | Notes                                                                                            |
-| -------------------------------------------------------- | ----------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `<user>/globalStorage/state.vscdb`                       | Every IDE session, all workspaces   | SQLite, tables below               | 13 MB after light use. Reported over 1 GB on busy machines. The only file the IDE adapter reads. |
-| `<user>/globalStorage/state.vscdb.backup`                | Cursor's own copy                   | SQLite                             | Not read.                                                                                        |
-| `<user>/workspaceStorage/<hash>/state.vscdb`             | Per-workspace UI state              | SQLite `ItemTable`                 | `composer.composerData` here lists composer IDs for the workspace. No messages. Not read.        |
-| `~/.cursor/projects/<project>/agent-transcripts/`        | Cursor Agent sessions               | JSON lines                         | To verify. Not present on the machine checked. The Cursor Agent adapter reads this.              |
-| `~/.cursor/chats/<hash>/<session>/store.db`              | Cursor Agent sessions, second store | SQLite                             | To verify. Some tooling reports sessions here. Not read.                                         |
-| `~/.cursor/ai-tracking/ai-code-tracking.db`              | AI-written line attribution         | SQLite                             | Holds code hashes per commit. Not read.                                                          |
-| `~/.cursor/skills/`, `~/.cursor/skills-cursor/`          | Installed skills                    | Folders with a Markdown definition | See Skills.                                                                                      |
-| `<workspace>/.cursor/rules/`, `<workspace>/.cursorrules` | Project rules                       | Markdown                           | See Skills.                                                                                      |
+| Path                                                     | What                                | Format                             | Notes                                                                                             |
+| -------------------------------------------------------- | ----------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `<user>/globalStorage/state.vscdb`                       | Every IDE session, all workspaces   | SQLite, tables below               | 13 MB after light use. Reported over 1 GB on busy machines. Where the IDE adapter reads sessions. |
+| `<user>/workspaceStorage/<hash>/workspace.json`          | Which folder the workspace is       | JSON                               | `folder` is a URI. Read for its last segment only.                                                |
+| `<user>/globalStorage/state.vscdb.backup`                | Cursor's own copy                   | SQLite                             | Not read.                                                                                         |
+| `<user>/workspaceStorage/<hash>/state.vscdb`             | Per-workspace UI state              | SQLite `ItemTable`                 | `composer.composerData` lists the workspace's composer IDs. Read for workspace names only.        |
+| `~/.cursor/projects/<project>/agent-transcripts/`        | Agent sessions, IDE and CLI         | JSON lines                         | The IDE writes here too, for its own chats. See Sessions and subagents.                           |
+| `~/.cursor/chats/<hash>/<session>/store.db`              | Cursor Agent sessions, second store | SQLite                             | To verify. Some tooling reports sessions here. Not read.                                          |
+| `~/.cursor/ai-tracking/ai-code-tracking.db`              | AI-written line attribution         | SQLite                             | Holds code hashes per commit. Not read.                                                           |
+| `~/.cursor/skills/`, `~/.cursor/skills-cursor/`          | Installed skills                    | Folders with a Markdown definition | See Skills.                                                                                       |
+| `<workspace>/.cursor/rules/`, `<workspace>/.cursorrules` | Project rules                       | Markdown                           | See Skills.                                                                                       |
 
 `state.vscdb` has two tables with the same shape:
 
@@ -74,11 +75,34 @@ Read as JSON. `_v` is the record version: 13 and 16 were seen in one database.
 | `stopHookLoopCount`                     | `data.generation.loop_count`    | Yes                   | On `token_usage`. The count the Cursor hook reports as `loop_count`.                     |
 | `subagentInfo.parentComposerId`         | Subagent link                   | Only on subagent runs | See Sessions and subagents.                                                              |
 | `subagentInfo.rootParentConversationId` | Subagent link                   | Only on subagent runs | The top-level session of a nested run.                                                   |
-| `workspaceIdentifier.uri.fsPath`        | `repo.name`                     | About one row in ten  | Basename only. The path never leaves the machine.                                        |
+| `workspaceIdentifier.uri.fsPath`        | `repo.name`                     | About one row in ten  | Basename only. The path never leaves the machine. Otherwise see Workspaces.              |
 | `conversationMap`                       | Nothing                         | Yes, always `{}`      | Older versions kept bubbles inline here. A row that still does is reported, not read.    |
 | `name`, `subtitle`, `text`, `richText`  | Never read                      |                       | Session title and draft prompt. Content.                                                 |
 | `totalLinesAdded`, `totalLinesRemoved`  | Not read                        | Yes                   | Session totals. The per-edit counts below are used instead, so nothing is counted twice. |
 | `usageData`                             | Not read                        | Yes, always `{}`      | Empty on 3.6.                                                                            |
+
+### IDE: Workspaces
+
+Most `composerData` rows have no `workspaceIdentifier`. For those the name
+comes from `workspaceStorage/`, one folder per workspace opened:
+
+- `workspace.json` has `folder`, a URI such as `file:///home/dev/example-repo`.
+  The name is its last path segment, URI-decoded. A remote URI's host is
+  dropped with the rest. A multi-root workspace has `workspace` (a
+  `.code-workspace` file) instead, names no single repository, and gives no name.
+- That folder's `state.vscdb` has `ItemTable` key `composer.composerData`,
+  whose `allComposers[].composerId` are the sessions opened there. Only that
+  key is selected, and only the IDs are read: each entry also has the title.
+- A subagent run takes its root session's workspace.
+
+The database is opened like the global one, immutable and read only. A
+workspace is read again only when `workspace.json` or `state.vscdb` changes
+size or time, and only in a pass where some session record has no name. One
+that cannot be read keeps its last answer and is counted in the pass's warning.
+
+On the machine checked, 2 of 10 top-level sessions named a workspace in
+`composerData` and 3 more were found this way. The rest were in workspaces
+whose folder had been removed, or in no workspace.
 
 ### IDE: `bubbleId:<composerId>:<bubbleId>`
 
@@ -163,6 +187,18 @@ makes `agent_invoked`. Its `additionalData.subagentComposerId` names the child.
 An orphan is a composer with `subagentInfo` whose root session has no
 `composerData` row, for example because the engineer deleted the parent chat.
 It is reported as its own session and is never merged into a guessed parent.
+
+**Agent transcripts written by the IDE.** Cursor 3.6 also writes
+`agent-transcripts/<composerId>/<composerId>.jsonl` (and `subagents/`) for
+its own agent chats. On the machine checked, with no CLI installed, every
+transcript and subagent file was named after a `composerData` row. Those
+sessions are the IDE adapter's. The Cursor Agent adapter opens the IDE's
+`state.vscdb` the same immutable way and skips any transcript whose session
+or subagent ID has a `composerData` row, so nothing is reported under both
+`cursor` and `cursor-agent`. If that database exists but cannot be read, the
+Cursor Agent pass reads nothing and keeps its place. A transcript whose IDE
+session was deleted can no longer be told apart and goes out as
+`cursor-agent`.
 
 **Cursor Agent** (to verify). A session is one transcript. Two layouts are
 described: `agent-transcripts/<sessionId>.jsonl`, and

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -210,4 +210,35 @@ export class CursorStateFixture {
   private blob(bytes: Buffer): number {
     return this.put(`agentKv:blob:${createHash('sha256').update(bytes).digest('hex')}`, bytes);
   }
+}
+
+/**
+ * One `workspaceStorage/<hash>/` folder: `workspace.json` naming the folder
+ * (or a multi-root `.code-workspace` file) and a `state.vscdb` whose
+ * `composer.composerData` lists the sessions opened in it.
+ */
+export function writeWorkspace(
+  userDir: string,
+  hash: string,
+  target: { folder: string } | { workspace: string },
+  composerIds: string[],
+): void {
+  const dir = join(userDir, 'workspaceStorage', hash);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'workspace.json'), JSON.stringify(target));
+  const db = new DatabaseSync(join(dir, 'state.vscdb'));
+  db.exec('CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+  const composerData = {
+    allComposers: composerIds.map((composerId) => ({
+      type: 'head',
+      composerId,
+      name: `${CANARY} session title`,
+      subtitle: CANARY_TEXT,
+    })),
+    selectedComposerIds: composerIds,
+  };
+  const insert = db.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)');
+  insert.run('composer.composerData', JSON.stringify(composerData));
+  insert.run('workbench.panel.chat', `${CANARY} other state`);
+  db.close();
 }

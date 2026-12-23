@@ -31,6 +31,7 @@ import {
   VERIFIED_BUBBLE_VERSIONS,
   VERIFIED_COMPOSER_VERSIONS,
 } from './values.js';
+import { WorkspaceNames } from './workspaces.js';
 
 // Rows scanned per pass. A large database is caught up over several passes.
 const MAX_ROWS = 20_000;
@@ -72,6 +73,7 @@ interface Skipped {
   oversized: number;
   unjoined: number;
   legacyInline: number;
+  unreadableWorkspaces: number;
 }
 
 /**
@@ -88,9 +90,12 @@ export class CursorAdapter implements HarnessAdapter {
   private readonly maxRows: number;
   private readonly joinWindow: number;
   private readonly reportedVersions = new Set<string>();
+  private readonly workspaces: WorkspaceNames;
 
   constructor(options: CursorOptions = {}) {
-    this.dbPath = join(options.userDir ?? defaultUserDir(), 'globalStorage', 'state.vscdb');
+    const userDir = options.userDir ?? defaultCursorUserDir();
+    this.dbPath = join(userDir, 'globalStorage', 'state.vscdb');
+    this.workspaces = new WorkspaceNames(userDir);
     this.logger = options.logger;
     this.maxRows = options.maxRows ?? MAX_ROWS;
     this.joinWindow = options.joinWindow ?? JOIN_WINDOW;
@@ -209,11 +214,36 @@ export class CursorAdapter implements HarnessAdapter {
       if (parsed !== undefined) results.set(parsed.toolCallId, parsed.result);
     }
 
+    const skipped: Skipped = {
+      malformed: 0,
+      oversized: 0,
+      unjoined: 0,
+      legacyInline: 0,
+      unreadableWorkspaces: 0,
+    };
+    // Most session records name no workspace. The workspaces are read at most
+    // once a pass, and only when a record needs them.
+    let workspaceNames: ReadonlyMap<string, string> | undefined;
+    const named = (id: string, record: ComposerRecord): ComposerRecord => {
+      if (record.repoName !== undefined) return record;
+      if (workspaceNames === undefined) {
+        const loaded = this.workspaces.load();
+        workspaceNames = loaded.names;
+        skipped.unreadableWorkspaces = loaded.unreadable;
+      }
+      // A subagent run sits in its parent's workspace.
+      const repoName =
+        workspaceNames.get(id) ??
+        (record.parent === undefined ? undefined : workspaceNames.get(record.parent));
+      return repoName === undefined ? record : { ...record, repoName };
+    };
+
     const composers = new Map<string, ComposerRecord | undefined>();
     const composer = (id: string): ComposerRecord | undefined => {
       if (!composers.has(id)) {
         const text = db.valueOf(`${KeyPrefix.Composer}${id}`, MAX_VALUE_BYTES);
-        composers.set(id, text === undefined ? undefined : parseComposer(text));
+        const record = text === undefined ? undefined : parseComposer(text);
+        composers.set(id, record === undefined ? undefined : named(id, record));
       }
       return composers.get(id);
     };
@@ -221,7 +251,6 @@ export class CursorAdapter implements HarnessAdapter {
 
     const waits = saved?.waits ?? 0;
     const observations: Observation[] = [];
-    const skipped: Skipped = { malformed: 0, oversized: 0, unjoined: 0, legacyInline: 0 };
     let end = to;
     let held = false;
     for (const row of db.sessionRows(from, to, MAX_VALUE_BYTES)) {
@@ -234,7 +263,7 @@ export class CursorAdapter implements HarnessAdapter {
         continue;
       }
       if (row.key.startsWith(KeyPrefix.Composer)) {
-        const found = this.fromComposer(row, row.value, exists, skipped);
+        const found = this.fromComposer(row, row.value, exists, named, skipped);
         if (found !== undefined) observations.push(found);
         continue;
       }
@@ -288,16 +317,18 @@ export class CursorAdapter implements HarnessAdapter {
     row: KvRow,
     value: string,
     exists: (composerId: string) => boolean,
+    named: (composerId: string, record: ComposerRecord) => ComposerRecord,
     skipped: Skipped,
   ): Observation | undefined {
     const composerId = safeId(row.key.slice(KeyPrefix.Composer.length));
-    const record = parseComposer(value);
-    if (composerId === undefined || record === undefined) {
+    const parsed = parseComposer(value);
+    if (composerId === undefined || parsed === undefined) {
       skipped.malformed += 1;
       return undefined;
     }
-    this.reportVersion('session', record.version, VERIFIED_COMPOSER_VERSIONS);
-    if (record.legacyInline) skipped.legacyInline += 1;
+    this.reportVersion('session', parsed.version, VERIFIED_COMPOSER_VERSIONS);
+    if (parsed.legacyInline) skipped.legacyInline += 1;
+    const record = named(composerId, parsed);
     return sessionStart(sessionOf(composerId, record, exists), record);
   }
 
@@ -345,7 +376,8 @@ function decode(cursor: Cursor | undefined): PassState | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-function defaultUserDir(): string {
+/** Cursor's user folder on this platform. The Cursor Agent adapter reads it too. */
+export function defaultCursorUserDir(): string {
   const home = homedir();
   if (process.platform === 'darwin') {
     return join(home, 'Library', 'Application Support', 'Cursor', 'User');

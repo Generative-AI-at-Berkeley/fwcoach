@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { EventType, Harness } from '@fwcoach/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { CursorStateFixture, fakeId } from '../../../test/cursor-state-db.js';
 import { normalize } from '../../normalize/normalizer.js';
 import { applyPolicy, ContentLevel } from '../../policy/content-level.js';
 import type { Cursor, Observation } from '../types.js';
@@ -67,8 +68,16 @@ function write(relative: string, lines: string[]): string {
   return path;
 }
 
+// The IDE's user folder. Empty unless a test writes an IDE database there.
+const ideDir = () => join(root, 'ide');
+
 function adapter(chunkBytes?: number) {
-  return new CursorAgentAdapter({ root, logger: { warn }, ...(chunkBytes && { chunkBytes }) });
+  return new CursorAgentAdapter({
+    root,
+    ideUserDir: ideDir(),
+    logger: { warn },
+    ...(chunkBytes && { chunkBytes }),
+  });
 }
 
 function collect(since?: Cursor, chunkBytes?: number) {
@@ -261,5 +270,56 @@ describe('CursorAgentAdapter subagents', () => {
     const late = second.observations.find((o) => o.subagent !== undefined);
     expect(late?.session.sessionId).toBe(`${SESSION}:agent-${RUN}`);
     expect(late?.subagent).toEqual({ subagentId: RUN, orphan: true });
+  });
+});
+
+describe('CursorAgentAdapter and the Cursor IDE', () => {
+  // The IDE writes agent-transcripts for its own chats too, named by composer
+  // ID. Those sessions are the Cursor adapter's, so they must not come back
+  // here as a second harness.
+  const CLI_SESSION = '00000000-0000-4000-8000-0000000000c1';
+
+  function ideSessions(...composerIds: string[]) {
+    const ide = new CursorStateFixture(ideDir());
+    for (const id of composerIds) ide.composer(id, { bubbles: [fakeId(1)] });
+    ide.close();
+  }
+
+  it('leaves out transcripts the IDE wrote for its own sessions and their subagents', async () => {
+    ideSessions(SESSION, RUN);
+    write(`${SESSION}/${SESSION}.jsonl`, session);
+    write(`${SESSION}/subagents/${RUN}.jsonl`, [text('user'), toolUse('Read')]);
+    write(`${CLI_SESSION}.jsonl`, session);
+    const { observations, cursor } = await collect();
+    expect(new Set(observations.map((o) => o.session.sessionId))).toEqual(new Set([CLI_SESSION]));
+    expect(Object.keys(cursor)).toEqual([`${PROJECT}/${CLI_SESSION}.jsonl`]);
+  });
+
+  it('is not installed when every transcript belongs to the IDE', async () => {
+    ideSessions(SESSION);
+    write(`${SESSION}/${SESSION}.jsonl`, session);
+    expect((await adapter().detect()).installed).toBe(false);
+  });
+
+  it('leaves out an orphan subagent run whose session is an IDE session', async () => {
+    ideSessions(SESSION);
+    write(`${SESSION}/subagents/${RUN}.jsonl`, [text('user'), toolUse('Read')]);
+    expect((await collect()).observations).toEqual([]);
+  });
+
+  it('reads nothing and keeps its place while the IDE database cannot be read', async () => {
+    write(`${CLI_SESSION}.jsonl`, session);
+    const first = await collect();
+    appendFileSync(transcript(`${CLI_SESSION}.jsonl`), `${toolUse('Grep')}\n`);
+    mkdirSync(join(ideDir(), 'globalStorage'), { recursive: true });
+    writeFileSync(join(ideDir(), 'globalStorage', 'state.vscdb'), 'not a database');
+    const blocked = await collect(first.cursor);
+    expect(blocked).toEqual({ observations: [], cursor: first.cursor });
+    expect(warn).toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(root);
+
+    rmSync(join(ideDir(), 'globalStorage', 'state.vscdb'));
+    ideSessions(SESSION);
+    expect(types((await collect(first.cursor)).observations)).toEqual([EventType.PostToolUse]);
   });
 });

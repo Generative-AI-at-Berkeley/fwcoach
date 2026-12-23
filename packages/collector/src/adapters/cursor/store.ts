@@ -39,8 +39,7 @@ export class StateDb {
   private constructor(private readonly db: DatabaseSync) {}
 
   static open(path: string): StateDb {
-    const uri = `${pathToFileURL(path).href}?mode=ro&immutable=1`;
-    return new StateDb(new DatabaseSync(uri, { readOnly: true }));
+    return new StateDb(openImmutable(path));
   }
 
   close(): void {
@@ -153,6 +152,27 @@ export class StateDb {
       if (value !== undefined) yield value;
     }
   }
+}
+
+/**
+ * One `ItemTable` value from a workspace's `state.vscdb`, opened the same way
+ * as the global one and closed before returning. Only ever called with a key
+ * from values.ts: the table also holds editor state we have no use for.
+ */
+export function workspaceItem(path: string, key: string, maxBytes: number): string | undefined {
+  const db = openImmutable(path);
+  try {
+    const row = db
+      .prepare(`SELECT value FROM ItemTable WHERE key = ? AND length(value) <= ?`)
+      .get(key, maxBytes);
+    return text(row?.['value']);
+  } finally {
+    db.close();
+  }
+}
+
+function openImmutable(path: string): DatabaseSync {
+  return new DatabaseSync(`${pathToFileURL(path).href}?mode=ro&immutable=1`, { readOnly: true });
 }
 
 /** The first key after every key that starts with `prefix`. Prefixes end in `:`. */

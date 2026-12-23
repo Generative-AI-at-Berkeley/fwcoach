@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,9 @@ import { EventType, Harness } from '@fwcoach/contracts';
 import { z } from 'zod';
 
 import type { Logger } from '../../logger.js';
+import { defaultCursorUserDir } from '../cursor/index.js';
+import { StateDb } from '../cursor/store.js';
+import { KeyPrefix } from '../cursor/values.js';
 import { CHUNK_BYTES, fingerprint, readCompleteLines } from '../lines.js';
 import type {
   CollectContext,
@@ -30,6 +34,8 @@ const SAFE_ID = /^[\w-]{1,128}$/;
 export interface CursorAgentOptions {
   /** Cursor's dot folder. Defaults to ~/.cursor. */
   root?: string;
+  /** The Cursor IDE's user folder, to tell its transcripts apart. Defaults to the platform's. */
+  ideUserDir?: string;
   /** Given counts, error codes and session IDs. Never a line, a path or a project name. */
   logger?: Pick<Logger, 'warn'>;
   /** Bytes read per step. Tests make it small. */
@@ -72,11 +78,17 @@ interface Transcript {
 export class CursorAgentAdapter implements HarnessAdapter {
   readonly harness = Harness.CursorAgent;
   private readonly projects: string;
+  private readonly ideDbPath: string;
   private readonly logger: Pick<Logger, 'warn'> | undefined;
   private readonly chunkBytes: number;
 
   constructor(options: CursorAgentOptions = {}) {
     this.projects = join(options.root ?? join(homedir(), '.cursor'), 'projects');
+    this.ideDbPath = join(
+      options.ideUserDir ?? defaultCursorUserDir(),
+      'globalStorage',
+      'state.vscdb',
+    );
     this.logger = options.logger;
     this.chunkBytes = options.chunkBytes ?? CHUNK_BYTES;
   }
@@ -88,18 +100,22 @@ export class CursorAgentAdapter implements HarnessAdapter {
    * a format we do not know, which is a warning and not a crash.
    */
   async detect(): Promise<DetectResult> {
-    let folders = 0;
+    const known: Transcript[] = [];
     let unknownEntries = 0;
     for (const project of await listDir(this.projects)) {
       if (!project.isDirectory()) continue;
       const entries = await listDir(join(this.projects, project.name, TRANSCRIPTS));
       if (entries.length === 0) continue;
-      folders += 1;
-      const known = await this.transcriptsOf(project.name);
-      if (known.length > 0) return { installed: true, formats: [FORMAT], warnings: [] };
-      unknownEntries += entries.length;
+      const found = await this.transcriptsOf(project.name);
+      if (found.length > 0) known.push(...found);
+      else unknownEntries += entries.length;
     }
-    if (folders === 0) return { installed: false, formats: [], warnings: [] };
+    // Transcripts the IDE wrote say nothing about the CLI being installed.
+    const owned = this.ideOwned(known) ?? new Set();
+    if (known.some((file) => !owned.has(file.key))) {
+      return { installed: true, formats: [FORMAT], warnings: [] };
+    }
+    if (unknownEntries === 0) return { installed: false, formats: [], warnings: [] };
     this.logger?.warn(
       { harness: this.harness, entries: unknownEntries },
       'unknown Cursor Agent storage layout',
@@ -114,31 +130,71 @@ export class CursorAgentAdapter implements HarnessAdapter {
   }
 
   async collect(ctx: CollectContext): Promise<CollectResult> {
+    const files: Transcript[] = [];
+    for (const project of await listDir(this.projects)) {
+      if (project.isDirectory()) files.push(...(await this.transcriptsOf(project.name)));
+    }
+    const owned = this.ideOwned(files);
+    // Without the IDE's list a transcript could be sent under the wrong
+    // harness, and that cannot be taken back. So wait for the next pass.
+    if (owned === undefined) return { observations: [], cursor: ctx.since ?? {} };
+
     const observations: Observation[] = [];
     const cursor: Cursor = {};
-    for (const project of await listDir(this.projects)) {
-      if (!project.isDirectory()) continue;
-      for (const file of await this.transcriptsOf(project.name)) {
-        const previous = ctx.since?.[file.key];
-        if (ctx.signal.aborted) {
-          if (previous !== undefined) cursor[file.key] = previous;
-          continue;
-        }
-        try {
-          const state = await this.read(file, decode(previous), observations);
-          cursor[file.key] = JSON.stringify(state);
-        } catch (error) {
-          // Unreadable right now (deleted, permissions). Keep the old position
-          // and retry next pass. Only the error code is logged: the message has the path.
-          this.logger?.warn(
-            { harness: this.harness, session: file.sessionId, code: errorCode(error) },
-            'could not read a Cursor Agent transcript, retrying next pass',
-          );
-          if (previous !== undefined) cursor[file.key] = previous;
-        }
+    for (const file of files) {
+      if (owned.has(file.key)) continue;
+      const previous = ctx.since?.[file.key];
+      if (ctx.signal.aborted) {
+        if (previous !== undefined) cursor[file.key] = previous;
+        continue;
+      }
+      try {
+        const state = await this.read(file, decode(previous), observations);
+        cursor[file.key] = JSON.stringify(state);
+      } catch (error) {
+        // Unreadable right now (deleted, permissions). Keep the old position
+        // and retry next pass. Only the error code is logged: the message has the path.
+        this.logger?.warn(
+          { harness: this.harness, session: file.sessionId, code: errorCode(error) },
+          'could not read a Cursor Agent transcript, retrying next pass',
+        );
+        if (previous !== undefined) cursor[file.key] = previous;
       }
     }
     return { observations, cursor };
+  }
+
+  /**
+   * Keys of the transcripts the Cursor IDE wrote for its own sessions
+   * (docs/formats/cursor.md, "Sessions and subagents"). The IDE names them
+   * by composer ID, so a session or subagent ID with a `composerData` row is
+   * the IDE's, and the Cursor adapter already reports it. Undefined when the
+   * IDE database is there but cannot be read this pass.
+   */
+  private ideOwned(files: readonly Transcript[]): Set<string> | undefined {
+    const owned = new Set<string>();
+    if (files.length === 0 || !existsSync(this.ideDbPath)) return owned;
+    let db: StateDb | undefined;
+    try {
+      db = StateDb.open(this.ideDbPath);
+      // A layout the IDE adapter cannot read either: nothing is reported twice.
+      if (!db.hasSessionTable()) return owned;
+      const isIde = (id: string) => db?.rowidOf(`${KeyPrefix.Composer}${id}`) !== undefined;
+      for (const file of files) {
+        if (isIde(file.sessionId) || (file.subagentId !== undefined && isIde(file.subagentId))) {
+          owned.add(file.key);
+        }
+      }
+      return owned;
+    } catch (error) {
+      this.logger?.warn(
+        { harness: this.harness, code: errorCode(error) },
+        'could not read the Cursor IDE database to tell its transcripts apart, retrying next pass',
+      );
+      return undefined;
+    } finally {
+      db?.close();
+    }
   }
 
   /**

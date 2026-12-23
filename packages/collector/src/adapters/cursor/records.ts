@@ -108,6 +108,33 @@ function folderName(workspace: unknown): string | undefined {
   return path.split(/[\\/]/).findLast((segment) => segment.length > 0);
 }
 
+/**
+ * The folder name of a `workspaceStorage/<hash>/workspace.json`, from its
+ * `folder` URI. A multi-root workspace has `workspace` instead, which names a
+ * `.code-workspace` file and not one repository, so it gets no name.
+ */
+export function parseWorkspaceFolder(text: string): string | undefined {
+  const folder = parseObject(text)?.['folder'];
+  if (typeof folder !== 'string') return undefined;
+  try {
+    // Only the path's last segment is kept. A remote URI's host goes with the rest.
+    const last = new URL(folder).pathname.split('/').findLast((segment) => segment.length > 0);
+    return last === undefined ? undefined : decodeURIComponent(last);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Session IDs from a workspace's `composer.composerData`. Titles beside them are never read. */
+export function parseWorkspaceComposers(text: string): string[] {
+  const all = parseObject(text)?.['allComposers'];
+  if (!Array.isArray(all)) return [];
+  return all.flatMap((entry: unknown) => {
+    const id = isObject(entry) ? safeId(entry['composerId']) : undefined;
+    return id === undefined ? [] : [id];
+  });
+}
+
 /** A tool call on a bubble, from `toolFormerData`. */
 export interface ToolCall {
   /** Undefined when the name is not a plain identifier. */
