@@ -6,9 +6,21 @@ import { z } from 'zod';
 import { withCaller } from '../db.js';
 import { findPerson } from '../directory/people.js';
 import { DETAIL_RETENTION_MONTHS } from '../jobs/retention.js';
-import { costTotal } from '../pricing/cost-totals.js';
+import {
+  costTotal,
+  mergeCostLines,
+  readCostLines,
+  readUnpricedRequests,
+} from '../pricing/cost-totals.js';
 import { problem, ProblemDetail } from '../problem.js';
-import { CursorResult, encodeCursor, parseCursor, parseRange, type DayRange } from './query.js';
+import {
+  CursorResult,
+  encodeCursor,
+  ExplainQuery,
+  parseCursor,
+  parseRange,
+  type DayRange,
+} from './query.js';
 import { dataThrough } from './report-scope.js';
 
 const PAGE_SIZE = 100;
@@ -38,10 +50,12 @@ export function registerMyData(app: FastifyInstance, pool: pg.Pool): void {
     const cursor = parseCursor(request.query, EventCursor);
     if (cursor === CursorResult.Invalid) return problem(reply, 400, ProblemDetail.Cursor);
     const after = cursor === CursorResult.Absent ? null : cursor;
+    const query = ExplainQuery.safeParse(request.query);
+    if (!query.success) return problem(reply, 400, ProblemDetail.Explain);
 
     const { principal } = request;
     const data = await withCaller(pool, principal, (client) =>
-      myData(client, principal.engineerId, range, after),
+      myData(client, principal.engineerId, range, after, query.data.explain),
     );
     if (data === null) {
       return problem(reply, 404, ProblemDetail.NotInDirectory);
@@ -55,6 +69,7 @@ async function myData(
   engineerId: string,
   range: DayRange,
   after: EventCursor | null,
+  explain: boolean,
 ): Promise<api.MyData | null> {
   const engineer = await findPerson(client, engineerId);
   if (engineer === null) return null;
@@ -116,6 +131,12 @@ async function myData(
     scope,
   );
   const totals = new Map(rollups.rows.map((row) => [row.harness, row]));
+  // The same rows as the totals above, as the cost helpers read them.
+  const member = `select distinct day, engineer_id from app.request_rollup_daily
+    where engineer_id = $1 and day >= $2::date and day < $3::date`;
+  const memberParams = [engineerId, range.from, range.to];
+  const unpriced = await readUnpricedRequests(client, member, memberParams);
+  const lines = explain ? await readCostLines(client, member, memberParams) : undefined;
 
   const total = await client.query<{ n: number }>(
     `select count(*)::int as n from app.event where ${inRange}`,
@@ -164,6 +185,8 @@ async function myData(
                   pricedRequests: rollup.priced_requests,
                 },
               ],
+          unpriced.filter((slice) => slice.harness === row.harness),
+          lines && mergeCostLines(lines.filter((line) => line.harness === row.harness)),
         ),
       };
     }),

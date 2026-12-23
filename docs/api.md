@@ -85,9 +85,17 @@ Data reads go through `withCaller` in `src/db.ts`.
 - Dates are UTC days as `YYYY-MM-DD`. Ranges are `from` inclusive, `to` exclusive.
 - Every cost comes with its coverage: `{ "costUsd": 1234.5, "costCoverage": 0.82 }`.
   `costUsd` is `null` when nothing could be priced.
-- The org overview and the leader rollup accept `?explain=true`, which adds the
-  `price_book` rows used and the usage each one priced. The org trend and
-  `/v1/me/data` do not, and ignore it. Line items sum to the total.
+- A `null` cost carries `unpricedReason`, an `api.UnpricedReason`:
+  `no_price_for_model`, `no_credit_rate`, `no_gpu_config` or
+  `usage_not_measured`. It is the reason the rollup job recorded for most of
+  the unpriced requests under that total, ties going to the reason listed
+  first. It is absent when no row has a reason yet, such as usage the rollup
+  job has not priced, and never sent with a number.
+- Every route that returns a cost accepts `?explain=true`: the org overview,
+  the org trend, the leader rollup and `/v1/me/data`. It adds the
+  `price_book` rows used and the usage each one priced. In the trend each
+  day's cost is explained on its own, and in `/v1/me/data` each harness's.
+  Any other value of `explain` is a 400. Line items sum to the total.
   Each cost then carries `explain`, a list of `api.CostLine` sorted by price
   id: the price row, the `quantity` it priced and the `costUsd` that came to.
   Both are exact decimal strings, and the lines' `costUsd` add up exactly to

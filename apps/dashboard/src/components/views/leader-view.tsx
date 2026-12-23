@@ -14,13 +14,13 @@ import { Section } from '@/components/common/section';
 import { TableFrame } from '@/components/common/table-frame';
 import { EmptyState, QueryView } from '@/components/common/states';
 import { Figure, Summary } from '@/components/common/summary';
-import { CostValue, Secondary, Value } from '@/components/common/value';
+import { CostAmount, CostValue, Secondary, Value } from '@/components/common/value';
 import { Page } from '@/components/layout/page';
 import { ROUTES } from '@/config/constants';
 import { harnessLabel } from '@/config/labels';
 import { useRange, useWithRange } from '@/hooks/use-range';
 import { apiClient } from '@/lib/api-client';
-import { formatCount, formatCoverage, formatPercent, formatUsd } from '@/lib/format';
+import { formatCount, formatCoverage, formatPercent } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
 
 import segments from './skills-view.module.css';
@@ -217,9 +217,7 @@ export function LeaderView({ managerId }: { managerId: string }) {
               <Figure label="Sessions" value={formatCount(rollup.total.sessions)} />
               <Figure
                 label="Estimated cost"
-                value={
-                  <Value value={rollup.total.cost.costUsd} format={formatUsd} missing="priced" />
-                }
+                value={<CostAmount cost={rollup.total.cost} />}
                 note={formatCoverage(rollup.total.cost.costCoverage, 'usage priced')}
               />
               <Figure

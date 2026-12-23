@@ -11,16 +11,17 @@ import {
   costTotal,
   mergeCostLines,
   readCostLines,
+  readUnpricedRequests,
   type CostFacts,
+  type UnpricedRequests,
 } from '../pricing/cost-totals.js';
 import { problem, ProblemDetail } from '../problem.js';
+import { ExplainQuery } from './query.js';
 import { dataThrough, reportPolicyReady, reportRange } from './report-scope.js';
 
 const depthQuery = z.looseObject({
   depth: z.coerce.number().int().positive().max(2147483647).default(1),
 });
-/** `?explain=true` adds the price rows behind every cost total (docs/api.md). */
-const explainQuery = z.looseObject({ explain: z.stringbool().default(false) });
 
 const measurements = `
   facts as (
@@ -66,14 +67,19 @@ function costFacts(rows: Usage[]): CostFacts[] {
   }));
 }
 
-function summary(rows: Usage[], engineers: number, explain?: api.CostLine[]) {
+function summary(
+  rows: Usage[],
+  engineers: number,
+  unpriced: readonly UnpricedRequests[],
+  explain?: api.CostLine[],
+) {
   const tokens = sum(rows, 'tokens');
   const subagent = sum(rows, 'subagent');
   return {
     engineers,
     activeEngineers: new Set(rows.map((row) => row.engineer)).size,
     sessions: rows.reduce((total, row) => total + row.sessions, 0),
-    cost: costTotal(costFacts(rows), explain),
+    cost: costTotal(costFacts(rows), unpriced, explain),
     subagentShare: tokens && subagent !== null ? subagent / tokens : null,
   };
 }
@@ -178,7 +184,7 @@ type TrendRow = {
 export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy: AccessPolicy) {
   app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/overview', async (request, reply) => {
     const range = reportRange(request.query);
-    const query = explainQuery.safeParse(request.query);
+    const query = ExplainQuery.safeParse(request.query);
     if (!range || !query.success) return problem(reply, 400, ProblemDetail.OrgQuery);
     const caller = request.principal;
     const admin = caller.roles.includes(Role.PlatformAdmin);
@@ -195,6 +201,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
           `with member as (${orgMembership}), ${measurements}`,
           params,
         );
+        const unpriced = await readUnpricedRequests(client, orgMembership, params);
         const lines = query.data.explain
           ? await readCostLines(client, orgMembership, params)
           : undefined;
@@ -217,13 +224,18 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
               tokens: sum(usage, 'tokens'),
               tokenCoverage: requests ? measured / requests : 0,
               credits: sum(usage, 'credits'),
-              cost: costTotal(costFacts(usage), explainFor(name)),
+              cost: costTotal(
+                costFacts(usage),
+                unpriced.filter((slice) => slice.harness === name),
+                explainFor(name),
+              ),
             },
           ];
         });
         const { engineers, activeEngineers, subagentShare, cost } = summary(
           rows,
           roster.length,
+          unpriced,
           explainFor(),
         );
         return api.OrgOverview.parse({
@@ -244,7 +256,8 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
 
   app.get<{ Params: { orgUnitId: string } }>('/org/:orgUnitId/trend', async (request, reply) => {
     const range = reportRange(request.query);
-    if (!range) return problem(reply, 400, ProblemDetail.ReportRange);
+    const query = ExplainQuery.safeParse(request.query);
+    if (!range || !query.success) return problem(reply, 400, ProblemDetail.OrgQuery);
     const caller = request.principal;
     const admin = caller.roles.includes(Role.PlatformAdmin);
     return withCaller(
@@ -258,6 +271,10 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
           scope.roster,
         ]);
         const { rows } = await client.query<TrendRow>(orgTrend, params);
+        const unpriced = await readUnpricedRequests(client, orgMembership, params);
+        const lines = query.data.explain
+          ? await readCostLines(client, orgMembership, params)
+          : undefined;
         return api.OrgTrend.parse({
           orgUnit: scope.unit,
           range,
@@ -268,13 +285,17 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
             sessions: row.sessions,
             tokens: row.tokens,
             credits: row.credits,
-            cost: costTotal([
-              {
-                costUsd: row.cost_usd,
-                requests: row.requests,
-                pricedRequests: row.priced_requests,
-              },
-            ]),
+            cost: costTotal(
+              [
+                {
+                  costUsd: row.cost_usd,
+                  requests: row.requests,
+                  pricedRequests: row.priced_requests,
+                },
+              ],
+              unpriced.filter((slice) => slice.day === row.day),
+              lines && mergeCostLines(lines.filter((line) => line.day === row.day)),
+            ),
           })),
         });
       },
@@ -287,7 +308,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
     async (request, reply) => {
       const range = reportRange(request.query);
       const query = depthQuery.safeParse(request.query);
-      const explain = explainQuery.safeParse(request.query);
+      const explain = ExplainQuery.safeParse(request.query);
       if (!range || !query.success || !explain.success)
         return problem(reply, 400, ProblemDetail.LeaderQuery);
       const explainLines = async (client: pg.PoolClient, member: string, params: unknown[]) =>
@@ -359,6 +380,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
               ...summary(
                 usage.rows,
                 members.rows.length,
+                await readUnpricedRequests(client, member, perTeam),
                 await explainLines(client, member, perTeam),
               ),
             });
@@ -396,6 +418,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
             total: summary(
               rows,
               roster.rows.length,
+              await readUnpricedRequests(client, leaderMembership, params),
               await explainLines(client, leaderMembership, params),
             ),
             directReports: [],

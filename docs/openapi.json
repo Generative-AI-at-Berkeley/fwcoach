@@ -56,6 +56,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "explain",
+            "in": "query",
+            "required": false,
+            "description": "Adds the price_book rows used and the usage each one priced.",
+            "schema": {
+              "type": "string",
+              "enum": ["true"]
+            }
           }
         ],
         "responses": {
@@ -187,6 +197,16 @@
               "type": "string",
               "format": "date",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "name": "explain",
+            "in": "query",
+            "required": false,
+            "description": "Adds the price_book rows used and the usage each one priced.",
+            "schema": {
+              "type": "string",
+              "enum": ["true"]
             }
           }
         ],
@@ -795,6 +815,10 @@
           },
           "costCoverage": {
             "$ref": "#/components/schemas/Coverage"
+          },
+          "unpricedReason": {
+            "type": "string",
+            "enum": ["no_price_for_model", "no_credit_rate", "no_gpu_config", "usage_not_measured"]
           },
           "explain": {
             "type": "array",

@@ -9,7 +9,7 @@ import { Section } from '@/components/common/section';
 import { TableFrame } from '@/components/common/table-frame';
 import { EmptyState, QueryView } from '@/components/common/states';
 import { Figure, Summary } from '@/components/common/summary';
-import { CostValue, Secondary, Value } from '@/components/common/value';
+import { CostAmount, CostValue, Secondary, Value } from '@/components/common/value';
 import { Page } from '@/components/layout/page';
 import { harnessLabel, priceClassLabel, priceUnitLabel, quantityUnitLabel } from '@/config/labels';
 import { useRange } from '@/hooks/use-range';
@@ -20,7 +20,6 @@ import {
   formatCoverage,
   formatPercent,
   formatUnitPrice,
-  formatUsd,
   formatUsdCents,
 } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
@@ -189,7 +188,7 @@ export function OrgView({ orgUnitId }: { orgUnitId: string }) {
               />
               <Figure
                 label="Estimated cost"
-                value={<Value value={data.cost.costUsd} format={formatUsd} missing="priced" />}
+                value={<CostAmount cost={data.cost} />}
                 note={formatCoverage(data.cost.costCoverage, 'usage priced')}
               />
               <Figure

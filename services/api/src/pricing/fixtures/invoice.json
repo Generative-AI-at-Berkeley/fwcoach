@@ -1,7 +1,8 @@
 {
-  "note": "Synthetic. Not a real invoice and not real usage. Replace this file with one month of real Claude Code usage and the invoice total for that month to run the spec's 10% check.",
+  "note": "Synthetic. Not a real invoice and not real usage. To run the spec's 10% check on a real bill, replace this file with one month of one harness's usage, that month's invoice total, and the estimate the default price book gives for that usage.",
   "harness": "claude-code",
   "invoiceTotalUsd": "601.37",
+  "expectedEstimateUsd": "586",
   "usage": [
     {
       "day": "2026-12-01",

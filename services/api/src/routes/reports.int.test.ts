@@ -334,9 +334,68 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
       [m2, [kiroLine]],
     ]);
 
-    const bad = await get(`/v1/org/ou-eng/overview?${range}&explain=maybe`, lead, true);
-    expect(bad.statusCode).toBe(400);
-    parseProblem(bad);
+    // The trend explains each day's cost on its own.
+    const trend = api.OrgTrend.parse(
+      (await get(`/v1/org/ou-eng/trend?${range}&explain=true`, lead, true)).json(),
+    );
+    expect(trend.days.map((day) => [day.day, day.cost.costUsd, lines(day.cost)])).toEqual([
+      [before, null, []],
+      [after, 0.2, [kiroLine]],
+    ]);
+
+    // /v1/me/data explains the caller's own cost per harness.
+    const mine = api.MyData.parse((await get(`/v1/me/data?${range}&explain=true`, c)).json());
+    expect(mine.harnesses.map((row) => [row.harness, row.cost.costUsd, lines(row.cost)])).toEqual([
+      [Harness.Kiro, 0.2, [kiroLine]],
+    ]);
+    const plain = api.MyData.parse((await get(`/v1/me/data?${range}`, c)).json());
+    expect(plain.harnesses[0]?.cost).not.toHaveProperty('explain');
+
+    for (const path of [
+      `/v1/org/ou-eng/overview?${range}&explain=maybe`,
+      `/v1/org/ou-eng/trend?${range}&explain=maybe`,
+      `/v1/leaders/${lead}/rollup?${range}&explain=maybe`,
+      `/v1/me/data?${range}&explain=maybe`,
+    ]) {
+      const bad = await get(path, lead, true);
+      expect(bad.statusCode, path).toBe(400);
+      parseProblem(bad);
+    }
+  });
+
+  it('says why a cost is not priced on every route that returns one', async () => {
+    // Token totals without per-class counts cannot be priced. Kiro's credits are.
+    const notMeasured = api.UnpricedReason.UsageNotMeasured;
+    const org = api.OrgOverview.parse(
+      (await get(`/v1/org/ou-eng/overview?${range}`, lead, true)).json(),
+    );
+    expect(org.harnesses.map((row) => [row.harness, row.cost.unpricedReason])).toEqual([
+      [claude, notMeasured],
+      [Harness.Cursor, notMeasured],
+      [Harness.Kiro, undefined],
+    ]);
+    expect(org.cost).not.toHaveProperty('unpricedReason');
+
+    const trend = api.OrgTrend.parse(
+      (await get(`/v1/org/ou-eng/trend?${range}`, lead, true)).json(),
+    );
+    expect(trend.days.map((day) => [day.day, day.cost.unpricedReason])).toEqual([
+      [before, notMeasured],
+      [after, undefined],
+    ]);
+
+    const leader = api.LeaderRollup.parse(
+      (await get(`/v1/leaders/${lead}/rollup?${range}&depth=1`, lead)).json(),
+    );
+    expect(leader.teams.map((team) => [team.managerId, team.cost.unpricedReason])).toEqual([
+      [m1, notMeasured],
+      [m2, undefined],
+    ]);
+
+    const mine = api.MyData.parse((await get(`/v1/me/data?${range}`, a)).json());
+    expect(mine.harnesses.map((row) => [row.harness, row.cost])).toEqual([
+      [claude, { costUsd: null, costCoverage: 0, unpricedReason: notMeasured }],
+    ]);
   });
 
   it('org overview shows a manager only the days an engineer reported to them', async () => {
@@ -368,7 +427,11 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
         sessions: 2,
         tokens: 150,
         credits: null,
-        cost: { costUsd: null, costCoverage: 0 },
+        cost: {
+          costUsd: null,
+          costCoverage: 0,
+          unpricedReason: api.UnpricedReason.UsageNotMeasured,
+        },
       },
       {
         day: after,
