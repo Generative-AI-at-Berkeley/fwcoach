@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -253,6 +253,117 @@ describe('inventory', () => {
     const broken = { harness: Harness.Cursor, scan: () => Promise.reject(new Error('CANARY')) };
     const all = await scanAll([broken, new KiroSteeringScanner({ home })], [repoB], logger);
     expect(ids(all)).toEqual(['style', 'team']);
+  });
+});
+
+// Root ignores file modes, so the permission cases only mean something as a normal user.
+const asRoot = process.getuid?.() === 0;
+
+describe('unreadable and unusual entries', () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'fwcoach-skills-edge-'));
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A fresh synthetic home with one readable Claude skill and one Kiro steering file. */
+  function freshHome(name: string): string {
+    const h = join(dir, name);
+    put(join(h, '.claude/skills/ok/SKILL.md'), skillMd('ok'));
+    put(join(h, '.claude/skills/locked/SKILL.md'), skillMd('locked'));
+    put(join(h, '.kiro/steering/style.md'), 'Short functions.\n');
+    return h;
+  }
+
+  it.skipIf(asRoot)('fails the scan when a skill file cannot be read, not drop it', async () => {
+    const h = freshHome('file-000');
+    const file = join(h, '.claude/skills/locked/SKILL.md');
+    chmodSync(file, 0o000);
+    try {
+      await expect(new ClaudeSkillScanner({ home: h }).scan([])).rejects.toThrow('EACCES');
+    } finally {
+      chmodSync(file, 0o644);
+    }
+  });
+
+  it.skipIf(asRoot)('fails the scan when a skills folder cannot be listed', async () => {
+    const h = freshHome('dir-000');
+    const skills = join(h, '.claude/skills');
+    const steering = join(h, '.kiro/steering');
+    chmodSync(skills, 0o000);
+    chmodSync(steering, 0o000);
+    try {
+      await expect(new ClaudeSkillScanner({ home: h }).scan([])).rejects.toThrow('EACCES');
+      await expect(new KiroSteeringScanner({ home: h }).scan([])).rejects.toThrow('EACCES');
+    } finally {
+      chmodSync(skills, 0o755);
+      chmodSync(steering, 0o755);
+    }
+  });
+
+  it('skips symlink loops and links to the folder itself without failing', async () => {
+    const h = freshHome('loops');
+    const skills = join(h, '.claude/skills');
+    symlinkSync(join(skills, 'loop-b'), join(skills, 'loop-a'));
+    symlinkSync(join(skills, 'loop-a'), join(skills, 'loop-b'));
+    symlinkSync(skills, join(skills, 'self'));
+    symlinkSync(join(skills, 'missing'), join(skills, 'dangling'));
+    const found = await new ClaudeSkillScanner({ home: h }).scan([]);
+    expect(ids(found)).toEqual(['locked', 'ok']);
+  });
+
+  it('keeps a folder whose name starts with two dots, which is still inside', async () => {
+    const h = freshHome('dots');
+    put(join(h, '.claude/skills/..dots/SKILL.md'), skillMd('dots'));
+    const found = await new ClaudeSkillScanner({ home: h }).scan([]);
+    expect(ids(found)).toEqual(['dots', 'locked', 'ok']);
+  });
+
+  it('looks only at .cursorrules in a workspace root, not at the rest of it', async () => {
+    const repo = join(dir, 'busy-repo');
+    put(join(repo, '.cursorrules'), 'Legacy rules.\n');
+    put(join(repo, 'src/index.ts'), 'export {};\n');
+    symlinkSync(join(dir, 'elsewhere'), join(repo, 'linked-out'));
+    const seen: unknown[] = [];
+    const found = await new CursorRuleScanner({
+      logger: { warn: (o: unknown) => seen.push(o) },
+    }).scan([repo]);
+    expect(ids(found)).toEqual(['cursorrules']);
+    expect(seen).toEqual([]);
+  });
+
+  it('reads front matter after a byte order mark and with CRLF line ends', () => {
+    expect(frontMatter('\uFEFF---\r\nname: a\r\ndescription: b\r\n---\r\nbody').meta).toEqual({
+      name: 'a',
+      description: 'b',
+    });
+  });
+
+  it('falls back to the folder name when the front matter name is not a plain string', async () => {
+    const h = join(dir, 'odd-names');
+    put(join(h, '.claude/skills/listed/SKILL.md'), '---\nname: [a, b]\n---\n');
+    put(join(h, '.claude/skills/commented/SKILL.md'), '---\nname: x # note\n---\n');
+    put(join(h, '.claude/skills/empty/SKILL.md'), '');
+    const found = await new ClaudeSkillScanner({ home: h }).scan([]);
+    expect(found.map((s) => s.name).sort()).toEqual(['commented', 'empty', 'listed']);
+  });
+
+  it('keeps the same skill name in different harnesses as separate entries', async () => {
+    const h = join(dir, 'cross');
+    const repo = join(dir, 'cross-repo');
+    put(join(h, '.claude/skills/review/SKILL.md'), skillMd('review'));
+    put(join(h, '.kiro/steering/review.md'), skillMd('review'));
+    put(join(repo, '.cursor/rules/review.md'), skillMd('review'));
+    const found = await scanAll(defaultScanners({ home: h }), [repo]);
+    expect(found.map((s) => `${s.harness}/${s.id}`).sort()).toEqual([
+      'claude-code/review',
+      'cursor/review',
+      'kiro/review',
+    ]);
   });
 });
 

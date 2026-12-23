@@ -1,4 +1,5 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -142,6 +143,10 @@ describe('fwcoach skills', () => {
 
   it('lists the used and never-used skills with networking disabled', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network disabled'));
+    // Below fetch too: http, https, net and tls all open sockets through Socket.connect.
+    const connectSpy = vi.spyOn(Socket.prototype, 'connect').mockImplementation(() => {
+      throw new Error('network disabled');
+    });
     try {
       const out = await skillsCommand({ home, workspaceRoots: [], signal });
       expect(out).toContain('Installed skills: 4 (Claude Code 3, Kiro 1)');
@@ -152,7 +157,9 @@ describe('fwcoach skills', () => {
       expect(out).not.toContain('CANARY');
       expect(out).not.toContain(home);
       expect(fetchSpy).not.toHaveBeenCalled();
+      expect(connectSpy).not.toHaveBeenCalled();
     } finally {
+      connectSpy.mockRestore();
       fetchSpy.mockRestore();
     }
   });

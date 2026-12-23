@@ -1,9 +1,14 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { EventType, Harness, MAX_INVENTORY_SKILLS } from '@fwcoach/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { normalize } from '../normalize/normalizer.js';
 import { applyPolicy, ContentLevel } from '../policy/content-level.js';
 import type { InstalledSkill, SkillScanner } from './inventory.js';
+import { ClaudeSkillScanner } from './scanners.js';
 import { InventoryAdapter } from './snapshot.js';
 
 const signal = new AbortController().signal;
@@ -206,6 +211,36 @@ describe('InventoryAdapter', () => {
     const event = normalize(observations[0]!, ctx);
     expect(event.ext.fwcoach?.skills).toHaveLength(MAX_INVENTORY_SKILLS);
   });
+
+  // Root ignores file modes, so this only means something as a normal user.
+  it.skipIf(process.getuid?.() === 0)(
+    'does not report skills as removed when their folder becomes unreadable',
+    async () => {
+      const home = mkdtempSync(join(tmpdir(), 'fwcoach-inventory-'));
+      const skills = join(home, '.claude', 'skills');
+      mkdirSync(join(skills, 'review'), { recursive: true });
+      writeFileSync(join(skills, 'review', 'SKILL.md'), '---\nname: review\n---\nBody\n');
+      const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
+      const inventory = new InventoryAdapter({
+        scanner: new ClaudeSkillScanner({ home }),
+        device: { id: () => Promise.resolve('dev_SYNTHETIC0001') },
+        now: () => clock.now,
+      });
+      try {
+        const first = await inventory.collect({ since: undefined, signal });
+        expect(first.observations).toHaveLength(1);
+        chmodSync(skills, 0o000);
+        clock.now = new Date('2026-12-04T09:00:00.000Z');
+        await expect(inventory.collect({ since: first.cursor, signal })).resolves.toEqual({
+          observations: [],
+          cursor: first.cursor,
+        });
+      } finally {
+        chmodSync(skills, 0o755);
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('sends nothing and keeps its cursor when the scan fails', async () => {
     const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
