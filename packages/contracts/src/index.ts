@@ -16,6 +16,7 @@ export {
   ENVELOPE_FIELDS,
   FIELD_ALLOWLIST,
   type FieldAllowlist,
+  NamePlaceholder,
 } from './events/allowlist.js';
 export { InvokedArtifact, Invocation, TrackedArtifact } from './events/artifact.js';
 export { ArtifactFirstSeenData } from './events/artifact-first-seen.js';

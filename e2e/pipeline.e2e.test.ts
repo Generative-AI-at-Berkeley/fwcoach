@@ -21,6 +21,8 @@ import {
   CursorAgentAdapter,
   InventoryAdapter,
   KiroAdapter,
+  applyPolicy,
+  ContentLevel,
   defaultScanners,
   formatMessages,
   normalize,
@@ -35,6 +37,7 @@ import {
   encodeBatch,
   EventType,
   Harness,
+  NamePlaceholder,
   OTLP_LOGS_PATH,
   REQUEST_ID_HEADER,
   TelemetryEvent,
@@ -158,6 +161,63 @@ async function uploadAndRollUp(pool: pg.Pool, totals: number[]) {
       ]);
     } finally {
       await facts.end();
+    }
+  }
+}
+
+const nextDay = (day: string) => new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * AG-4: uploads inventory snapshots as a collector does, attributes them to a
+ * synthetic engineer of their own, rolls up their day, runs `read`, then
+ * removes the rows. Each run uses a fresh device, so ingest never drops a
+ * rerun's snapshot as a repeat.
+ */
+async function withInventoryRolledUp<T>(
+  events: TelemetryEvent[],
+  read: () => Promise<T>,
+): Promise<T> {
+  const engineer = `synthetic-ag4-${randomUUID()}`;
+  const device = `dev_E2E_AG4_${randomUUID().slice(0, 8)}`;
+  const fresh = events.map((event) =>
+    TelemetryEvent.parse({
+      ...event,
+      event_id: randomUUID(),
+      device: { ...event.device, device_id: device },
+      sent_at: new Date().toISOString(),
+    }),
+  );
+  const batch = encodeBatch(fresh, { agentVersion: '0.1.0' });
+  const ids = decodeBatch(batch).flatMap((result) => (result.ok ? [result.message.msg_id] : []));
+  const worker = new URL(databaseUrl);
+  worker.searchParams.set('options', '-c role=fwcoach_rollup');
+  const facts = new pg.Pool({ connectionString: worker.toString() });
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  try {
+    const response = await (await registeredUpload())(batch);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({});
+    const stored = await pool.query(
+      'update app.event set engineer_id = $1 where msg_id = any($2::uuid[])',
+      [engineer, ids],
+    );
+    expect(stored.rowCount).toBe(fresh.length);
+    await run('pnpm', ['--filter', '@fwcoach/api', 'job', 'rollup', '--day', rollupDate], {
+      env: { ...process.env, ROLLUP_DATABASE_URL: worker.toString() },
+      timeout: 60_000,
+    });
+    return await read();
+  } finally {
+    try {
+      await pool.query('delete from app.event where msg_id = any($1::uuid[])', [ids]);
+      await pool.query('delete from app.ingest_msg where msg_id = any($1::uuid[])', [ids]);
+      await facts.query('delete from app.skill_install_daily where engineer_id = $1', [engineer]);
+      await facts.query('delete from app.skill_inventory_snapshot where engineer_id = $1', [
+        engineer,
+      ]);
+    } finally {
+      await facts.end();
+      await pool.end();
     }
   }
 }
@@ -847,7 +907,7 @@ describe('end to end', () => {
       expect(await res.json()).toEqual({});
     });
 
-    it('AG-4: an installed but never-invoked skill shows as installed with zero invocations', async () => {
+    it('AG-4: an installed but never-invoked skill shows as installed with zero invocations, and a catalog skill reaches skill adoption', async () => {
       const home = mkdtempSync(join(tmpdir(), 'fwcoach-e2e-ag4-'));
       try {
         // A plugin with two skills, one of them invoked in AG-2's skill fixture session.
@@ -863,6 +923,11 @@ describe('end to end', () => {
         const skills = join(claude, 'plugins/cache/mkt/example-plugin/1.0.0/skills');
         put(join(skills, 'review/SKILL.md'), '---\nname: review\n---\nReview.\n');
         put(join(skills, 'lint/SKILL.md'), '---\nname: lint\n---\nLint.\n');
+        // A skill of the engineer's own, which must never leave the machine by name.
+        put(
+          join(claude, 'skills/CANARY-own-skill/SKILL.md'),
+          '---\nname: CANARY-own-skill\ndescription: CANARY description\n---\nOwn.\n',
+        );
         const session = await claudeCodeEvents('skill');
         // The same session on disk in this home, so the local report can count it.
         cpSync(
@@ -878,6 +943,8 @@ describe('end to end', () => {
         const inventory = new InventoryAdapter({
           scanner: scanner!,
           device: { id: () => Promise.resolve('dev_E2E_AG4') },
+          // On the day the rollup below rebuilds.
+          now: () => new Date(`${rollupDate}T12:00:00Z`),
         });
         const { observations } = await inventory.collect({
           since: undefined,
@@ -891,7 +958,23 @@ describe('end to end', () => {
         };
         const snapshot = observations.map((o) => normalize(o, ctx));
         const ids = snapshot.flatMap((e) => e.ext.fwcoach?.skills ?? []).map((s) => s.id);
-        expect(ids).toEqual(['example-plugin:lint', 'example-plugin:review']);
+        expect(ids).toEqual(['CANARY-own-skill', 'example-plugin:lint', 'example-plugin:review']);
+
+        // What leaves the device at L1 (#201): the catalog skill by name, the
+        // others as `custom`, nothing about the engineer's own skill.
+        const catalog = new Set(['example-plugin:review']);
+        const sendable = snapshot.map((event) => {
+          const result = applyPolicy(event, ContentLevel.L1, catalog);
+          if (result.action !== 'send') throw new Error(`policy dropped it: ${result.reason}`);
+          return result.event;
+        });
+        const sentSkills = sendable.flatMap((e) => e.ext.fwcoach?.skills ?? []);
+        expect(sentSkills.map((s) => [s.id, s.name, s.plugin])).toEqual([
+          [NamePlaceholder.Custom, NamePlaceholder.Custom, null],
+          [NamePlaceholder.Custom, NamePlaceholder.Custom, null],
+          ['example-plugin:review', 'review', 'example-plugin'],
+        ]);
+        expect(JSON.stringify(sendable)).not.toContain('CANARY');
 
         // Zero invocations: nothing in the session names lint, and the local report says so.
         const invoked = session
@@ -909,9 +992,30 @@ describe('end to end', () => {
         const used = report.slice(report.indexOf('Most used'), report.indexOf('Never used'));
         expect(used).toMatch(/^ +[1-9]\d* {2}example-plugin:review$/m);
 
-        const res = await upload(snapshot);
-        expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({});
+        // Installed reaches skill adoption: the catalog skill as a row of its
+        // own, the custom ones not as a merged `custom` skill.
+        const adoption = await withInventoryRolledUp(sendable, async () => {
+          const res = await fetch(
+            new URL(`/v1/skills/adoption?from=${rollupDate}&to=${nextDay(rollupDate)}`, apiUrl),
+            {
+              headers: { 'x-dev-engineer': 'synthetic-ag4-admin', 'x-dev-roles': 'platform_admin' },
+            },
+          );
+          expect(res.status).toBe(200);
+          return api.SkillAdoption.parse(await res.json());
+        });
+        expect(adoption.dataThrough).toBe(rollupDate);
+        expect(adoption.skills).toContainEqual(
+          expect.objectContaining({
+            skillId: 'example-plugin:review',
+            name: 'review',
+            harness: Harness.ClaudeCode,
+          }),
+        );
+        const names = adoption.skills.flatMap((row) => [row.skillId, row.name]);
+        for (const placeholder of Object.values(NamePlaceholder)) {
+          expect(names).not.toContain(placeholder);
+        }
       } finally {
         rmSync(home, { recursive: true, force: true });
       }

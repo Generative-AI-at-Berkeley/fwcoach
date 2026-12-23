@@ -5,6 +5,7 @@ import {
   type EventType,
   FIELD_ALLOWLIST,
   Harness,
+  NamePlaceholder,
   SCHEMA_NAME,
   SCHEMA_VERSION,
   SessionKind,
@@ -30,12 +31,7 @@ import { z } from 'zod';
 
 /** What goes out in place of a value the level, the catalog or its shape does not allow. */
 const Placeholder = {
-  /** L1, a skill, command, subagent or non-MCP tool name that is not built in or in the catalog. */
-  Custom: 'custom',
-  /** L1, an MCP tool whose server and tool name are not in the catalog. */
-  McpCustom: 'mcp:custom',
-  /** Any other string: a name at L0, or a value with the wrong shape. */
-  Withheld: 'withheld',
+  ...NamePlaceholder,
   // The contract requires these shapes, so the placeholder must have them too.
   Timestamp: '1970-01-01T00:00:00.000Z',
   EventId: '00000000-0000-0000-0000-000000000000',
@@ -225,11 +221,21 @@ const failureType: Rule = (v) =>
 const artifactName: Rule = (v, s) =>
   typeof v === 'string' && s.knownNames.has(v) ? v : Placeholder.Custom;
 
-// Plugin, BU and version would identify a custom artifact as well as its name.
-const withCatalogName: Rule = (v, s, at, parent) => {
-  const name = parent['name'];
-  return typeof name === 'string' && s.knownNames.has(name) ? token(v, s, at, parent) : OMIT;
-};
+// Plugin, BU and version would identify a custom artifact as well as its
+// name, so they go out only when the sibling `key` is a catalog name.
+// `otherwise` stands in for them when it is not.
+function withCatalog(key: string, otherwise: unknown): Rule {
+  return (v, s, at, parent) => {
+    const name = parent[key];
+    return typeof name === 'string' && s.knownNames.has(name) ? token(v, s, at, parent) : otherwise;
+  };
+}
+const withCatalogName = withCatalog('name', OMIT);
+// An installed skill's ID is what the catalog and command_invoked name it by
+// (`<plugin>:<name>` for a plugin skill), so the ID decides for the entry.
+// Name and plugin are required in the contract, hence `custom` and null.
+const skillName = withCatalog('id', Placeholder.Custom);
+const skillPlugin = withCatalog('id', null);
 
 /** How a listed field's value is checked, where `scalar` is not enough. */
 const RULES: Record<string, Rule> = {
@@ -254,6 +260,10 @@ const RULES: Record<string, Rule> = {
   'data.artifacts[].name': artifactName,
   'data.artifacts[].bu': withCatalogName,
   'data.artifacts[].version': withCatalogName,
+  'ext.fwcoach.skills[].id': artifactName,
+  'ext.fwcoach.skills[].name': skillName,
+  'ext.fwcoach.skills[].plugin': skillPlugin,
+  'ext.fwcoach.skills[].modified_at': timestamp,
 };
 
 /** Names the contract requires. Where a type has one but the level does not list it, it is withheld. */

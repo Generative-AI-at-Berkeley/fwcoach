@@ -372,7 +372,9 @@ costUSD}`, plus `totalDuration` in ms. It covers the whole process: parent,
 - **Installed**: user skills in `<claude>/skills/`, synced skills in
   `<claude>/skills/synced/`, project skills in `<repo>/.claude/skills/`, and
   plugin skills inside each installed plugin's `skills/` folder. AG-4 owns the
-  inventory.
+  inventory. At L1 a skill whose ID is not in the catalog goes out as
+  `custom`, and at L0 no skill list is sent
+  ([proposed fields](../contracts/proposed-fields.md#skills-on-inventory_snapshot)).
 - **Invoked by the model**: an `assistant` `tool_use` block with `name:
 "Skill"`, then a tool result whose `toolUseResult` is `{commandName,
 success}`. `commandName` is the skill ID, `<plugin>:<skill>` for a plugin
