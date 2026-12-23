@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { EventType, Harness } from '@fwcoach/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CursorStateFixture, fakeId } from '../../../test/cursor-state-db.js';
+import { CursorStateFixture, fakeId } from '../../../scripts/cursor-state-db.js';
 import { normalize } from '../../normalize/normalizer.js';
 import { applyPolicy, ContentLevel } from '../../policy/content-level.js';
 import type { Cursor, Observation } from '../types.js';

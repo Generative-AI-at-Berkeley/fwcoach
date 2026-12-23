@@ -292,6 +292,50 @@ event ID is the same, so it is stored once.
 Cursor Agent transcripts are read like Claude Code's: from a saved byte
 offset, complete lines only.
 
+## Performance
+
+AG-3 asks for a 1 GB `state.vscdb` to parse in under 30 s cold and 3 s warm.
+Synthetic databases come from `packages/collector/scripts/cursor-state-db.ts`,
+the same code the unit tests use. Generate one with
+`pnpm --filter @fwcoach/collector gen:cursor-fixture --dir <folder> --size-mb 1024`
+(`--version 13` or `16` sets the composer `_v`). Time it with
+`pnpm --filter @fwcoach/collector bench:cursor --dir <folder>`, which builds
+the database first if the folder has none.
+
+- Cold is a run with no saved cursor: passes of 20,000 rows back to back
+  until the cursor stops moving, summed. The daemon spreads the same passes
+  over its collection interval.
+- Warm is one pass from the caught-up cursor, with nothing new and after one
+  new 100-bubble session.
+- The file was just written, so it sat in the page cache. A cold disk read
+  was not measured (`purge` needs root).
+
+Two mixes. "Default" is 100-bubble sessions with 4 kB of non-JSON `agentKv`
+per bubble, since file contents make up most of a real database. "Sessions
+only" has no `agentKv` padding, so the 1 GB is all JSON the adapter parses.
+That is the worst case.
+
+Measured on 2026-12-22, Apple M4, 10 cores, 16 GB, Node 22.22.3, macOS 26.
+The machine was shared with other jobs. Load never fell below 8 during the
+session, so the 1-minute load average is given with each run.
+
+| Mix           | DB size | Rows      | Load | Cold, passes | Warm, idle | Warm, new session |
+| ------------- | ------- | --------- | ---- | ------------ | ---------- | ----------------- |
+| Default       | 1228 MB | 472,851   | 23.6 | 14.0 s, 25   | 0.00 s     | 0.02 s            |
+| Default       | 1228 MB | 472,851   | 14.5 | 14.2 s, 25   | 0.00 s     | 0.03 s            |
+| Sessions only | 1487 MB | 1,712,397 | 19.8 | 31.2 s, 87   | 0.00 s     | 0.00 s            |
+| Sessions only | 1487 MB | 1,712,397 | 15.5 | 23.3 s, 87   | 0.00 s     | 0.01 s            |
+| Default       | 1228 MB | 472,851   | 68   | 93.3 s, 25   | 0.00 s     | 0.09 s            |
+| Sessions only | 1487 MB | 1,712,397 | 64   | 156.8 s, 87  | 0.00 s     | 0.00 s            |
+
+Warm meets the target by three orders of magnitude, whatever the load. Cold
+meets it on the default mix. The sessions-only worst case sits near the
+limit and went over at load 19.8. At load 68 everything was slow, as the
+last row shows. A CPU profile of the sessions-only mix showed no single
+hotspot: about a quarter of the time each in SQLite row iteration and
+`JSON.parse`, and an eighth in the `agentKv` result scan. Rerun on an idle
+machine before relying on the cold numbers.
+
 ## Unknown
 
 - **Cursor Agent, all of it.** No CLI session was available. Path, line shape

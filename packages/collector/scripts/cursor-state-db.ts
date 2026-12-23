@@ -9,7 +9,9 @@ import { DatabaseSync } from 'node:sqlite';
  * made up, and every field that holds content on a real machine holds a
  * string with CANARY in it, so a test can check that none of it gets out.
  *
- * The database is built at test time. No binary is committed.
+ * Tests build small databases with `CursorStateFixture`. `fillSynthetic`
+ * builds a large one for the benchmark, and gen-cursor-fixture.ts runs it from
+ * the command line. No binary is committed.
  */
 
 /** Appears in every content field. An observation that contains it is a privacy bug. */
@@ -55,6 +57,9 @@ export interface BubbleFields {
 
 export class CursorStateFixture {
   readonly path: string;
+  /** Rows and value bytes `put` has written through this instance. */
+  rowsWritten = 0;
+  bytesWritten = 0;
   private readonly db: DatabaseSync;
 
   /** `userDir` is the Cursor user folder the adapter is pointed at. */
@@ -83,6 +88,8 @@ export class CursorStateFixture {
     const done = this.db
       .prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)')
       .run(key, value);
+    this.rowsWritten += 1;
+    this.bytesWritten += typeof value === 'string' ? Buffer.byteLength(value) : value.byteLength;
     return Number(done.lastInsertRowid);
   }
 
@@ -207,6 +214,17 @@ export class CursorStateFixture {
     return this.blob(Buffer.from([0x0a, 0x24, seed & 0xff, (seed >> 8) & 0xff, 0x12, 0x00]));
   }
 
+  /**
+   * A non-JSON `agentKv` row of `bytes` bytes. On a real database these hold
+   * file contents and command output, and make up most of its size.
+   */
+  paddingBlob(seed: number, bytes: number): number {
+    const value = Buffer.alloc(Math.max(bytes, 8), 0x2e);
+    value.writeUInt32BE(0x0a24_0000, 0);
+    value.writeUInt32BE(seed >>> 0, 4);
+    return this.blob(value);
+  }
+
   private blob(bytes: Buffer): number {
     return this.put(`agentKv:blob:${createHash('sha256').update(bytes).digest('hex')}`, bytes);
   }
@@ -241,4 +259,78 @@ export function writeWorkspace(
   insert.run('composer.composerData', JSON.stringify(composerData));
   insert.run('workbench.panel.chat', `${CANARY} other state`);
   db.close();
+}
+
+export interface FillOptions {
+  /** Stop once the values written add up to this many bytes. */
+  targetBytes: number;
+  /** Composer `_v`. 13 and 16 are the versions in docs/formats/cursor.md. */
+  composerVersion?: number;
+  bubblesPerSession?: number;
+  /** Bytes of non-JSON `agentKv` rows written per bubble. 0 makes a database of sessions only. */
+  paddingPerBubble?: number;
+  /** IDs start here, so a second fill adds new sessions instead of rewriting the first. */
+  firstSession?: number;
+}
+
+export interface FillResult {
+  sessions: number;
+  rows: number;
+  valueBytes: number;
+}
+
+// One bubble in this many is a finished edit with its agentKv tool result.
+const EDIT_EVERY = 10;
+// One bubble in this many carries a token count. Cursor 3.6 writes 0 and 0 on the rest.
+const TOKENS_EVERY = 4;
+
+/**
+ * Fills `userDir` with synthetic sessions until `targetBytes` of values are
+ * written. Rows go in the order Cursor writes them: the session record, then
+ * its bubbles, each edit followed by its tool result, with padding blobs in
+ * between. Deterministic: the same options give the same rows.
+ */
+export function fillSynthetic(userDir: string, options: FillOptions): FillResult {
+  const bubblesPerSession = options.bubblesPerSession ?? 100;
+  const padding = options.paddingPerBubble ?? 4096;
+  const firstSession = options.firstSession ?? 0;
+  const fixture = new CursorStateFixture(userDir);
+  // A synthetic file that is thrown away on failure needs no durability.
+  fixture.exec('PRAGMA synchronous = OFF');
+  let sessions = 0;
+  try {
+    while (fixture.bytesWritten < options.targetBytes) {
+      const n = firstSession + sessions;
+      const composerId = fakeId(0x1_0000_0000 + n);
+      const bubbles = Array.from({ length: bubblesPerSession }, (_, i) =>
+        fakeId(0x2_0000_0000 + n * bubblesPerSession + i),
+      );
+      fixture.exec('BEGIN');
+      fixture.composer(composerId, {
+        bubbles,
+        version: options.composerVersion ?? 16,
+        createdAt: Date.UTC(2026, 9, 1) + n * 60_000,
+        workspace: n % 3 === 0,
+      });
+      bubbles.forEach((bubbleId, i) => {
+        const edit = i % EDIT_EVERY === EDIT_EVERY - 1;
+        const toolCallId = `tool_${composerId}_${String(i)}`;
+        fixture.bubble(composerId, bubbleId, {
+          type: i % 2 === 0 ? 1 : 2,
+          createdAt: new Date(Date.UTC(2026, 9, 1) + n * 60_000 + i * 1000).toISOString(),
+          ...(i % TOKENS_EVERY === 1 && { tokens: { inputTokens: 1200 + i, outputTokens: 300 } }),
+          ...(edit && { tool: { name: 'edit_file_v2', status: 'completed', toolCallId } }),
+        });
+        if (edit) {
+          fixture.toolResult(toolCallId, { linesAdded: 1 + (i % 40), linesRemoved: i % 7 });
+        }
+        if (padding > 0) fixture.paddingBlob(n * bubblesPerSession + i, padding);
+      });
+      fixture.exec('COMMIT');
+      sessions += 1;
+    }
+    return { sessions, rows: fixture.rowsWritten, valueBytes: fixture.bytesWritten };
+  } finally {
+    fixture.close();
+  }
 }

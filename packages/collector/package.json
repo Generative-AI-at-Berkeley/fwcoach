@@ -26,6 +26,8 @@
     "soak": "pnpm --filter @fwcoach/collector... run build && tsx --conditions=@fwcoach/source test/soak/main.ts",
     "status": "tsx --env-file-if-exists=../../.env --conditions=@fwcoach/source src/main.ts status",
     "gen:notice": "tsx --conditions=@fwcoach/source scripts/gen-collection-notice.ts",
+    "gen:cursor-fixture": "tsx --conditions=@fwcoach/source scripts/gen-cursor-fixture.ts",
+    "bench:cursor": "tsx --conditions=@fwcoach/source scripts/bench-cursor.ts",
     "test:chaos": "tsx --conditions=@fwcoach/source test/chaos/main.ts"
   },
   "dependencies": {
