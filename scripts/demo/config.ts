@@ -14,6 +14,17 @@ export const DemoConfig = z.object({
   seed: z.coerce.number().int().default(1),
   /** Days of traffic, ending yesterday. Trend charts need more than one. */
   days: z.coerce.number().int().min(1).max(60).default(14),
+  /**
+   * The compose project name. Two demos with distinct names and distinct
+   * ports run side by side without sharing containers or volumes.
+   */
+  project: z
+    .string()
+    .regex(
+      /^[a-z0-9][a-z0-9_-]*$/,
+      'Use lowercase letters, digits, dashes and underscores, starting with a letter or digit.',
+    )
+    .default('fwcoach-demo'),
 });
 export type DemoConfig = z.infer<typeof DemoConfig>;
 
@@ -30,10 +41,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DemoConfig {
     dashboardPort: env['DASHBOARD_PORT'],
     seed: env['DEMO_SEED'],
     days: env['DEMO_DAYS'],
+    project: env['DEMO_PROJECT'],
   });
   if (!parsed.success) {
     throw new Error(
-      `Invalid demo config. Check the *_PORT, DEMO_SEED and DEMO_DAYS variables.\n${z.prettifyError(parsed.error)}`,
+      `Invalid demo config. Check the *_PORT, DEMO_SEED, DEMO_DAYS and DEMO_PROJECT variables.\n${z.prettifyError(parsed.error)}`,
     );
   }
   return parsed.data;
