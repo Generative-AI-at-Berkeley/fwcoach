@@ -208,8 +208,15 @@ export function MyDataView() {
   });
   return (
     <Page title="My data" dataThrough={query.data?.dataThrough}>
-      <QueryView query={query}>{(data) => <Overview data={data} />}</QueryView>
-      <Events key={days} />
+      {/* Events reads the same first page, so it waits here: one error, not two. */}
+      <QueryView query={query}>
+        {(data) => (
+          <>
+            <Overview data={data} />
+            <Events key={days} />
+          </>
+        )}
+      </QueryView>
     </Page>
   );
 }

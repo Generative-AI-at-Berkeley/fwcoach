@@ -58,6 +58,11 @@
   font-weight: var(--font-weight-semi-bold);
 }
 
+/* "Not measured" is words, not a number. At the number size it breaks in two on a phone. */
+.value [data-missing] {
+  font-size: 20px;
+}
+
 .of {
   color: var(--color-text-secondary);
   font-size: 14px;

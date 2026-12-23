@@ -23,6 +23,8 @@ import styles from './views.module.css';
 
 const ROW_HEIGHT = 340;
 const SHORT_ROW_HEIGHT = 240;
+/** What fits in a short card with the pager under it. */
+const VERSIONS_PER_PAGE = 3;
 
 const REASON_LABEL: Record<api.RejectionReason, string> = {
   invalid_schema: 'Failed schema check',
@@ -91,7 +93,12 @@ function Health({ data }: { data: api.FleetHealth }) {
           }
           height={ROW_HEIGHT}
         >
-          {days.length > 1 ? (
+          {received === 0 ? (
+            <EmptyState
+              title="No records received"
+              description="No collector uploaded in this period."
+            />
+          ) : days.length > 1 ? (
             <TrendChart
               days={days}
               unit="records rejected"
@@ -125,31 +132,44 @@ function Health({ data }: { data: api.FleetHealth }) {
       </div>
 
       <div className={styles.thirds}>
-        <Section title="Collector versions" height={SHORT_ROW_HEIGHT}>
-          <BarList
-            unit="devices"
-            total={data.devices.total}
-            items={data.agentVersions.map((v) => ({
-              key: v.version,
-              label: v.version,
-              value: v.devices,
-            }))}
-          />
-        </Section>
+        {/* A fleet can run any number of versions, and the card keeps one height. */}
+        <Paged items={data.agentVersions} perPage={VERSIONS_PER_PAGE}>
+          {(visible, nav) => (
+            <Section title="Collector versions" height={SHORT_ROW_HEIGHT} footer={nav}>
+              {visible.length === 0 ? (
+                <p className={styles.muted}>No device has uploaded yet.</p>
+              ) : (
+                <BarList
+                  unit="devices"
+                  total={data.devices.total}
+                  items={visible.map((v) => ({
+                    key: v.version,
+                    label: v.version,
+                    value: v.devices,
+                  }))}
+                />
+              )}
+            </Section>
+          )}
+        </Paged>
         <Section
           title="Tools reporting"
           info="Devices that sent events for each tool in this period."
           height={SHORT_ROW_HEIGHT}
         >
-          <BarList
-            unit="devices"
-            total={data.devices.total}
-            items={data.harnesses.map((h) => ({
-              key: h.harness,
-              label: harnessLabel(h.harness),
-              value: h.devices,
-            }))}
-          />
+          {data.harnesses.length === 0 ? (
+            <p className={styles.muted}>No device sent events in this period.</p>
+          ) : (
+            <BarList
+              unit="devices"
+              total={data.devices.total}
+              items={data.harnesses.map((h) => ({
+                key: h.harness,
+                label: harnessLabel(h.harness),
+                value: h.devices,
+              }))}
+            />
+          )}
         </Section>
         <Section
           title="Retention"
@@ -188,7 +208,12 @@ function Health({ data }: { data: api.FleetHealth }) {
             info="No upload for 3 days or more, sorted by owner."
             footer={nav}
           >
-            {data.quietDevices.length === 0 ? (
+            {data.devices.total === 0 ? (
+              <EmptyState
+                title="No devices yet"
+                description="A device shows up here after its collector first uploads."
+              />
+            ) : data.quietDevices.length === 0 ? (
               <EmptyState
                 title="Every device is reporting"
                 description="Nothing has been quiet for 3 days."
