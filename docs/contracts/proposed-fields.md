@@ -11,18 +11,18 @@ Status: **draft.** Not sent until AG-3 has added its rows below. AG-2 has.
 
 ## Summary
 
-| Addition                             | Where                                       | Why                                                                                             |
-| ------------------------------------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `kiro`, `cursor-agent`               | new `source.ide` values                     | Two harnesses the pipeline cannot name today                                                    |
-| `is_subagent`, `subagent_id`         | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable                                 |
-| `credits`                            | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other                       |
-| `token_usage` for Kiro turns         | existing event type, `data.tokens` is empty | One event per completed turn, carrying credits                                                  |
-| `edit`                               | tool events for a file edit                 | Cursor records lines added and removed per edit. Counts only, never a path or a diff            |
-| `skills`                             | `inventory_snapshot`                        | The v2 inventory has counts only. Skill adoption needs to know which skills are installed       |
-| `session_kind`                       | every event from a background session       | Background work is told apart from work a person is watching (AG-2)                             |
-| `denial`, `failure_type: denied`     | `tool_failed`                               | A denied tool call is not an error (AG-2)                                                       |
-| `api_provider`, `aborted_mid_stream` | `token_usage`                               | Which API backend served a request, and streams that stopped early (AG-2)                       |
-| Six event types                      | new `event_type` values                     | API errors and retries, compactions, stop hooks, model fallbacks, turns, scheduled tasks (AG-2) |
+| Addition                                          | Where                                       | Why                                                                                             |
+| ------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `kiro`, `cursor-agent`                            | new `source.ide` values                     | Two harnesses the pipeline cannot name today                                                    |
+| `is_subagent`, `subagent_id`, `parent_session_id` | every event from inside a subagent run      | Subagent work rolls into its parent session but stays countable                                 |
+| `credits`                                         | events from harnesses that bill in credits  | Kiro reports credits, not tokens, and we never convert one into the other                       |
+| `token_usage` for Kiro turns                      | existing event type, `data.tokens` is empty | One event per completed turn, carrying credits                                                  |
+| `edit`                                            | tool events for a file edit                 | Cursor records lines added and removed per edit. Counts only, never a path or a diff            |
+| `skills`                                          | `inventory_snapshot`                        | The v2 inventory has counts only. Skill adoption needs to know which skills are installed       |
+| `session_kind`                                    | every event from a background session       | Background work is told apart from work a person is watching (AG-2)                             |
+| `denial`, `failure_type: denied`                  | `tool_failed`                               | A denied tool call is not an error (AG-2)                                                       |
+| `api_provider`, `aborted_mid_stream`              | `token_usage`                               | Which API backend served a request, and streams that stopped early (AG-2)                       |
+| Six event types                                   | new `event_type` values                     | API errors and retries, compactions, stop hooks, model fallbacks, turns, scheduled tasks (AG-2) |
 
 A missing key means not measured, as in the payload document. We never send
 `0` for a value the harness does not record.
@@ -48,17 +48,18 @@ not blocked.
 
 ## Subagent link (every event emitted inside a subagent run)
 
-| Key           | Type    | Notes                                                                                                     |
-| ------------- | ------- | --------------------------------------------------------------------------------------------------------- |
-| `is_subagent` | boolean | `true` on events from inside a subagent run                                                               |
-| `subagent_id` | string  | Stable per run, so its events group together                                                              |
-| `orphan`      | boolean | `true` when the parent session is missing. The run is its own session, never merged into a guessed parent |
+| Key                 | Type    | Notes                                                                                                     |
+| ------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `is_subagent`       | boolean | `true` on events from inside a subagent run                                                               |
+| `subagent_id`       | string  | Stable per run, so its events group together                                                              |
+| `parent_session_id` | string  | The parent's session ID. Equals `session.session_id`. Left out on an orphan                               |
+| `orphan`            | boolean | `true` when the parent session is missing. The run is its own session, never merged into a guessed parent |
 
 `session.session_id` on these events is the parent's ID, so the work counts
-toward the session the engineer started (ADR 0003). A separate
-`parent_session_id` would always equal `session.session_id`, so it is not
-proposed. An orphan has no parent to name, so its `session.session_id` is its
-own. Events outside a subagent run leave these keys out.
+toward the session the engineer started (ADR 0003). The collector also sends
+`parent_session_id`, equal to `session.session_id`, and our rollups read it.
+An orphan has no parent to name, so its `session.session_id` is its own and it
+has no `parent_session_id`. Events outside a subagent run leave these keys out.
 
 ## `credits` (events from harnesses that bill in credits)
 
@@ -70,8 +71,11 @@ own. Events outside a subagent run leave these keys out.
 | `spent_at` | RFC 3339 | `2026-12-01T07:17:56.383Z`          | When it was consumed, not when it was read |
 
 Where Kiro records it is in [docs/formats/kiro.md](../formats/kiro.md). Kiro
-also bills a small `auxiliary` amount per session outside any turn. That goes
-out as its own event with `source: "kiro:messages.jsonl#creditSplit.auxiliary"`.
+also bills a small `auxiliary` amount per session outside any turn. It goes
+out on every turn as a `token_usage` with generation ID `auxiliary` and
+`source: "kiro:messages.jsonl#creditSplit.auxiliary"`. The amount is a running
+session value, so count only the newest one per session. Summing them counts
+it once per turn.
 
 ## `edit` (tool events for a file edit)
 
@@ -201,7 +205,7 @@ that sums tokens must treat this event as "not measured", never as zero.
   "data": {
     "artifact": { "name": "general-purpose", "resolved": false, "type": "agents" },
     "invocation": { "source": "tool" },
-    "subagent": { "duration_ms": 4685, "status": "completed", "tool_calls": 0 },
+    "subagent": { "duration_ms": 4685, "model": null, "status": "completed", "tool_calls": 0 },
     "tool": { "name": "Agent" }
   },
   "ext": {

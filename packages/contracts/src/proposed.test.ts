@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
+import { TelemetryEvent } from './event.js';
 import { FwcoachExt } from './proposed.js';
 
 describe('FwcoachExt.edit', () => {
@@ -19,5 +23,26 @@ describe('FwcoachExt.edit', () => {
 
   it('rejects a negative count', () => {
     expect(FwcoachExt.safeParse({ edit: { lines_removed: -1 } }).success).toBe(false);
+  });
+});
+
+describe('docs/contracts/proposed-fields.md', () => {
+  // Freshworks pastes these into their payload document, so each full example must be valid.
+  const doc = readFileSync(
+    join(import.meta.dirname, '..', '..', '..', 'docs', 'contracts', 'proposed-fields.md'),
+    'utf8',
+  );
+  const examples = [...doc.matchAll(/```json\n([\s\S]*?)```/g)]
+    .map((m) => JSON.parse(m[1] ?? '') as Record<string, unknown>)
+    // Partial examples ("envelope as above") have no schema key.
+    .filter((e) => 'schema' in e);
+
+  it('has full examples', () => {
+    expect(examples.length).toBeGreaterThan(0);
+  });
+
+  it.each(examples.map((e) => [e['event_type'], e]))('the %s example parses', (_, example) => {
+    const parsed = TelemetryEvent.safeParse(example);
+    expect(parsed.error?.issues ?? []).toEqual([]);
   });
 });

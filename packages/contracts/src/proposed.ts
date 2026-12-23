@@ -86,9 +86,9 @@ export const FwcoachExt = z.object({
   /** Harness value the pipeline does not accept in `source.ide` yet. */
   harness: HarnessSchema.optional(),
   /**
-   * Local only, not in the proposal: it always equals `session.session_id`
-   * because subagent events carry the parent's session ID (ADR 0003).
-   * Removing it means amending ADR 0003 and the normalizer (AG-2).
+   * Sent, and read by the daily and practice rollups. It always equals
+   * `session.session_id`, because subagent events carry the parent's session
+   * ID (ADR 0003). Left out on an orphan.
    */
   parent_session_id: z.string().optional(),
   /** Set on events emitted from inside a subagent run. */
