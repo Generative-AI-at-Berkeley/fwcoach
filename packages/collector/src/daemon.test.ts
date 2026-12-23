@@ -1,4 +1,12 @@
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -19,6 +27,7 @@ import {
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { ClaudeCodeAdapter } from './adapters/claude-code/index.js';
 import type { Cursor, HarnessAdapter } from './adapters/types.js';
 import {
   devCredentials,
@@ -896,6 +905,43 @@ describe('collectOnce cursors', () => {
       readdirSync(stateDir).filter((f) => f.startsWith(`${CURSOR_FILE}.corrupt-`)),
     ).toHaveLength(1);
   });
+});
+
+describe('collectOnce with a history larger than the buffer', () => {
+  // A first run on a laptop with months of transcripts finds far more events
+  // than the buffer holds. Reading them all in one pass evicted most of them
+  // before the first upload, with the server reachable the whole time (#176).
+  it('reads it over several passes and delivers every event once, evicting none', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fwcoach-history-'));
+    const normal = join(import.meta.dirname, '..', 'fixtures', 'claude-code', 'normal', 'claude');
+    const [project = ''] = readdirSync(join(normal, 'projects'));
+    const [transcript = ''] = readdirSync(join(normal, 'projects', project));
+    mkdirSync(join(root, 'projects', project), { recursive: true });
+    for (let i = 0; i < 300; i++) {
+      const session = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      cpSync(
+        join(normal, 'projects', project, transcript),
+        join(root, 'projects', project, `${session}.jsonl`),
+      );
+    }
+    const all = await new ClaudeCodeAdapter({ root }).collect({ since: undefined, signal: live() });
+    const uploader = scripted([]);
+    // deps() gives a 1 MB buffer, about a third of this history.
+    const d: DaemonDeps = { ...deps([new ClaudeCodeAdapter({ root })]), uploader };
+    const state = newDaemonState();
+
+    for (let pass = 0; pass < 200; pass++) {
+      const { buffered } = await collectOnce(d, live(), state);
+      expect((await d.buffer.stats()).evicted, `pass ${String(pass)}`).toBe(0);
+      await flushOnce(d, live(), state);
+      if (buffered === 0) break;
+    }
+
+    const delivered = uploader.batches.flat().map((e) => e.event_id);
+    expect(all.observations.length).toBeGreaterThan(2500);
+    expect(new Set(delivered).size).toBe(delivered.length);
+    expect(delivered).toHaveLength(all.observations.length);
+  }, 30_000);
 });
 
 describe('collectOnce without a device ID', () => {

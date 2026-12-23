@@ -129,7 +129,9 @@ gh attestation verify fwcoach-collector-<version>-darwin-arm64.pkg --repo <org>/
    Once it does, set `claude-code,cursor,kiro,fwcoach` and reload, and the
    held events go out on the next flush. Held events count toward
    `FWCOACH_BUFFER_MAX_BYTES`, so past it the oldest are evicted and counted
-   in the heartbeat like any others.
+   in the heartbeat like any others. A first install reads the existing
+   history only as fast as uploads free the buffer, so on a laptop with
+   months of sessions it arrives over a few hours instead of being evicted.
 
    The catalog also changes what leaves the machine. At L1 a skill, command,
    subagent, tool or MCP server name goes out only if it is in the catalog

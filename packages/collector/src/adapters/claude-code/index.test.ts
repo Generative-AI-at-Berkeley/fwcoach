@@ -355,6 +355,33 @@ describe('ClaudeCodeAdapter', () => {
     }
   });
 
+  it('stops near maxObservations and resumes where it stopped, equal to reading once', async () => {
+    const root = join(FIXTURES, 'subagent', 'claude');
+    const once = (await collect(root)).observations;
+    const read: Observation[] = [];
+    let since: Cursor | undefined;
+    for (let pass = 0; pass < 50; pass++) {
+      // Small chunks, so the limit can stop a file part way.
+      const next = await new ClaudeCodeAdapter({ root, chunkBytes: 512 }).collect({
+        since,
+        signal,
+        maxObservations: 1,
+      });
+      if (next.observations.length === 0) break;
+      read.push(...next.observations);
+      since = next.cursor;
+    }
+    expect(read).toEqual(once);
+
+    // A full buffer reads nothing and moves no cursor.
+    const held = await new ClaudeCodeAdapter({ root }).collect({
+      since: undefined,
+      signal,
+      maxObservations: 0,
+    });
+    expect(held).toEqual({ observations: [], cursor: {} });
+  });
+
   it('stops before a half-written last line and reads it once it is complete', async () => {
     const root = copyCase('truncated');
     const file = transcriptOf(root);
