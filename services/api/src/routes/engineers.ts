@@ -7,8 +7,8 @@ import type { AccessPolicy } from '../access/policy.js';
 import type { Principal } from '../auth/principal.js';
 import { withCaller } from '../db.js';
 import { findPerson, managementChain } from '../directory/people.js';
-import { problem } from '../problem.js';
-import { lastDay, parseRange, RANGE_PROBLEM, type DayRange } from './query.js';
+import { problem, ProblemDetail } from '../problem.js';
+import { lastDay, parseRange, type DayRange } from './query.js';
 
 /** What access_log records for this route: the template, never the ID or query. */
 export const ENGINEER_ROUTE = '/v1/engineers/{engineerId}';
@@ -39,9 +39,9 @@ export function registerEngineerDetail(
 ): void {
   app.get('/engineers/:engineerId', async (request, reply) => {
     const params = Params.safeParse(request.params);
-    if (!params.success) return problem(reply, 400, 'Invalid engineer ID.');
+    if (!params.success) return problem(reply, 400, ProblemDetail.EngineerId);
     const range = parseRange(request.query);
-    if (range === null) return problem(reply, 400, RANGE_PROBLEM);
+    if (range === null) return problem(reply, 400, ProblemDetail.DateRange);
 
     const { principal } = request;
     const { engineerId } = params.data;
@@ -58,14 +58,10 @@ export function registerEngineerDetail(
     // Someone with no access gets the same answer whether or not the ID
     // exists, so the route cannot be used to test for people.
     if (view === View.Forbidden) {
-      return problem(
-        reply,
-        403,
-        'You cannot view this engineer for these dates. You can view yourself, and people who reported to you on the last day of the range.',
-      );
+      return problem(reply, 403, ProblemDetail.EngineerForbidden);
     }
     if (view === View.NotFound) {
-      return problem(reply, 404, 'No engineer has that ID. Check the link.');
+      return problem(reply, 404, ProblemDetail.EngineerNotFound);
     }
     return view;
   });

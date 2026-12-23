@@ -6,7 +6,7 @@ import type { AccessPolicy } from '../access/policy.js';
 import { AggregateRoute, recordSmallPopulations } from '../access/small-population.js';
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
-import { problem } from '../problem.js';
+import { problem, ProblemDetail } from '../problem.js';
 import { type ReportRange, reportPolicyReady, reportRange } from './report-scope.js';
 
 interface RuleRow {
@@ -101,7 +101,7 @@ function ruleRows(rules: readonly RuleRow[], findings: readonly FindingRow[]): a
 export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool, policy: AccessPolicy) {
   app.get('/practice/health', async (request, reply) => {
     const range = reportRange(request.query);
-    if (!range) return problem(reply, 400, 'Provide a valid UTC from and to range.');
+    if (!range) return problem(reply, 400, ProblemDetail.ReportRange);
     const principal = request.principal;
     const admin = principal.roles.includes(Role.PlatformAdmin);
     return withCaller(
@@ -109,14 +109,14 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool, poli
       principal,
       async (client) => {
         if (!(await reportPolicyReady(client)))
-          return problem(reply, 503, 'Rollup access is unavailable.');
+          return problem(reply, 503, ProblemDetail.ReportsUnavailable);
         const { rows: privileges } = await client.query<{ ready: boolean }>(`
           select has_table_privilege('app.practice_rule', 'select')
             and has_table_privilege('app.antipattern_finding', 'select')
             and has_table_privilege('app.practice_evaluated_day', 'select')
             and row_security_active('app.antipattern_finding') as ready`);
         if (!privileges[0]?.ready)
-          return problem(reply, 503, 'Practice health access is unavailable.');
+          return problem(reply, 503, ProblemDetail.PracticeHealthUnavailable);
         const { rows: rules } = await client.query<RuleRow>(
           'select rule_id, name, description, guidance, severity from app.practice_rule order by name, rule_id',
         );
@@ -126,7 +126,7 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool, poli
           return problem(
             reply,
             503,
-            'No practice rules are installed, so nothing has been evaluated. Add the rule catalog to app.practice_rule.',
+            ProblemDetail.RuleCatalogMissing,
             api.ProblemType.RuleCatalogMissing,
           );
         }
@@ -145,7 +145,7 @@ export function registerPracticeHealth(app: FastifyInstance, pool: pg.Pool, poli
                and valid_from < $3 and (valid_to is null or valid_to > $2)) as allowed`,
             [principal.engineerId, range.from, range.to],
           );
-          if (!rows[0]?.allowed) return problem(reply, 403, 'No authorized reports in this scope.');
+          if (!rows[0]?.allowed) return problem(reply, 403, ProblemDetail.NoReports);
         }
         await recordSmallPopulations(policy, client, principal, AggregateRoute.PracticeHealth, [
           roster.map((row) => row.employee_id),

@@ -6,7 +6,7 @@ import { sqlAccessPolicy } from '../access/policy.js';
 import type { IdentityResolver, Principal } from '../auth/principal.js';
 import { resolvePrincipal } from '../auth/principal.js';
 import type { HttpLimits } from '../config.js';
-import { problem } from '../problem.js';
+import { problem, ProblemDetail } from '../problem.js';
 import { registerAccessLog } from './access-log.js';
 import { registerEngineerDetail } from './engineers.js';
 import { registerFleetHealth } from './fleet-health.js';
@@ -43,7 +43,7 @@ export function v1(config: V1Options) {
     app.addHook('onRequest', async (request, reply) => {
       const principal = await resolvePrincipal(config.identity, config.pool, request);
       if (principal === null) {
-        await problem(reply, 401, 'Not signed in.');
+        await problem(reply, 401, ProblemDetail.NotSignedIn);
         return;
       }
       request.principal = principal;

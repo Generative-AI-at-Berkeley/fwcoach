@@ -7,6 +7,7 @@ import { buildApp } from '../app.js';
 import { Role } from '../auth/principal.js';
 import { AuthMode } from '../config.js';
 import { rollupDay } from '../jobs/rollup-daily.js';
+import { ProblemDetail } from '../problem.js';
 import { createReportDb, insertEvents, type ReportDb, type SeedEvent } from './report-db.js';
 
 const adminUrl = process.env['DATABASE_URL'];
@@ -263,9 +264,11 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
     for (const target of [m2, lead]) {
       const res = await get(`/v1/leaders/${target}/rollup?${range}`, m1);
       expect(res.statusCode).toBe(403);
-      parseProblem(res);
+      expect(parseProblem(res).detail).toBe(ProblemDetail.LeaderOutOfScope);
     }
-    expect((await get(`/v1/leaders/be3-nobody/rollup?${range}`, lead, true)).statusCode).toBe(404);
+    const missing = await get(`/v1/leaders/be3-nobody/rollup?${range}`, lead, true);
+    expect(missing.statusCode).toBe(404);
+    expect(parseProblem(missing).detail).toBe(ProblemDetail.LeaderNotFound);
   });
 
   it('org overview covers child units and reports missing tokens as null with coverage 0', async () => {
@@ -344,7 +347,12 @@ describe.runIf(adminUrl && appUrl)('BE-3 report routes on a seeded org', () => {
       expect.objectContaining({ harness: Harness.Cursor, tokens: 70 }),
       expect.objectContaining({ harness: Harness.Kiro, tokens: null, credits: 5 }),
     ]);
-    expect((await get(`/v1/org/ou-sales/overview?${range}`, lead)).statusCode).toBe(403);
+    const sideways = await get(`/v1/org/ou-sales/overview?${range}`, lead);
+    expect(sideways.statusCode).toBe(403);
+    expect(parseProblem(sideways).detail).toBe(ProblemDetail.OrgOutOfScope);
+    const missing = await get(`/v1/org/be3-no-unit/overview?${range}`, lead, true);
+    expect(missing.statusCode).toBe(404);
+    expect(parseProblem(missing).detail).toBe(ProblemDetail.OrgNotFound);
   });
 
   it('org trend lists each rolled-up day, and its days add up to the overview', async () => {

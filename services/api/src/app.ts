@@ -15,7 +15,7 @@ import { oidcIdentity } from './auth/oidc.js';
 import { localIdentity, type IdentityResolver } from './auth/principal.js';
 import { AuthMode, HttpLimits, type ApiConfig } from './config.js';
 import { createMetrics, observeRequests, type ApiMetrics } from './metrics.js';
-import { useProblemHandlers } from './problem.js';
+import { ProblemDetail, useProblemHandlers } from './problem.js';
 import { v1 } from './routes/v1.js';
 
 export interface AppOptions {
@@ -73,7 +73,7 @@ export function buildApp({
     referrerPolicy: { policy: 'no-referrer' },
     hsts: limits.hsts ? { maxAge: 31_536_000, includeSubDomains: true } : false,
   });
-  useProblemHandlers(app, 'No such route. See docs/api.md for the paths this API serves.');
+  useProblemHandlers(app, ProblemDetail.NoRoute);
 
   // Liveness: the process is up. Readiness: it can reach Postgres.
   app.get('/healthz', () => ({ status: 'ok' }));

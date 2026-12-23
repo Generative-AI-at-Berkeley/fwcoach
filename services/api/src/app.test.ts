@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { HttpLimits } from './config.js';
 import { buildMetricsApp, createMetrics } from './metrics.js';
+import { ProblemDetail } from './problem.js';
 
 const pool = (ok: boolean) =>
   ({
@@ -27,7 +28,9 @@ describe('api', () => {
 
   it('rejects /v1 calls with no caller', async () => {
     const app = buildApp({ pool: pool(true), authMode: 'local', logger: false });
-    expect((await app.inject('/v1/me/data')).statusCode).toBe(401);
+    const res = await app.inject('/v1/me/data');
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ detail: ProblemDetail.NotSignedIn });
   });
 
   it('rejects an encoded path that routes to /v1 with no caller', async () => {

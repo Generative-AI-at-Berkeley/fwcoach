@@ -5,16 +5,8 @@ import { z } from 'zod';
 
 import { Role } from '../auth/principal.js';
 import { withCaller } from '../db.js';
-import { problem } from '../problem.js';
-import {
-  CURSOR_PROBLEM,
-  CursorResult,
-  encodeCursor,
-  parseCursor,
-  parseRange,
-  RANGE_PROBLEM,
-  type DayRange,
-} from './query.js';
+import { problem, ProblemDetail } from '../problem.js';
+import { CursorResult, encodeCursor, parseCursor, parseRange, type DayRange } from './query.js';
 
 const PAGE_SIZE = 100;
 
@@ -32,14 +24,14 @@ export function registerAccessLog(app: FastifyInstance, pool: pg.Pool): void {
   app.get('/admin/access-log', async (request, reply) => {
     const { principal } = request;
     if (!principal.roles.includes(Role.PlatformAdmin)) {
-      return problem(reply, 403, 'The access log is for platform admins only.');
+      return problem(reply, 403, ProblemDetail.AccessLogAdminOnly);
     }
     const range = parseRange(request.query);
-    if (range === null) return problem(reply, 400, RANGE_PROBLEM);
+    if (range === null) return problem(reply, 400, ProblemDetail.DateRange);
     const query = Query.safeParse(request.query);
-    if (!query.success) return problem(reply, 400, 'Invalid subject. Send one engineer ID.');
+    if (!query.success) return problem(reply, 400, ProblemDetail.AccessLogSubject);
     const cursor = parseCursor(request.query, LogCursor);
-    if (cursor === CursorResult.Invalid) return problem(reply, 400, CURSOR_PROBLEM);
+    if (cursor === CursorResult.Invalid) return problem(reply, 400, ProblemDetail.Cursor);
 
     const before = cursor === CursorResult.Absent ? null : cursor;
     return withCaller(pool, principal, (client) =>
