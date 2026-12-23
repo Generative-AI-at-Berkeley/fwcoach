@@ -277,8 +277,9 @@ gets 404.
   `app.department_skill_share`, which returns shares only. A department under
   5 people gets none, and a skill under 3 users is left out. A caller who can
   see all but 1 to 4 people in the department gets none either, since they
-  could subtract what they see and learn what the rest used. Ordered by share,
-  then name.
+  could subtract what they see and learn what the rest used. A person counts
+  as seen only if the caller can see them on every day of the range. Ordered
+  by share, then name.
 - Every 200 writes exactly one `access_log` row in the same transaction as
   the read, viewing yourself included. A 400, 403 or 404 writes none.
 
