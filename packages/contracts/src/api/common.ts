@@ -37,6 +37,19 @@ export const TokenClass = {
 } as const;
 export type TokenClass = (typeof TokenClass)[keyof typeof TokenClass];
 
+/**
+ * Why usage has no cost, as the rollup job records it per row
+ * (`request_rollup_daily.cost_unpriced_reason`).
+ */
+export const UnpricedReason = {
+  NoPriceForModel: 'no_price_for_model',
+  NoCreditRate: 'no_credit_rate',
+  NoGpuConfig: 'no_gpu_config',
+  /** The rollup row has no credits and no per-class token counts to price. */
+  UsageNotMeasured: 'usage_not_measured',
+} as const;
+export type UnpricedReason = (typeof UnpricedReason)[keyof typeof UnpricedReason];
+
 /** An exact decimal, as Postgres prints `numeric`. Money in a line item never passes through a float. */
 export const DecimalString = z.string().regex(/^\d+(\.\d+)?$/);
 
@@ -68,14 +81,23 @@ export type CostLine = z.infer<typeof CostLine>;
 
 /**
  * Every cost carries its coverage. `costUsd` is null when nothing could be
- * priced. `explain` is present only when the request asked for
- * `?explain=true`, sorted by price id.
+ * priced. `unpricedReason` is only ever present with a null `costUsd`: the
+ * reason recorded for most of the unpriced requests. It is absent when no
+ * row has a reason yet, such as usage the rollup job has not priced.
+ * `explain` is present only when the request asked for `?explain=true`,
+ * sorted by price id.
  */
-export const Cost = z.strictObject({
-  costUsd: z.number().nonnegative().nullable(),
-  costCoverage: Coverage,
-  explain: z.array(CostLine).optional(),
-});
+export const Cost = z
+  .strictObject({
+    costUsd: z.number().nonnegative().nullable(),
+    costCoverage: Coverage,
+    unpricedReason: z.enum(UnpricedReason).optional(),
+    explain: z.array(CostLine).optional(),
+  })
+  .refine((cost) => cost.unpricedReason === undefined || cost.costUsd === null, {
+    error: 'unpricedReason is only sent with a null costUsd.',
+    path: ['unpricedReason'],
+  });
 export type Cost = z.infer<typeof Cost>;
 
 /**

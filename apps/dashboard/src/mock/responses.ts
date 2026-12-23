@@ -109,7 +109,7 @@ export function orgOverview(
         tokens: null,
         tokenCoverage: 0,
         credits: null,
-        cost: { costUsd: null, costCoverage: 0 },
+        cost: { costUsd: null, costCoverage: 0, unpricedReason: 'usage_not_measured' },
       },
       // Credits with no sourced rate: shown as credits, never priced (ADR 0005).
       {
@@ -119,7 +119,7 @@ export function orgOverview(
         tokens: null,
         tokenCoverage: 0,
         credits: n(3_400),
-        cost: { costUsd: null, costCoverage: 0 },
+        cost: { costUsd: null, costCoverage: 0, unpricedReason: 'no_credit_rate' },
       },
     ],
     cost: mockCost(

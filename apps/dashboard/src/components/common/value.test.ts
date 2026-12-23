@@ -1,3 +1,4 @@
+import { api } from '@fwcoach/contracts';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -25,5 +26,19 @@ describe('CostValue', () => {
       createElement(CostValue, { cost: { costUsd: null, costCoverage: 0 } }),
     );
     expect(text(html)).toBe(`${NOT_PRICED} 0% of usage priced`);
+  });
+
+  it('says why on hover when the API gives an unpriced reason', () => {
+    const generic = renderToStaticMarkup(
+      createElement(CostValue, { cost: { costUsd: null, costCoverage: 0 } }),
+    );
+    const html = renderToStaticMarkup(
+      createElement(CostValue, {
+        cost: { costUsd: null, costCoverage: 0, unpricedReason: api.UnpricedReason.NoCreditRate },
+      }),
+    );
+    expect(text(html)).toBe(`${NOT_PRICED} 0% of usage priced`);
+    expect(html).toContain('title="No sourced rate exists for these credits yet');
+    expect(html).not.toBe(generic);
   });
 });

@@ -16,11 +16,9 @@ import { registerSkillAdoption } from './skill-adoption.js';
 import { registerUsageReports } from './usage-reports.js';
 
 /** What a signed-in caller who is refused is told, and what to do about it. */
-const REFUSED: Record<Refusal, string> = {
-  [Refusal.Departed]:
-    'Sign-in refused: the directory lists you as having left the company. If you still work here, ask for the next roster export to include you.',
-  [Refusal.EmailNotVerified]:
-    'Sign-in refused: the directory has no SSO subject for you, and your token does not set email_verified to true. Verify your email with your identity provider, or ask for your SSO subject to be added to the roster export.',
+const REFUSED: Record<Refusal, ProblemDetail> = {
+  [Refusal.Departed]: ProblemDetail.SignInDeparted,
+  [Refusal.EmailNotVerified]: ProblemDetail.SignInEmailNotVerified,
 };
 
 declare module 'fastify' {

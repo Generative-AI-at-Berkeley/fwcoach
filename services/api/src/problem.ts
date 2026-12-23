@@ -12,10 +12,15 @@ export const ProblemDetail = {
   BadRequest: 'The request could not be read. Check it against docs/api.md and send it again.',
   NoRoute: 'No such route. See docs/api.md for the paths this API serves.',
   NotSignedIn: 'You are not signed in. Sign in and try again.',
+  SignInDeparted:
+    'Sign-in refused: the directory lists you as having left the company. If you still work here, ask for the next roster export to include you.',
+  SignInEmailNotVerified:
+    'Sign-in refused: the directory has no SSO subject for you, and your token does not set email_verified to true. Verify your email with your identity provider, or ask for your SSO subject to be added to the roster export.',
   DateRange:
     'Invalid date range. Send from and to as YYYY-MM-DD, with from before to and at most 366 days apart.',
   Cursor:
     'Invalid cursor. Send the nextCursor from the previous page unchanged, or leave it out for the first page.',
+  Explain: 'Invalid explain. Send explain as true or false, or leave it out.',
   ReportRange: 'Invalid date range. Send from and to as YYYY-MM-DD, with from before to.',
   FleetRange:
     'Invalid date range. Send from and to as YYYY-MM-DD, with from before to. Leave both out for the last 7 days.',

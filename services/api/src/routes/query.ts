@@ -14,6 +14,9 @@ export interface DayRange {
 
 const RangeQuery = z.looseObject({ from: api.Day.optional(), to: api.Day.optional() });
 
+/** `?explain=true` adds the price rows behind every cost total (docs/api.md). */
+export const ExplainQuery = z.looseObject({ explain: z.stringbool().default(false) });
+
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /**

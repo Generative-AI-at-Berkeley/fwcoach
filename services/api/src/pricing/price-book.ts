@@ -23,15 +23,9 @@ export type PriceKind = api.PriceKind;
 export const PriceUnit = api.PriceUnit;
 export type PriceUnit = api.PriceUnit;
 
-/** Why a slice of usage has no cost. */
-export const UnpricedReason = {
-  NoPriceForModel: 'no_price_for_model',
-  NoCreditRate: 'no_credit_rate',
-  NoGpuConfig: 'no_gpu_config',
-  /** The rollup row has no credits and no per-class token counts to price. */
-  UsageNotMeasured: 'usage_not_measured',
-} as const;
-export type UnpricedReason = (typeof UnpricedReason)[keyof typeof UnpricedReason];
+/** Why a slice of usage has no cost. The API returns it with a null cost, so it lives in the contract. */
+export const UnpricedReason = api.UnpricedReason;
+export type UnpricedReason = api.UnpricedReason;
 
 /** One `app.price_book` row. */
 export interface PriceRow {

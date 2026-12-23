@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { problem, Problem, ProblemType, typedProblem } from './common.js';
+import { Cost, problem, Problem, ProblemType, typedProblem, UnpricedReason } from './common.js';
 
 describe('problem', () => {
   it('builds an RFC 9457 body that the Problem schema accepts', () => {
@@ -45,5 +45,23 @@ describe('typedProblem', () => {
       requestId: 'req-1',
     });
     expect(Problem.parse(body)).toEqual(body);
+  });
+});
+
+describe('Cost', () => {
+  it('carries an unpriced reason with a null cost', () => {
+    const cost = { costUsd: null, costCoverage: 0, unpricedReason: UnpricedReason.NoCreditRate };
+    expect(Cost.parse(cost)).toEqual(cost);
+  });
+
+  it('rejects an unpriced reason on a priced cost', () => {
+    const cost = { costUsd: 1, costCoverage: 0.5, unpricedReason: UnpricedReason.NoPriceForModel };
+    expect(Cost.safeParse(cost).success).toBe(false);
+  });
+
+  it('rejects a reason the rollup does not record', () => {
+    expect(Cost.safeParse({ costUsd: null, costCoverage: 0, unpricedReason: 'free' }).success).toBe(
+      false,
+    );
   });
 });

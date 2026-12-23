@@ -5,9 +5,15 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { rollupDay } from '../jobs/rollup-daily.js';
-import { costTotal, mergeCostLines, readCostLines, type CostFacts } from './cost-totals.js';
+import {
+  costTotal,
+  mergeCostLines,
+  readCostLines,
+  readUnpricedRequests,
+  type CostFacts,
+} from './cost-totals.js';
 import { add, formatDecimal, parseDecimal, ZERO } from './decimal.js';
-import { TokenClass } from './price-book.js';
+import { TokenClass, UnpricedReason } from './price-book.js';
 import { loadSeed, type PriceSeed } from './seed.js';
 
 const adminUrl = process.env['DATABASE_URL'];
@@ -101,6 +107,7 @@ describe.runIf(adminUrl && apiUrl)('cost totals and ?explain=true', () => {
         [engineer, DAY],
       );
       const lines = await readCostLines(client, member, [engineer, DAY]);
+      const unpriced = await readUnpricedRequests(client, member, [engineer, DAY]);
       const byHarness = new Map(
         facts.rows.map((row) => {
           const fact: CostFacts = {
@@ -109,12 +116,14 @@ describe.runIf(adminUrl && apiUrl)('cost totals and ?explain=true', () => {
             pricedRequests: row.priced_requests,
           };
           const explain = mergeCostLines(lines.filter((line) => line.harness === row.harness));
-          return [row.harness, { fact, cost: costTotal([fact], explain) }];
+          const reasons = unpriced.filter((slice) => slice.harness === row.harness);
+          return [row.harness, { fact, cost: costTotal([fact], reasons, explain) }];
         }),
       );
       const all = [...byHarness.values()];
       const total = costTotal(
         all.map((entry) => entry.fact),
+        unpriced,
         mergeCostLines(lines),
       );
       return { byHarness, total, exact: all.map((entry) => entry.fact.costUsd) };
@@ -153,6 +162,7 @@ describe.runIf(adminUrl && apiUrl)('cost totals and ?explain=true', () => {
     expect(byHarness.get(Harness.Kiro)?.cost).toEqual({
       costUsd: null,
       costCoverage: 0,
+      unpricedReason: UnpricedReason.NoCreditRate,
       explain: [],
     });
 

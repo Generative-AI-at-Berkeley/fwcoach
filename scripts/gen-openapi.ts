@@ -73,7 +73,7 @@ const routes: readonly Route[] = [
     ticket: 'BE-2',
     status: RouteStatus.Done,
     response: 'MyData',
-    params: [...range, cursor],
+    params: [...range, cursor, explain],
     auth: true,
   },
   {
@@ -91,7 +91,7 @@ const routes: readonly Route[] = [
     ticket: 'BE-3',
     status: RouteStatus.Done,
     response: 'OrgTrend',
-    params: [pathId('orgUnitId'), ...range],
+    params: [pathId('orgUnitId'), ...range, explain],
     auth: true,
   },
   {
