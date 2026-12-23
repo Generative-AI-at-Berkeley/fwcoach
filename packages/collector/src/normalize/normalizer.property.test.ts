@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 
 import { EventType, eventId, Harness, PipelineIde, TelemetryEvent } from '@fwcoach/contracts';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import type { Observation } from '../adapters/types.js';
@@ -101,16 +101,16 @@ function expectInvariants(event: TelemetryEvent, obs: Observation, h: Harness): 
 }
 
 describe('normalize properties', () => {
-  it('keeps the event ID, type, time and ide right for every correctly built observation', () => {
-    fc.assert(
+  it('keeps the event ID, type, time and ide right for every correctly built observation', async () => {
+    await fc.assert(
       fc.property(validObservation, harness, (obs, h) => {
         expectInvariants(normalize(obs, context(h)), obs, h);
       }),
     );
   });
 
-  it('gives a correct event or a NormalizeError for anything else, never another failure', () => {
-    fc.assert(
+  it('gives a correct event or a NormalizeError for anything else, never another failure', async () => {
+    await fc.assert(
       fc.property(anyObservation, harness, (obs, h) => {
         // Only normalize is inside the try, so a broken invariant reports its
         // own mismatch instead of "not a NormalizeError".
@@ -127,8 +127,8 @@ describe('normalize properties', () => {
     );
   });
 
-  it('is deterministic: the same observation always gives the same event', () => {
-    fc.assert(
+  it('is deterministic: the same observation always gives the same event', async () => {
+    await fc.assert(
       fc.property(validObservation, harness, (obs, h) => {
         expect(normalize(obs, context(h))).toEqual(normalize(obs, context(h)));
       }),
