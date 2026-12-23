@@ -584,10 +584,22 @@ describe('end to end', () => {
           spent_at: '2026-11-20T10:00:08.000Z',
         },
         {
+          amount: 0.0058,
+          unit: 'credit',
+          source: 'kiro:messages.jsonl#creditSplit.auxiliary',
+          spent_at: '2026-11-20T10:00:06.000Z',
+        },
+        {
           amount: 0.4732,
           unit: 'credit',
           source: 'kiro:messages.jsonl#usage_summary',
           spent_at: '2026-11-20T10:10:08.000Z',
+        },
+        {
+          amount: 0.0058,
+          unit: 'credit',
+          source: 'kiro:messages.jsonl#creditSplit.auxiliary',
+          spent_at: '2026-11-20T10:10:06.000Z',
         },
       ]);
       // Credits are never turned into tokens: every token class is absent.
