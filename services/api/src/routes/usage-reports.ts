@@ -114,6 +114,51 @@ const leaderMembership = `select e.employee_id as engineer_id, d.day
     and ($5 or $4 = $3 or app.reports_to($4, $3, d.day))
     and ($5 or app.reports_to($4, e.employee_id, d.day))`;
 
+/**
+ * The target's direct reports on the last day of the range, by name, with
+ * enablement signals only: tools used and skills installed but never used.
+ * Never volume, never ordered by usage (spec 8). A person is listed only if
+ * the caller may view them on that day (app.can_view, the rule the engineer
+ * page uses), so every listed link opens. Signals come from days in
+ * `leaderMembership`, so a range spanning a reorg shows only the days the
+ * caller may see. Params extend the leader params with `$6`, the roles.
+ */
+const directReportsQuery = `
+  with member as (${leaderMembership}),
+  reports as (
+    select e.employee_id as id, e.display_name as name
+    from app.manager_edge edge join app.engineer e on e.employee_id = edge.engineer_id
+    where edge.manager_id = $3
+      and edge.valid_from < $2 and (edge.valid_to is null or edge.valid_to >= $2)
+      and app.can_view($4, $6, e.employee_id, $2::date - 1)
+  ),
+  latest as (
+    select i.engineer_id, max(i.day) as day
+    from app.skill_install_daily i join member m using (day, engineer_id)
+    group by i.engineer_id
+  ),
+  installed as (
+    select i.engineer_id, i.harness, i.skill_id
+    from app.skill_install_daily i join latest using (engineer_id, day)
+  ),
+  used as (
+    select distinct u.engineer_id, u.harness, u.skill_id
+    from app.skill_usage_fact u join member m using (day, engineer_id)
+  ),
+  tools as (
+    select distinct s.engineer_id, s.harness
+    from app.session_activity_daily s join member m using (day, engineer_id)
+    where s.harness = any($7::text[])
+  )
+  select r.id as "engineerId", r.name,
+    coalesce((select array_agg(t.harness order by t.harness) from tools t
+      where t.engineer_id = r.id), '{}') as harnesses,
+    (select count(*) from installed i where i.engineer_id = r.id)::int as "skillsInstalled",
+    (select count(*) from installed i where i.engineer_id = r.id and not exists (
+      select 1 from used u where u.engineer_id = i.engineer_id
+        and u.harness = i.harness and u.skill_id = i.skill_id))::int as "skillsNeverUsed"
+  from reports r order by r.name, r.id`;
+
 type OrgScope =
   | { ok: true; unit: { id: string; name: string }; roster: string[] }
   | { ok: false; status: 403 | 404 | 503; detail: ProblemDetail };
@@ -385,13 +430,6 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
               ),
             });
           }
-          await recordSmallPopulations(
-            policy,
-            client,
-            caller,
-            AggregateRoute.LeaderRollup,
-            populations,
-          );
           const { rows: chain } = await client.query<{ id: string; name: string }>(
             `
           with recursive chain(id, level, visited) as (
@@ -408,6 +446,20 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
         `,
             [target, range.to, caller.engineerId, admin],
           );
+          const { rows: directReports } = await client.query<api.ReportSummary>(
+            directReportsQuery,
+            [...params, caller.roles.join(','), HarnessSchema.options],
+          );
+          // Naming a person with their signals is a view of that person, so
+          // each listed report is logged too, as the engineer page is.
+          await recordSmallPopulations(
+            policy,
+            client,
+            caller,
+            AggregateRoute.LeaderRollup,
+            populations,
+            directReports.map((report) => report.engineerId),
+          );
           return api.LeaderRollup.parse({
             manager: manager.rows[0],
             depth: query.data.depth,
@@ -421,7 +473,7 @@ export function registerUsageReports(app: FastifyInstance, pool: pg.Pool, policy
               await readUnpricedRequests(client, leaderMembership, params),
               await explainLines(client, leaderMembership, params),
             ),
-            directReports: [],
+            directReports,
           });
         },
         { audited: true },

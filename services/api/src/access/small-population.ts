@@ -23,8 +23,10 @@ export type AggregateRoute = (typeof AggregateRoute)[keyof typeof AggregateRoute
 /**
  * Writes one access_log row per person in each population under
  * SMALL_POPULATION, once per person however many of the response's groups
- * they are in. Call it with the client from `withCaller`, after the route's
- * access check passed, so the rows commit with the read or not at all.
+ * they are in. `named` are people the response lists by name, such as a
+ * leader's direct reports: each is a view whatever the population size.
+ * Call it with the client from `withCaller`, after the route's access check
+ * passed, so the rows commit with the read or not at all.
  */
 export async function recordSmallPopulations(
   policy: AccessPolicy,
@@ -32,8 +34,9 @@ export async function recordSmallPopulations(
   principal: Principal,
   route: AggregateRoute,
   populations: readonly (readonly string[])[],
+  named: readonly string[] = [],
 ): Promise<void> {
-  const viewed = new Set<string>();
+  const viewed = new Set<string>(named);
   for (const population of populations) {
     const people = new Set(population);
     if (people.size >= SMALL_POPULATION) continue;

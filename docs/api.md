@@ -56,7 +56,7 @@ Data reads go through `withCaller` in `src/db.ts`.
 | `GET /v1/me/data`                           | Anyone, for themselves. Includes the raw rows behind their numbers.    | BE-2   |
 | `GET /v1/org/{orgUnitId}/overview`          | Managers of that unit, admins. Small populations write `access_log`.   | BE-3   |
 | `GET /v1/org/{orgUnitId}/trend`             | Managers of that unit, admins. Org totals per day, no people.          | BE-3   |
-| `GET /v1/leaders/{managerId}/rollup?depth=` | That manager and their chain, admins                                   | BE-3   |
+| `GET /v1/leaders/{managerId}/rollup?depth=` | That manager and their chain, admins. Writes `access_log` per report.  | BE-3   |
 | `GET /v1/engineers/{engineerId}`            | The engineer, their chain as of the date, admins. Writes `access_log`. | BE-2   |
 | `GET /v1/admin/access-log`                  | Admins                                                                 | BE-2   |
 | `GET /v1/skills/adoption`                   | Managers (scoped to subtree), admins                                   | BE-3   |
@@ -153,8 +153,17 @@ zeros. Scope and access match the overview.
 
 The API reads the rollups under `app.protect()`
 (`db/migrations/20261217000000_protect_rollups.sql`). If the policies or read
-grants are missing, these routes return 503. Named direct reports remain
-disabled pending the access decision. BE-4 supplies pricing.
+grants are missing, these routes return 503. BE-4 supplies pricing.
+
+The leader rollup lists the leader's direct reports as of the last day of the
+range in `directReports`, by name, so the dashboard can link each one to their
+engineer page. A report is listed only if the caller may view them on that
+day, by the same `app.can_view` rule as `/v1/engineers/{engineerId}`. Each
+carries enablement signals only: the harnesses they used and how many
+installed skills they never used, counted from the days the caller may see.
+No volume, and never ordered by usage. Naming a person with signals is a view
+of them, so each listed report writes one `access_log` row in the same
+transaction, with the route template `/v1/leaders/{managerId}/rollup`.
 
 Synthetic organization response:
 
@@ -203,7 +212,15 @@ Synthetic leader response:
     "subagentShare": null
   },
   "teams": [],
-  "directReports": []
+  "directReports": [
+    {
+      "engineerId": "synthetic-engineer",
+      "name": "Synthetic Engineer",
+      "harnesses": ["cursor"],
+      "skillsInstalled": 2,
+      "skillsNeverUsed": 1
+    }
+  ]
 }
 ```
 
@@ -284,6 +301,9 @@ covers the last 30 UTC days, today included. A range is at most 366 days.
 - `events`: the rows behind those numbers, newest first, 100 per page. Each
   names the payload fields that were stored, never their values. Pass
   `nextCursor` back as `cursor` for the next page.
+- `roles`: what the API treats the caller as today (`engineer`, `manager`,
+  `platform_admin`). The dashboard uses it to pick the landing page and hide
+  pages the caller cannot open. Every route still checks access itself.
 - A caller with no directory row gets 404.
 
 Viewing yourself here does not write `access_log`.

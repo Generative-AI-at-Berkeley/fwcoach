@@ -19,5 +19,10 @@ export const Session = z.strictObject({
    * role on every admin route, so a wrong value shows a 403, not data.
    */
   isAdmin: z.boolean(),
+  /**
+   * Has a direct report today, from the roles in `/v1/me/data`. Picks the
+   * landing page and hides manager pages from someone who would get a 403.
+   */
+  isManager: z.boolean(),
 });
 export type Session = z.infer<typeof Session>;
