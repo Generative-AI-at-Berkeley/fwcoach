@@ -4,6 +4,8 @@ import {
   CollectorRejectReason,
   CredentialState,
   EventType,
+  type Harness,
+  type HarnessDrift,
   type TelemetryEvent,
   UploadState,
 } from '@fwcoach/contracts';
@@ -78,6 +80,8 @@ export interface DaemonState {
   cutOff: { eventId: string; times: number } | null;
   /** The buffer's eviction count at the previous heartbeat. */
   evictedReported: number;
+  /** Per harness, the adapters' cumulative drift counts at the previous heartbeat. */
+  driftReported: Map<Harness, HarnessDrift>;
   /** Per key, the current window of logLimited. */
   warnings: Map<string, { start: number; logged: number; suppressed: number }>;
 }
@@ -92,6 +96,7 @@ export function newDaemonState(): DaemonState {
     dropped: 0,
     cutOff: null,
     evictedReported: 0,
+    driftReported: new Map(),
     warnings: new Map(),
   };
 }
@@ -321,6 +326,7 @@ export async function emitHeartbeat(
   const lastSuccessAt =
     state.lastSuccessAt ?? (typeof savedSuccess === 'string' ? savedSuccess : null);
   const { dropped } = state;
+  const drift = driftTotals(deps.adapters);
   await deps.buffer.append([
     collectorEvent({
       type: EventType.DaemonHeartbeat,
@@ -337,6 +343,7 @@ export async function emitHeartbeat(
           evicted: stats.evicted - state.evictedReported,
         },
         dropped,
+        drift: drift.map((now) => sinceReported(now, state.driftReported.get(now.harness))),
         upload: { last_success_at: lastSuccessAt, state: state.upload },
         credential,
       },
@@ -350,6 +357,41 @@ export async function emitHeartbeat(
   });
   state.dropped -= dropped;
   state.evictedReported = stats.evicted;
+  state.driftReported = new Map(drift.map((now) => [now.harness, now]));
+}
+
+/**
+ * Each harness's cumulative drift, summed over its adapters, for those that
+ * check their format. Counts only: drift names stay in the log.
+ */
+function driftTotals(adapters: readonly HarnessAdapter[]): HarnessDrift[] {
+  const totals = new Map<Harness, HarnessDrift>();
+  for (const adapter of adapters) {
+    const counts = adapter.drift?.();
+    if (counts === undefined) continue;
+    const sum = totals.get(adapter.harness) ?? {
+      harness: adapter.harness,
+      unknown_record_types: 0,
+      unknown_fields: 0,
+      unparsable_lines: 0,
+    };
+    sum.unknown_record_types += counts.unknownRecordTypes;
+    sum.unknown_fields += counts.unknownFields;
+    sum.unparsable_lines += counts.unparsableLines;
+    totals.set(adapter.harness, sum);
+  }
+  return [...totals.values()];
+}
+
+// Adapter counts are cumulative since the process started, and so is the
+// state, so a restart starts both from zero.
+function sinceReported(now: HarnessDrift, before: HarnessDrift | undefined): HarnessDrift {
+  return {
+    harness: now.harness,
+    unknown_record_types: now.unknown_record_types - (before?.unknown_record_types ?? 0),
+    unknown_fields: now.unknown_fields - (before?.unknown_fields ?? 0),
+    unparsable_lines: now.unparsable_lines - (before?.unparsable_lines ?? 0),
+  };
 }
 
 /** Under the mock's 5 MB body limit once base64 and the OTLP envelope are added. */

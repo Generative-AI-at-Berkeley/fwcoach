@@ -930,6 +930,40 @@
                   "additionalProperties": false
                 },
                 "dropped": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "drift": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "harness": {
+                        "type": "string",
+                        "enum": ["claude-code", "cursor", "cursor-agent", "kiro"]
+                      },
+                      "unknown_record_types": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "unknown_fields": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "unparsable_lines": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "harness",
+                      "unknown_record_types",
+                      "unknown_fields",
+                      "unparsable_lines"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
                 "upload": {
                   "type": "object",
                   "properties": {

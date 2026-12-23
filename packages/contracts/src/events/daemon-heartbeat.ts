@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { HarnessSchema } from '../harness.js';
+
 /**
  * `source.ide` on the events the collector emits about itself, so nothing that
  * counts devices per harness counts a collector install as one. Proposed, not
@@ -36,9 +38,22 @@ export type CredentialState = (typeof CredentialState)[keyof typeof CredentialSt
 const count = z.number().int().nonnegative();
 
 /**
+ * Transcript records one harness's adapter did not recognise since the
+ * previous heartbeat (AG-2). Counts only. Which record type or field it was
+ * stays in the collector's log.
+ */
+export const HarnessDrift = z.object({
+  harness: HarnessSchema,
+  unknown_record_types: count,
+  unknown_fields: count,
+  unparsable_lines: count,
+});
+export type HarnessDrift = z.infer<typeof HarnessDrift>;
+
+/**
  * The collector's own health, emitted once per flush interval.
  *
- * Counters (`buffer.evicted`, `dropped`) cover the time since the previous
+ * Counters (`buffer.evicted`, `dropped`, `drift`) cover the time since the previous
  * heartbeat, so fleet health sums them and a restart resets nothing.
  * `buffer.events` and `buffer.bytes` are levels at the moment of the
  * heartbeat. Field names follow AG-1 (#10), not the payload document's
@@ -57,6 +72,11 @@ export const DaemonHeartbeatData = z.object({
    * in batches ingest refused with a 400 or 422, since the previous heartbeat.
    */
   dropped: count,
+  /**
+   * One entry per adapter that checks its format, zeros included. Missing on
+   * heartbeats from collectors older than this field.
+   */
+  drift: z.array(HarnessDrift).optional(),
   upload: z.object({
     /** Null until the first accepted upload since the collector started. */
     last_success_at: z.iso.datetime({ offset: true }).nullable(),
