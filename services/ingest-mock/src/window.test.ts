@@ -17,6 +17,18 @@ describe('outsideWindow', () => {
     expect(outsideWindow(occurredAt, now)).toBe(expected);
   });
 
+  // 13 months before Dec 31 is Nov 30, not "Nov 31", which Date rolls over
+  // to Dec 1 and would reject a day of events retention still keeps.
+  it.each([
+    ['2026-12-31T00:00:00Z', '2025-11-30T00:00:00Z'],
+    ['2027-03-31T08:00:00Z', '2026-02-28T08:00:00Z'],
+    ['2028-03-30T00:00:00Z', '2027-02-28T00:00:00Z'],
+  ])('on %s the window starts at %s, clamped to the end of the month', (today, earliest) => {
+    const at = new Date(today);
+    expect(outsideWindow(earliest, at)).toBe(false);
+    expect(outsideWindow(new Date(Date.parse(earliest) - 1).toISOString(), at)).toBe(true);
+  });
+
   it('compares instants, so an offset does not move the boundary', () => {
     // 2026-12-07T13:00+02:00 is 11:00 UTC, inside the day ahead.
     expect(outsideWindow('2026-12-07T13:00:00+02:00', now)).toBe(false);

@@ -24,8 +24,10 @@ import { TokenBuckets } from './rate-limit.js';
 import {
   agentVersion,
   decodeRejection,
+  hasUnstorableText,
   rawRecords,
   tooLargeRejection,
+  unstorableRejection,
   windowRejection,
 } from './rejections.js';
 import { outsideWindow } from './window.js';
@@ -165,6 +167,14 @@ export function buildApp({
         rejections.push(decodeRejection(r, raw[r.index] ?? ''));
         return r;
       }
+      if (hasUnstorableText(r.message)) {
+        rejections.push(unstorableRejection(r.index, r.message.msg_id, raw[r.index] ?? ''));
+        return {
+          ok: false as const,
+          index: r.index,
+          error: 'record carries U+0000 or a lone surrogate, which cannot be stored',
+        };
+      }
       if (!outsideWindow(r.message.payload.occurred_at, at)) return r;
       rejections.push(windowRejection(r.index, r.message.msg_id, raw[r.index] ?? ''));
       return {
@@ -192,7 +202,10 @@ export function buildApp({
       void reply.header('retry-after', String(STORE_RETRY_AFTER_SECONDS));
       return problem(reply, 503, 'Event store unavailable. Keep the batch and retry.');
     }
-    request.log.info({ deviceId, ...result, rejected: rejected.length }, 'batch stored');
+    request.log.info(
+      { deviceId, ...result, rejected: rejected.length, durationMs: Math.round(reply.elapsedTime) },
+      'batch stored',
+    );
     metrics.records.inc({ outcome: RecordOutcome.Accepted }, result.inserted);
     metrics.records.inc({ outcome: RecordOutcome.Duplicate }, result.duplicates);
     metrics.records.inc({ outcome: RecordOutcome.Rejected }, rejected.length);

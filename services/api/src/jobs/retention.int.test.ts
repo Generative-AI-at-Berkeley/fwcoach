@@ -124,6 +124,21 @@ describe.runIf(url)('applyRetention', () => {
     expect((await lastRun())?.partitions_dropped.filter((p) => ours.includes(p))).toEqual([]);
   });
 
+  // The cutoff is a UTC month start. Cast under the session time zone, the
+  // audit row would be off by that zone's offset.
+  it('records the cutoff as UTC midnight whatever the session time zone', async () => {
+    const pacific = new pg.Pool({
+      connectionString: url,
+      options: '-c TimeZone=America/Los_Angeles',
+    });
+    try {
+      await applyRetention(pacific, now, { dryRun: true });
+    } finally {
+      await pacific.end();
+    }
+    expect((await lastRun())?.cutoff.toISOString()).toBe(`${cutoff}T00:00:00.000Z`);
+  });
+
   it('never lists a partition of anything but the three detail tables', async () => {
     const { rows } = await pool.query<{ parent: string }>(
       'select distinct parent from app.retention_candidates($1)',

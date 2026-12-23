@@ -56,6 +56,31 @@ export function tooLargeRejection(index: number, raw: string): Rejection {
   return { index, reason: RejectionReason.too_large, msgId: null, payloadSha256: sha256(raw) };
 }
 
+// U+0000, a high surrogate not followed by a low one, or a low surrogate not
+// preceded by a high one. No `u` flag, so the pattern sees UTF-16 code units.
+// eslint-disable-next-line no-control-regex
+const UNSTORABLE = /\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+/**
+ * True when a decoded message holds text Postgres cannot store: U+0000, which
+ * text and jsonb refuse, or a lone UTF-16 surrogate, which jsonb refuses. Both
+ * are valid JSON, so the schema passes them, but the insert would fail the
+ * whole batch.
+ */
+export function hasUnstorableText(value: unknown): boolean {
+  if (typeof value === 'string') return UNSTORABLE.test(value);
+  if (Array.isArray(value)) return value.some(hasUnstorableText);
+  if (value !== null && typeof value === 'object') {
+    return Object.entries(value).some(([k, v]) => hasUnstorableText(k) || hasUnstorableText(v));
+  }
+  return false;
+}
+
+/** A rejection row for a decoded message Postgres could not store. */
+export function unstorableRejection(index: number, msgId: string, raw: string): Rejection {
+  return { index, reason: RejectionReason.invalid_schema, msgId, payloadSha256: sha256(raw) };
+}
+
 /** A rejection row for a decoded message dated outside the window. */
 export function windowRejection(index: number, msgId: string, raw: string): Rejection {
   return { index, reason: RejectionReason.out_of_window, msgId, payloadSha256: sha256(raw) };

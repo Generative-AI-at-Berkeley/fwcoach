@@ -96,6 +96,27 @@ describe('ingest observability', () => {
     expect(output).not.toContain(event.event_id);
   });
 
+  it('logs one line per batch with the device, counts and duration', async () => {
+    const lines: string[] = [];
+    const app = build({
+      store: new MemoryEventStore(),
+      logStream: { write: (line) => void lines.push(line) },
+    });
+    await app.inject({ method: 'POST', url: '/v1/logs', headers: auth, payload: batch });
+
+    const stored = lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l['msg'] === 'batch stored');
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({
+      inserted: 1,
+      duplicates: 0,
+      rejected: 0,
+    });
+    expect(stored[0]?.['deviceId']).toMatch(/^dev_/);
+    expect(stored[0]?.['durationMs']).toEqual(expect.any(Number));
+  });
+
   it('counts accepted, duplicate and rejected records, and returns the request ID', async () => {
     const metrics = createMetrics();
     const app = build({ store: new MemoryEventStore(), logger: false, metrics });
