@@ -162,6 +162,11 @@ async function uploadAndRollUp(pool: pg.Pool, totals: number[]) {
   }
 }
 
+/** Fixed synthetic prices for the BE-4 e2e check, so reruns reuse the same price_book rows. */
+const E2E_PRICE_KEY = 'synthetic-e2e-priced-model';
+const E2E_PRICE_SOURCE = 'synthetic e2e price list';
+const E2E_PRICE_FROM = '2026-01-01';
+
 interface CostRow {
   cost_usd: string | null;
   cost_coverage: string;
@@ -942,22 +947,33 @@ describe('end to end', () => {
         });
       });
 
-      it('BE-4: changing a price changes rollup cost and leaves raw events untouched', async () => {
+      it('BE-4: pricing a model recomputes rollup cost and leaves raw events untouched', async () => {
+        // price_book and model_alias are append-only, and turning an unpriced
+        // day into a priced one takes a new row. The price rows are fixed, so
+        // a rerun adds none; each run adds one alias for its own model ID.
+        // reprice.int.test.ts covers the queue a price_book insert fills.
+        await pool.query(
+          `insert into app.price_book
+             (kind, key, token_class, unit_price_usd, unit, source, effective_from, effective_to)
+           select 'token', $1, v.token_class, v.price, 'per_1m_tokens', $2, $3::date, null
+           from (values ('input', 3), ('output', 15)) v(token_class, price)
+           where not exists (
+             select 1 from app.price_book p
+             where p.kind = 'token' and p.key = $1 and p.token_class = v.token_class
+               and p.effective_from = $3::date)`,
+          [E2E_PRICE_KEY, E2E_PRICE_SOURCE, E2E_PRICE_FROM],
+        );
         const model = `synthetic-priced-${randomUUID()}`;
         await withModelDay(pool, model, async ({ cost, rawEvents, rollUp }) => {
           expect((await cost())[0]?.cost_usd).toBeNull();
           const before = await rawEvents();
           expect(before).toHaveLength(2);
 
-          // A sourced price from the rolled-up day on. Its insert queues the
-          // day, and the next rollup run reprices it. price_book is
-          // append-only, so the row stays; its key is this run's alone.
+          // Mapping this run's model ID to the fixed price key queues the
+          // rolled-up days, and the next rollup run reprices them.
           await pool.query(
-            `insert into app.price_book
-               (kind, key, token_class, unit_price_usd, unit, source, effective_from, effective_to)
-             values ('token', $1, 'input', 3, 'per_1m_tokens', $2, $3, null),
-                    ('token', $1, 'output', 15, 'per_1m_tokens', $2, $3, null)`,
-            [model, 'synthetic e2e price list', rollupDate],
+            'insert into app.model_alias (alias, price_key, source) values ($1, $2, $3)',
+            [model, E2E_PRICE_KEY, E2E_PRICE_SOURCE],
           );
           await rollUp(['--dirty']);
 
