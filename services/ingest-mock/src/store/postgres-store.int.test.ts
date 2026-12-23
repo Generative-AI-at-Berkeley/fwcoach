@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 import { TelemetryEvent, wrap, type DeliveryMessage } from '@fwcoach/contracts';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import pg from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -249,7 +249,7 @@ describe.runIf(url)('PostgresEventStore', () => {
   it('stores every distinct msg_id exactly once under replays, reorders and concurrency', async () => {
     const runs = Number(process.env['INGEST_PROPERTY_RUNS'] ?? 1000);
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 1, max: 12 }),
         fc.array(fc.array(fc.nat(), { maxLength: 15 }), { minLength: 1, maxLength: 6 }),
         fc.integer({ min: 1, max: 4 }),

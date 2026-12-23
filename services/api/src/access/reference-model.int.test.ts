@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -117,7 +117,7 @@ describe.runIf(ownerUrl)('access rule: SQL against the reference model', () => {
 
   it(`agrees on ${String(RUNS)} random org trees with reorgs`, { timeout: 120_000 }, async () => {
     await fc.assert(
-      fc.asyncProperty(randomOrg, async (org) => {
+      fc.property(randomOrg, async (org) => {
         const answers = await sqlAnswers(org);
         expect(answers).toHaveLength(org.people.length ** 2 * (HORIZON_DAYS + 2));
         for (const a of answers) {
