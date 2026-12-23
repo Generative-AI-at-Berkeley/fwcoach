@@ -9,7 +9,16 @@ const ACCEPTED_MS_AHEAD = 24 * 60 * 60 * 1000;
 
 export function outsideWindow(occurredAt: string, now: Date): boolean {
   const at = new Date(occurredAt).getTime();
-  const earliest = new Date(now);
-  earliest.setUTCMonth(earliest.getUTCMonth() - ACCEPTED_MONTHS_BACK);
-  return at < earliest.getTime() || at > now.getTime() + ACCEPTED_MS_AHEAD;
+  return at < monthsBefore(now, ACCEPTED_MONTHS_BACK) || at > now.getTime() + ACCEPTED_MS_AHEAD;
+}
+
+// The same day and time `months` earlier, clamped to the last day of a
+// shorter month. setUTCMonth alone turns "Nov 31" into Dec 1.
+function monthsBefore(now: Date, months: number): number {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() - months;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const shifted = new Date(now);
+  shifted.setUTCFullYear(year, month, Math.min(now.getUTCDate(), lastDay));
+  return shifted.getTime();
 }

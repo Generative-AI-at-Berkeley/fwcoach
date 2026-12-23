@@ -73,10 +73,11 @@ export async function applyRetention(
     purged += claims;
     log(`  ingest_msg claims before ${cutoff} minus a month  ${String(claims)} rows`);
   } finally {
-    // Even when a drop fails, so the audit shows what did go.
+    // Even when a drop fails, so the audit shows what did go. The cutoff is
+    // cast in UTC, not the session's TimeZone, so the row shows the real month start.
     await pool.query(
       `insert into app.retention_run (dry_run, cutoff, partitions_dropped, rows_purged)
-       values ($1, $2, $3, $4)`,
+       values ($1, $2::date::timestamp at time zone 'UTC', $3, $4)`,
       [dryRun, cutoff, dropped, purged],
     );
   }

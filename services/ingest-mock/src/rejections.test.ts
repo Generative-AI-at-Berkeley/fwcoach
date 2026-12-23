@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { decodeBatch, encodeBatch, type OtlpLogsRequest } from '@fwcoach/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { agentVersion, decodeRejection, rawRecords } from './rejections.js';
+import { agentVersion, decodeRejection, hasUnstorableText, rawRecords } from './rejections.js';
 
 const b64 = (s: string) => Buffer.from(s).toString('base64');
 
@@ -64,5 +64,18 @@ describe('agentVersion', () => {
 
   it('is undefined when no resource names a version', () => {
     expect(agentVersion({ resourceLogs: [{ scopeLogs: [] }] })).toBeUndefined();
+  });
+});
+
+describe('hasUnstorableText', () => {
+  it.each([
+    ['plain text', { a: 'tool', b: ['x', 1, null] }, false],
+    ['an emoji, a valid surrogate pair', { a: 'ok \ud83d\ude00' }, false],
+    ['NUL in a nested value', { a: { b: ['x\u0000'] } }, true],
+    ['NUL in a key', { 'k\u0000': 1 }, true],
+    ['a lone high surrogate', { a: 'x\ud83d' }, true],
+    ['a lone low surrogate', { a: '\ude00x' }, true],
+  ])('%s is %s', (_name, value, expected) => {
+    expect(hasUnstorableText(value)).toBe(expected);
   });
 });

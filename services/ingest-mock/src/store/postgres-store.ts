@@ -196,9 +196,13 @@ export class PostgresEventStore implements EventStore {
 // batch is bad". 08: connection exceptions. 57P01-03: server shutting down or
 // starting. 53300: too many connections. 40001 and 40P01: serialization
 // failure and deadlock, which roll the whole upload back, so a retry is safe.
+// 55P03 and 57014: lock_timeout and statement_timeout, such as behind
+// retention's ACCESS EXCLUSIVE lock. Also rolled back, so also safe.
 const UNAVAILABLE_CODES = new Set([
   '40001',
   '40P01',
+  '55P03',
+  '57014',
   '57P01',
   '57P02',
   '57P03',
