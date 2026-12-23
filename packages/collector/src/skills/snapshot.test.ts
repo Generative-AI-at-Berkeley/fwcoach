@@ -98,6 +98,23 @@ describe('InventoryAdapter', () => {
     ]);
   });
 
+  it('marks user and plugin complete, so the backend can tell removed from not scanned', async () => {
+    const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
+    // Workspace is never complete: a skill in a repo that was not scanned is still installed.
+    const { observations } = await adapter(() => [skill('review', HASH_A)], clock, [
+      '/repo',
+    ]).collect({ since: undefined, signal });
+    const event = normalize(observations[0]!, ctx);
+    expect(event.ext.fwcoach?.complete_skill_scopes).toEqual(['user', 'plugin']);
+    const l1 = applyPolicy(event, ContentLevel.L1);
+    if (l1.action !== 'send') throw new Error(`expected send, got drop: ${l1.reason}`);
+    expect(l1.event.ext.fwcoach?.complete_skill_scopes).toEqual(['user', 'plugin']);
+    // L0 sends no skill list, so a complete scope would mean nothing there.
+    const l0 = applyPolicy(event, ContentLevel.L0);
+    if (l0.action !== 'send') throw new Error(`expected send, got drop: ${l0.reason}`);
+    expect(l0.event.ext.fwcoach?.complete_skill_scopes).toBeUndefined();
+  });
+
   it('sends once a day when nothing changes', async () => {
     const clock = { now: new Date('2026-12-04T08:00:00.000Z') };
     const inventory = adapter(() => [skill('review', HASH_A)], clock);
@@ -216,6 +233,8 @@ describe('InventoryAdapter', () => {
     const { observations } = await adapter(() => many, clock).collect({ since: undefined, signal });
     const event = normalize(observations[0]!, ctx);
     expect(event.ext.fwcoach?.skills).toHaveLength(MAX_INVENTORY_SKILLS);
+    // A cut list is complete for no scope, or the cut skills would read as removed.
+    expect(event.ext.fwcoach?.complete_skill_scopes).toEqual([]);
   });
 
   // Root ignores file modes, so this only means something as a normal user.

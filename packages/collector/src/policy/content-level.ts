@@ -117,8 +117,8 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
  * type's allowlist (allowlist.ts), so a field no table lists never leaves.
  *
  * `known` holds the catalog's skill, command, subagent, tool and MCP server
- * names (or a bare set of artifact names). Until the collector reads the
- * catalog it is empty, so uncataloged artifacts go out as `custom`,
+ * names (or a bare set of artifact names), from the file known-catalog.ts
+ * loads. Without one it is empty, so uncataloged artifacts go out as `custom`,
  * uncataloged MCP tools as `mcp:custom`, and other custom tools as `custom`
  * (ADR 0015).
  */

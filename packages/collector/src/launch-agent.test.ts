@@ -19,7 +19,7 @@ const LOG_LIMIT = 10 * 1024 * 1024;
  * Runs launch-agent.sh beside a stub node that prints one line and saves its
  * arguments, with HOME in a temp dir.
  */
-function launch(existingLog: string | null): { pkg: string; logDir: string } {
+function launch(existingLog: string | null, catalog = false): { pkg: string; logDir: string } {
   const root = mkdtempSync(join(tmpdir(), 'fwcoach-launch-'));
   const pkg = join(root, 'pkg');
   const home = join(root, 'home');
@@ -32,9 +32,10 @@ function launch(existingLog: string | null): { pkg: string; logDir: string } {
   );
   writeFileSync(
     join(pkg, 'node'),
-    `#!/bin/sh\nprintf '%s\\n' "$@" >'${join(pkg, 'args')}'\necho started\n`,
+    `#!/bin/sh\nprintf '%s\\n' "$@" >'${join(pkg, 'args')}'\nprintf '%s' "\${FWCOACH_CATALOG_PATH:-}" >'${join(pkg, 'catalog-env')}'\necho started\n`,
     { mode: 0o755 },
   );
+  if (catalog) writeFileSync(join(pkg, 'catalog.json'), '{}');
   if (existingLog !== null) writeFileSync(join(logDir, 'collector.log'), existingLog);
 
   const run = spawnSync('/bin/sh', [join(pkg, 'launch-agent.sh')], {
@@ -71,5 +72,14 @@ describe('launch-agent.sh', () => {
       'run',
       '',
     ]);
+  });
+
+  it('points FWCOACH_CATALOG_PATH at the bundled catalog when the package has one', () => {
+    const withCatalog = launch(null, true);
+    expect(readFileSync(join(withCatalog.pkg, 'catalog-env'), 'utf8')).toBe(
+      join(withCatalog.pkg, 'catalog.json'),
+    );
+    const without = launch(null);
+    expect(readFileSync(join(without.pkg, 'catalog-env'), 'utf8')).toBe('');
   });
 });

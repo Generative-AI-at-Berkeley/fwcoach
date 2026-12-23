@@ -15,7 +15,7 @@ import type { CollectorConfig } from './config.js';
 import type { CursorStore } from './cursors.js';
 import type { Logger } from './logger.js';
 import { normalize, NormalizeError } from './normalize/normalizer.js';
-import { applyPolicy } from './policy/content-level.js';
+import { applyPolicy, type KnownCatalog } from './policy/content-level.js';
 import type { Uploader, UploadOutcome } from './upload/uploader.js';
 
 export interface DaemonDeps {
@@ -27,6 +27,8 @@ export interface DaemonDeps {
   agentVersion: string;
   device: DeviceIdentity;
   cursors: CursorStore;
+  /** Names the policy may send at L1. Left out, every one is masked (ADR 0015). */
+  catalog?: KnownCatalog;
   /** Injected in tests. Defaults to the system clock. */
   now?: () => Date;
   /** Jitter source, injected in tests. Defaults to Math.random. */
@@ -204,6 +206,7 @@ function toSendable(
         deviceId,
       }),
       deps.config.contentLevel,
+      deps.catalog,
     );
     if (result.action === 'send') return result.event;
     logLimited(deps, state, 'warn', `policy:${adapter.harness}`, fields, result.reason);

@@ -197,6 +197,7 @@ export const DATA_FIELDS: Record<EventType, FieldAllowlist> = {
       'ext.fwcoach.skills[].plugin',
       'ext.fwcoach.skills[].content_hash',
       'ext.fwcoach.skills[].modified_at',
+      'ext.fwcoach.complete_skill_scopes[]',
     ],
   },
   // Artifact names go out at L1 only if they are in the catalog, and plugin,

@@ -117,6 +117,69 @@ describe('collectOnce', () => {
   });
 });
 
+describe('collectOnce with a catalog', () => {
+  // Synthetic names. The real catalog is Freshworks's and never in the repo.
+  const named: HarnessAdapter = {
+    ...adapter(),
+    collect: () =>
+      Promise.resolve({
+        cursor: {},
+        observations: [
+          ...['acme-plugin:review', 'own-secret-skill'].map((name, i) => ({
+            type: EventType.CommandInvoked,
+            occurredAt: new Date(T0 + i * 1000).toISOString(),
+            sourceKey: ['s1', 'cmd', i],
+            msg: `invoked ${name}`,
+            session: { sessionId: 's1' },
+            data: {
+              artifact: { name, resolved: true, type: 'skills' },
+              invocation: { source: 'typed' },
+            },
+          })),
+          ...['mcp__github__create_issue', 'mcp__private-crm__lookup'].map((name, i) => ({
+            type: EventType.PostToolUse,
+            occurredAt: new Date(T0 + 10_000 + i * 1000).toISOString(),
+            sourceKey: ['s1', 'tool', i],
+            msg: 'tool used',
+            session: { sessionId: 's1' },
+            data: { artifacts: [], tool: { name, duration_ms: 12 } },
+          })),
+        ],
+      }),
+  };
+
+  async function sent(catalog: DaemonDeps['catalog']): Promise<string[]> {
+    const d = { ...deps([named]), ...(catalog && { catalog }) };
+    expect(await collectOnce(d, new AbortController().signal)).toEqual({ buffered: 4, dropped: 0 });
+    const events = await d.buffer.peek({
+      maxEvents: 10,
+      maxBytes: 1_000_000,
+      ides: d.config.uploadIdes,
+    });
+    return events.map((e) => {
+      const data = e.data as { artifact?: { name: string }; tool?: { name: string } };
+      return data.artifact?.name ?? data.tool?.name ?? '';
+    });
+  }
+
+  it('sends catalog skill and MCP server names at L1 and masks the rest', async () => {
+    const names = await sent({
+      names: new Set(['acme-plugin:review']),
+      mcpServers: new Set(['github']),
+    });
+    expect(names).toEqual([
+      'acme-plugin:review',
+      'custom',
+      'mcp__github__create_issue',
+      'mcp:custom',
+    ]);
+  });
+
+  it('masks every name when no catalog is loaded', async () => {
+    expect(await sent(undefined)).toEqual(['custom', 'custom', 'mcp:custom', 'mcp:custom']);
+  });
+});
+
 describe('collectOnce validation warnings', () => {
   it('logs which fields failed, never their values', async () => {
     const lines: string[] = [];

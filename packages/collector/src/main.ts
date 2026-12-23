@@ -19,6 +19,7 @@ import {
 } from './daemon.js';
 import { dryRun } from './dry-run.js';
 import { createLogger } from './logger.js';
+import { loadKnownCatalog } from './policy/known-catalog.js';
 import { formatMessages, parseDuration, recordSent, SentLog } from './sent-log.js';
 import { skillsCommand } from './skills/command.js';
 import { HttpUploader } from './upload/uploader.js';
@@ -109,6 +110,8 @@ async function main(argv: string[]): Promise<number> {
     );
   }
 
+  // Once per process: a new catalog arrives with a new package, which restarts the daemon.
+  const catalog = loadKnownCatalog(config.catalogPath, logger);
   const controller = new AbortController();
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.once(sig, () => {
@@ -129,6 +132,7 @@ async function main(argv: string[]): Promise<number> {
         logger,
         agentVersion: version,
         device,
+        catalog,
       },
       controller.signal,
     );
@@ -162,6 +166,7 @@ async function main(argv: string[]): Promise<number> {
     agentVersion: version,
     device,
     cursors: FileCursorStore.open(config.stateDir, logger),
+    catalog,
   };
 
   try {

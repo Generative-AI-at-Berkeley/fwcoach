@@ -5,6 +5,7 @@ import type {
   Harness,
   InventorySkill,
   SessionKind,
+  SkillScope,
   ToolDenial,
 } from '@fwcoach/contracts';
 
@@ -47,6 +48,8 @@ export interface Observation {
   edit?: EditStats;
   /** The installed skills, on `inventory_snapshot` only. Goes out as `ext.fwcoach.skills`. */
   skills?: InventorySkill[];
+  /** Scopes `skills` lists in full. Goes out as `ext.fwcoach.complete_skill_scopes`. */
+  completeSkillScopes?: SkillScope[];
   /** Set when the event came from a background session. Goes out as `ext.fwcoach.session_kind`. */
   sessionKind?: SessionKind;
   /** On `tool_failed` for a denied call. Goes out as `ext.fwcoach.denial`. */

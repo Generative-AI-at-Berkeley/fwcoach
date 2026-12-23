@@ -256,8 +256,9 @@ The collector sends the per-skill inventory at L1 (ADR 0015). Skills outside
 the catalog arrive as `custom`, and names at L0 as `withheld`. Neither is a
 real skill, so the rollup leaves both out: they never appear as a skill row,
 in `skillsInstalled` or `suggestedSkills`, or in the totals. The collector
-does not send `complete_skill_scopes` yet, so no snapshot clears a prior
-install.
+sends `complete_skill_scopes` as `user` and `plugin` at L1, so a skill removed
+from those scopes stops counting from that snapshot's day. Workspace skills are never
+cleared this way.
 
 Synthetic skill response after one engineer uninstalled:
 

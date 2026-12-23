@@ -78,8 +78,9 @@ export class InventoryAdapter implements HarnessAdapter {
   async collect(ctx: CollectContext): Promise<CollectResult> {
     const saved = decode(ctx.since) ?? this.last;
     let skills: InventorySkill[];
+    let complete: SkillScope[];
     try {
-      skills = this.publicSkills(await this.options.scanner.scan(this.roots()));
+      ({ skills, complete } = this.publicSkills(await this.options.scanner.scan(this.roots())));
     } catch (error) {
       // A failed scan says nothing about what is installed. Send nothing, keep the cursor.
       this.options.logger?.warn(
@@ -116,12 +117,21 @@ export class InventoryAdapter implements HarnessAdapter {
     const state: InventoryState = { day, hash, seq };
     this.last = state;
     return {
-      observations: [this.snapshot(skills, now, state, deviceId)],
+      observations: [this.snapshot(skills, complete, now, state, deviceId)],
       cursor: encode(state),
     };
   }
 
-  private publicSkills(found: InstalledSkill[]): InventorySkill[] {
+  /**
+   * The skills to send, and the scopes they list in full. A scan that
+   * succeeds read every user and plugin skill, so those are complete unless
+   * the cap cut the list. Workspace never is: only the configured repos are
+   * scanned, and a skill in any other repo is still installed.
+   */
+  private publicSkills(found: InstalledSkill[]): {
+    skills: InventorySkill[];
+    complete: SkillScope[];
+  } {
     const all = dedupeSkills(found)
       .map(toInventorySkill)
       .sort((a, b) => a.id.localeCompare(b.id) || a.content_hash.localeCompare(b.content_hash));
@@ -130,12 +140,14 @@ export class InventoryAdapter implements HarnessAdapter {
         { harness: this.harness, found: all.length, sent: MAX_INVENTORY_SKILLS },
         'skill inventory over the cap, sending the first entries',
       );
+      return { skills: all.slice(0, MAX_INVENTORY_SKILLS), complete: [] };
     }
-    return all.slice(0, MAX_INVENTORY_SKILLS);
+    return { skills: all, complete: [SkillScope.User, SkillScope.Plugin] };
   }
 
   private snapshot(
     skills: InventorySkill[],
+    complete: SkillScope[],
     now: Date,
     state: InventoryState,
     deviceId: string,
@@ -159,6 +171,7 @@ export class InventoryAdapter implements HarnessAdapter {
       msg: `inventory snapshot: ${skills.length} skills`,
       session: { sessionId: null },
       skills,
+      completeSkillScopes: complete,
       data: { inventory: { ide: this.harness, n_plugins: plugins.size, rules } },
     };
   }

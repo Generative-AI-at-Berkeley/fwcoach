@@ -55,6 +55,11 @@ export const CollectorConfig = z.object({
    * registration credential is configured.
    */
   devToken: z.string().min(1).optional(),
+  /**
+   * The catalog file that ships with the package (policy/known-catalog.ts).
+   * Unset, every skill, command, subagent and MCP name goes out masked.
+   */
+  catalogPath: z.string().min(1).optional(),
 });
 export type CollectorConfig = z.infer<typeof CollectorConfig>;
 
@@ -71,6 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollectorConfi
     rotatePath: env['FWCOACH_ROTATE_PATH'],
     uploadIdes: env['FWCOACH_UPLOAD_IDES']?.split(',').map((ide) => ide.trim()),
     devToken: env['FWCOACH_DEV_TOKEN'],
+    catalogPath: env['FWCOACH_CATALOG_PATH'],
   });
   if (!parsed.success) {
     throw new Error(
