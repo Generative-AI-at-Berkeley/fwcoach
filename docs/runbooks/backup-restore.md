@@ -17,18 +17,20 @@ proposals and say so.
   `public.schema_migrations`, which tells dbmate what is applied. Raw events
   past retention and `access_log` exist nowhere else.
 - **Not in the dump: roles.** Roles are cluster-wide, so `pg_dump` skips
-  `fwcoach_app`, `fwcoach_rollup`, `fwcoach_department_share`, the login users, their passwords and their role-level
+  `fwcoach_app`, `fwcoach_rollup`, `fwcoach_ingest`, `fwcoach_department_share`, the login users, their passwords and their role-level
   timeouts. On a new server, create them before restoring:
 
   ```sql
   create role fwcoach_app nologin nosuperuser nobypassrls;
   create role fwcoach_rollup nologin nosuperuser nobypassrls;
+  create role fwcoach_ingest nologin nosuperuser nobypassrls;
   create role fwcoach_department_share nologin nosuperuser nobypassrls;
   -- the restoring user hands it a function, without taking its reads
   grant fwcoach_department_share to <restoring user> with inherit false, set true;
   -- then each service login user, with its password from the secret store
   grant fwcoach_app to <service user>;
   grant fwcoach_rollup to <rollup worker user>;
+  grant fwcoach_app, fwcoach_ingest to <ingest service user>;
   ```
 
   Then run the three `alter role` lines from

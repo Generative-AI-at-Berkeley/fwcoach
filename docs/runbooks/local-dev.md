@@ -100,20 +100,21 @@ These tests submit synthetic events and run the daily worker on their fixture da
 Use a disposable database for the rollup integration suite too. Its fixtures
 exercise the worker's database-wide detail retention.
 
-| Command         | Runs                                           | Needs                                          |
-| --------------- | ---------------------------------------------- | ---------------------------------------------- |
-| `pnpm test`     | Unit tests                                     | nothing                                        |
-| `pnpm test:int` | `*.int.test.ts`                                | migrated Postgres, `APP_DATABASE_URL` exported |
-| `pnpm test:e2e` | `e2e/`                                         | the compose stack                              |
-| `pnpm check`    | lint, content lint, format, types, unit, build | nothing                                        |
+| Command         | Runs                                           | Needs                                                                                    |
+| --------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `pnpm test`     | Unit tests                                     | nothing                                                                                  |
+| `pnpm test:int` | `*.int.test.ts`                                | migrated Postgres, `DATABASE_URL`, `APP_DATABASE_URL` and `INGEST_DATABASE_URL` exported |
+| `pnpm test:e2e` | `e2e/`                                         | the compose stack                                                                        |
+| `pnpm check`    | lint, content lint, format, types, unit, build | nothing                                                                                  |
 
 ## Common problems
 
 - **`Cannot find module '@fwcoach/contracts'` when running `node` directly.**
   Workspace packages resolve to `dist/` without the source condition. Use the
   `dev` scripts (they pass `--conditions=@fwcoach/source`) or run `pnpm build`.
-- **`password authentication failed for user "fwcoach_api"`.** Your Postgres
-  volume predates `db/init/`. Run `docker compose down -v` and start again.
+- **`password authentication failed for user "fwcoach_api"`** (or
+  `"fwcoach_ingest_svc"`). Your Postgres volume predates that user in
+  `db/init/`. Run `docker compose down -v` and start again.
   This deletes local data.
 - **dbmate says `DATABASE_URL` is missing.** It reads `.env` from the repo
   root. Run it through `pnpm db:*` from the root.

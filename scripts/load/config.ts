@@ -12,7 +12,9 @@ import { z } from 'zod';
 export const CountCheck = {
   /**
    * Count this run's rows: app.event for stored, app.ingest_batch for
-   * duplicates and rejections. The default when APP_DATABASE_URL is set.
+   * duplicates and rejections, as the owner (DATABASE_URL): row-level
+   * security hides events from the service logins. The default when
+   * DATABASE_URL is set.
    */
   Postgres: 'postgres',
   /** Sum the `batch stored` lines ingest-mock logs, read with docker compose logs. */
@@ -65,7 +67,7 @@ export const LoadConfig = LoadFile.extend({
   /** Overrides profile.durationSeconds for a quick local run. */
   durationSeconds: z.coerce.number().int().min(1).optional(),
   countCheck: z.enum([CountCheck.Postgres, CountCheck.ComposeLogs, CountCheck.None]),
-  /** Service user, for the postgres count check. */
+  /** The owner, for the postgres count check. */
   databaseUrl: z.string().startsWith('postgres').optional(),
   outDir: z.string().min(1).default('load-results'),
   /** Same seed, same mix of batch sizes, replays and invalid records. */
@@ -83,8 +85,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadConfig {
     durationSeconds: env['LOAD_DURATION_SECONDS'],
     countCheck:
       env['LOAD_COUNT_CHECK'] ??
-      (env['APP_DATABASE_URL'] ? CountCheck.Postgres : CountCheck.ComposeLogs),
-    databaseUrl: env['APP_DATABASE_URL'],
+      (env['DATABASE_URL'] ? CountCheck.Postgres : CountCheck.ComposeLogs),
+    databaseUrl: env['DATABASE_URL'],
     outDir: env['LOAD_OUT_DIR'],
     seed: env['LOAD_SEED'],
   });

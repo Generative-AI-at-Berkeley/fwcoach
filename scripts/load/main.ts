@@ -389,7 +389,7 @@ async function postgresCounts(
   deviceIds: readonly string[],
 ): Promise<{ inserted: number; duplicates: number; rejected: number }> {
   if (databaseUrl === undefined) {
-    throw new Error('LOAD_COUNT_CHECK=postgres needs APP_DATABASE_URL.');
+    throw new Error('LOAD_COUNT_CHECK=postgres needs DATABASE_URL, the owner URL.');
   }
   const client = new pg.Client({ connectionString: databaseUrl });
   await client.connect();

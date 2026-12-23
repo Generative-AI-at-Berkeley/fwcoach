@@ -15,8 +15,9 @@ import { StoreUnavailableError } from './types.js';
 // message gets a fresh msg_id, so tests never see each other's rows. Random
 // IDs are fine here: the eventId() rule is for the collector, where IDs must
 // be stable across re-reads.
-const url = process.env['APP_DATABASE_URL'];
-// The owner, for the one test that drops a partition the way retention does.
+const url = process.env['INGEST_DATABASE_URL'];
+// The owner reads events back, which the ingest service may not, and drops a
+// partition the way retention does.
 const ownerUrl = process.env['DATABASE_URL'];
 
 const require = createRequire(import.meta.url);
@@ -30,17 +31,18 @@ function message(occurredAt = '2026-12-05T10:00:00.000Z', id = randomUUID()): De
   return wrap({ ...template, event_id: id, occurred_at: occurredAt });
 }
 
-describe.runIf(url)('PostgresEventStore', () => {
+describe.runIf(url && ownerUrl)('PostgresEventStore', () => {
   const pool = new pg.Pool({ connectionString: url, max: 8 });
+  const owner = new pg.Pool({ connectionString: ownerUrl, max: 2 });
   const store = new PostgresEventStore(pool);
-  afterAll(() => pool.end());
+  afterAll(() => Promise.all([pool.end(), owner.end()]));
 
   async function stored(ids: readonly string[]): Promise<{ msgs: string[]; events: string[] }> {
     const msgs = await pool.query<{ id: string }>(
       'select msg_id::text as id from app.ingest_msg where msg_id = any($1::uuid[])',
       [ids],
     );
-    const events = await pool.query<{ id: string }>(
+    const events = await owner.query<{ id: string }>(
       'select msg_id::text as id from app.event where msg_id = any($1::uuid[])',
       [ids],
     );
@@ -72,7 +74,7 @@ describe.runIf(url)('PostgresEventStore', () => {
   it('maps the columns BE-3 reads from the payload', async () => {
     const m = message('2026-12-05T10:00:00+05:30');
     await store.store('dev_store_test', [m]);
-    const { rows } = await pool.query(
+    const { rows } = await owner.query(
       `select device_id, harness, event_type, session_id, occurred_at, payload->>'event_id' as id
        from app.event where msg_id = $1`,
       [m.msg_id],
@@ -95,7 +97,7 @@ describe.runIf(url)('PostgresEventStore', () => {
       engineerId: 'E-STORE-1',
     });
     await store.store('dev_store_test', [without]);
-    const { rows } = await pool.query<{ msg_id: string; engineer_id: string | null }>(
+    const { rows } = await owner.query<{ msg_id: string; engineer_id: string | null }>(
       'select msg_id, engineer_id from app.event where msg_id = any($1) order by engineer_id',
       [[withEngineer.msg_id, without.msg_id]],
     );
@@ -110,7 +112,7 @@ describe.runIf(url)('PostgresEventStore', () => {
     const year = 2200 + Math.floor(Math.random() * 700);
     const m = message(`${year}-03-31T23:30:00-05:00`);
     expect(await store.store('dev_store_test', [m])).toMatchObject({ inserted: 1, duplicates: 0 });
-    const { rows } = await pool.query<{ part: string }>(
+    const { rows } = await owner.query<{ part: string }>(
       'select tableoid::regclass::text as part from app.event where msg_id = $1',
       [m.msg_id],
     );
@@ -141,7 +143,7 @@ describe.runIf(url)('PostgresEventStore', () => {
       rejected: 0,
       status: 'ok',
     });
-    const tagged = await pool.query<{ n: number }>(
+    const tagged = await owner.query<{ n: number }>(
       'select count(*)::int as n from app.event where batch_id = $1',
       [result.batchId],
     );
@@ -220,27 +222,22 @@ describe.runIf(url)('PostgresEventStore', () => {
     }
   });
 
-  it.runIf(ownerUrl)(
-    'recreates a cached month whose partition was dropped, instead of failing until restart',
-    async () => {
-      const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 });
-      const year = 2200 + Math.floor(Math.random() * 700);
-      try {
-        await store.store('dev_store_test', [message(`${year}-06-10T00:00:00Z`)]);
-        // As the retention job would. The store still has June cached.
-        await owner.query(`drop table app.event_${year}_06`);
-        expect(
-          await store.store('dev_store_test', [message(`${year}-06-11T00:00:00Z`)]),
-        ).toMatchObject({
-          inserted: 1,
-          duplicates: 0,
-        });
-      } finally {
-        await owner.query(`drop table if exists app.event_${year}_06`);
-        await owner.end();
-      }
-    },
-  );
+  it('recreates a cached month whose partition was dropped, instead of failing until restart', async () => {
+    const year = 2200 + Math.floor(Math.random() * 700);
+    try {
+      await store.store('dev_store_test', [message(`${year}-06-10T00:00:00Z`)]);
+      // As the retention job would. The store still has June cached.
+      await owner.query(`drop table app.event_${year}_06`);
+      expect(
+        await store.store('dev_store_test', [message(`${year}-06-11T00:00:00Z`)]),
+      ).toMatchObject({
+        inserted: 1,
+        duplicates: 0,
+      });
+    } finally {
+      await owner.query(`drop table if exists app.event_${year}_06`);
+    }
+  });
 
   // The ticket's exactly-once proof: random batches, duplicated and dropped
   // records, replayed in random order from concurrent submitters. Whatever

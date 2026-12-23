@@ -79,7 +79,7 @@ const fixture = (name: string) =>
   );
 const tokenUsage = fixture('token_usage');
 const run = promisify(execFile);
-const { databaseUrl, appDatabaseUrl, ingestUrl, apiUrl } = loadConfig();
+const { databaseUrl, ingestUrl, apiUrl } = loadConfig();
 const rollupDate = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
 
 // Uploads need a credential from the device flow (BE-1), as a collector's do.
@@ -302,7 +302,7 @@ async function storesInPostgres(): Promise<boolean> {
   if (!res?.ok) return false;
   return ((await res.json()) as { store?: string }).store === 'postgres';
 }
-const stored = appDatabaseUrl !== undefined && (await storesInPostgres());
+const stored = await storesInPostgres();
 
 const FIXTURES = ['sessionStart', 'postToolUse', 'token_usage', 'tool_failed', 'sessionEnd'];
 
@@ -485,7 +485,7 @@ describe('end to end', () => {
       expect(rows.sort(byId)).toStrictEqual(expected.sort(byId));
     });
     describe.runIf(stored)('BE-1, in Postgres', () => {
-      const pool = new pg.Pool({ connectionString: appDatabaseUrl });
+      const pool = new pg.Pool({ connectionString: databaseUrl });
       afterAll(() => pool.end());
 
       async function rowsPerMsg(ids: readonly string[]) {
@@ -619,7 +619,7 @@ describe('end to end', () => {
       const sub = events.filter((e) => e.ext.fwcoach?.is_subagent === true);
       // Uploading again is safe: ingestion de-duplicates on msg_id.
       expect((await upload(events)).status).toBe(200);
-      const pool = new pg.Pool({ connectionString: appDatabaseUrl });
+      const pool = new pg.Pool({ connectionString: databaseUrl });
       try {
         const { rows } = await pool.query<{ session_id: string; payload: unknown }>(
           'select session_id, payload from app.event where msg_id = any($1::uuid[])',

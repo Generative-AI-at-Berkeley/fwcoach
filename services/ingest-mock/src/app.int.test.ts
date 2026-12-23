@@ -11,7 +11,7 @@ import { PostgresEventStore } from './store/postgres-store.js';
 
 // The upload path end to end against Postgres, as the service user. The
 // memory store accepts strings Postgres refuses, so some failures only show here.
-const url = process.env['APP_DATABASE_URL'];
+const url = process.env['INGEST_DATABASE_URL'];
 const ownerUrl = process.env['DATABASE_URL'];
 
 const require = createRequire(import.meta.url);

@@ -6,12 +6,16 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { sha256 } from './credential.js';
 import { PostgresDeviceRegistry } from './postgres-registry.js';
 
-// Runs as the service user against a migrated database (CI's db job).
-const url = process.env['APP_DATABASE_URL'];
+// Runs as the ingest service user against a migrated database (CI's db job).
+// The owner stands in for what the service may not do: delete a device, map
+// it to an engineer, or move its first_seen_at.
+const url = process.env['INGEST_DATABASE_URL'];
+const ownerUrl = process.env['DATABASE_URL'];
 const policy = { ttlSeconds: 86_400, overlapSeconds: 900 };
 
-describe.runIf(url)('PostgresDeviceRegistry', () => {
+describe.runIf(url && ownerUrl)('PostgresDeviceRegistry', () => {
   const pool = new pg.Pool({ connectionString: url });
+  const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 });
   const registry = new PostgresDeviceRegistry(pool, policy);
   const devices: string[] = [];
   // Real time: the table's checks compare against the clock the rows carry.
@@ -20,8 +24,8 @@ describe.runIf(url)('PostgresDeviceRegistry', () => {
   const registration = () => sha256(`jamf-${randomBytes(8).toString('hex')}`);
 
   afterAll(async () => {
-    await pool.query('delete from app.device where device_id = any($1)', [devices]);
-    await pool.end();
+    await owner.query('delete from app.device where device_id = any($1)', [devices]);
+    await Promise.all([pool.end(), owner.end()]);
   });
 
   async function register(hash = registration()) {
@@ -121,7 +125,7 @@ describe.runIf(url)('PostgresDeviceRegistry', () => {
 
   it('authenticates a live credential to its device and engineer', async () => {
     const { deviceId, credential } = await register();
-    await pool.query("update app.device set engineer_id = 'E-REG-1' where device_id = $1", [
+    await owner.query("update app.device set engineer_id = 'E-REG-1' where device_id = $1", [
       deviceId,
     ]);
     expect(await registry.authenticate(credential.sha256, now())).toEqual({
@@ -145,7 +149,7 @@ describe.runIf(url)('PostgresDeviceRegistry', () => {
 
   it('moves last_seen_at forward, at most once a minute', async () => {
     const { deviceId, credential } = await register();
-    await pool.query(
+    await owner.query(
       `update app.device set first_seen_at = now() - interval '1 day',
          last_seen_at = now() - interval '1 hour' where device_id = $1`,
       [deviceId],

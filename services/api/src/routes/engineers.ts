@@ -76,8 +76,8 @@ async function engineerDetail(
   const engineer = await findPerson(client, engineerId);
   if (engineer === null) return null;
 
-  // app.event is not under app.protect() yet (docs/data-model.md), so the
-  // row-date rule is applied here with the same SQL function RLS would use.
+  // The route check: the same rule app.event's row-level policy applies, by
+  // each event's day, so the two checks cannot disagree.
   const harnesses = await client.query<api.EngineerDetail['harnesses'][number]>(
     `select harness,
             count(distinct (occurred_at at time zone 'UTC')::date)::int as "activeDays"

@@ -3,21 +3,24 @@ import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
-// Runs as the service user against a migrated database (CI's db job).
-const url = process.env['APP_DATABASE_URL'];
+// Runs as the ingest service user against a migrated database (CI's db job).
+// The service never deletes a device, so the owner cleans up.
+const url = process.env['INGEST_DATABASE_URL'];
+const ownerUrl = process.env['DATABASE_URL'];
 
 const DEVICE = 'dev_schema_test';
 const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
-describe.runIf(url)('device schema', () => {
+describe.runIf(url && ownerUrl)('device schema', () => {
   const pool = new pg.Pool({ connectionString: url });
+  const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 });
   afterAll(async () => {
-    await pool.query('delete from app.device where device_id = $1', [DEVICE]);
-    await pool.end();
+    await owner.query('delete from app.device where device_id = $1', [DEVICE]);
+    await Promise.all([pool.end(), owner.end()]);
   });
 
   beforeEach(async () => {
-    await pool.query('delete from app.device where device_id = $1', [DEVICE]);
+    await owner.query('delete from app.device where device_id = $1', [DEVICE]);
     await pool.query('insert into app.device (device_id) values ($1)', [DEVICE]);
   });
 
@@ -91,7 +94,7 @@ describe.runIf(url)('device schema', () => {
 
   it('drops the credentials when the device is deleted', async () => {
     await issue('token-cascade', '1 day');
-    await pool.query('delete from app.device where device_id = $1', [DEVICE]);
+    await owner.query('delete from app.device where device_id = $1', [DEVICE]);
     const { rowCount } = await pool.query(
       'select 1 from app.device_credential where credential_sha256 = $1',
       [sha256('token-cascade')],
