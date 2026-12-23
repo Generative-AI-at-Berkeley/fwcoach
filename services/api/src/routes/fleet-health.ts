@@ -10,7 +10,7 @@ import { reportRange, type ReportRange } from './report-scope.js';
 const DAY_MS = 86_400_000;
 /** With no range in the query: the last seven UTC days, today included. */
 const DEFAULT_RANGE_DAYS = 7;
-/** A device is silent after this long without an upload, and quiet after the longer one. */
+/** A device is silent after more than this long without an upload, and quiet after the longer one. */
 const SILENT_AFTER_HOURS = 24;
 const QUIET_AFTER_HOURS = 72;
 const CREDENTIAL_WARNING_DAYS = 7;
@@ -83,8 +83,8 @@ export async function readFleetHealth(
   const counts = await client.query<DeviceCounts>(
     `with ${fleet}
      select count(*)::int as total,
-       count(*) filter (where last_seen_at > $1::timestamptz - make_interval(hours => $2))::int as reporting,
-       count(*) filter (where last_seen_at <= $1::timestamptz - make_interval(hours => $2))::int as silent,
+       count(*) filter (where last_seen_at >= $1::timestamptz - make_interval(hours => $2))::int as reporting,
+       count(*) filter (where last_seen_at < $1::timestamptz - make_interval(hours => $2))::int as silent,
        count(*) filter (where last_seen_at <= $1::timestamptz - make_interval(hours => $3))::int as quiet,
        count(*) filter (where owner_id is null)::int as unassigned
      from fleet`,
@@ -96,7 +96,7 @@ export async function readFleetHealth(
      select device_id, owner_id, owner_name, agent_version, last_seen_at,
        last_seen_at <= $1::timestamptz - make_interval(hours => $3) as quiet
      from fleet
-     where owner_id is not null and last_seen_at <= $1::timestamptz - make_interval(hours => $2)
+     where owner_id is not null and last_seen_at < $1::timestamptz - make_interval(hours => $2)
      order by owner_name, device_id`,
     [now, SILENT_AFTER_HOURS, QUIET_AFTER_HOURS],
   );
@@ -134,10 +134,13 @@ export async function readFleetHealth(
      where ${occurredInRange} and event_type = $3`,
     [...window, EventType.DaemonHeartbeat],
   );
+  // Fleet devices only: a departed owner's laptop needs no warning.
   const credentials = await client.query<{ expiring: number }>(
-    `select count(*)::int as expiring from (
-       select max(expires_at) as expires_at from app.device_credential
-       where revoked_at is null group by device_id
+    `with ${fleet}
+     select count(*)::int as expiring from (
+       select max(c.expires_at) as expires_at
+       from app.device_credential c join fleet using (device_id)
+       where c.revoked_at is null group by c.device_id
      ) newest
      where expires_at < $1::timestamptz + make_interval(days => $2)`,
     [now, CREDENTIAL_WARNING_DAYS],

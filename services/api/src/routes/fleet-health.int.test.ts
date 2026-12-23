@@ -163,6 +163,8 @@ describe.runIf(adminUrl && apiUrl)('fleet health', () => {
         ],
       );
     await credential(id('dev-1'), 72);
+    // A departed owner's laptop is out of the fleet, so its credential needs no warning.
+    await credential(id('dev-4'), 24);
     await credential(id('dev-2'), 24);
     await credential(id('dev-2'), 24 * 60);
 
@@ -194,6 +196,14 @@ describe.runIf(adminUrl && apiUrl)('fleet health', () => {
       agentVersion: '1.9.0',
       lastSeenAt: hoursBefore(25).toISOString(),
     });
+  });
+
+  it('does not call a device silent at exactly 24 hours, only after', async () => {
+    // As of an hour earlier, dev-1 was last seen exactly 24 hours before.
+    const earlier = await withCaller(pool, { ...admin, roles: [...admin.roles] }, (client) =>
+      readFleetHealth(client, range, hoursBefore(1)),
+    );
+    expect(mine(earlier.silentDevices).map((d) => d.deviceId)).not.toContain(id('dev-1'));
   });
 
   it('calls a device quiet only after three days', () => {

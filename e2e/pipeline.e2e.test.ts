@@ -24,6 +24,7 @@ import {
   skillsCommand,
 } from '@fwcoach/collector';
 import {
+  api,
   CollectorRejectReason,
   DEVICE_REGISTER_PATH,
   DeviceRegistration,
@@ -68,7 +69,7 @@ const fixture = (name: string) =>
   );
 const tokenUsage = fixture('token_usage');
 const run = promisify(execFile);
-const { databaseUrl, appDatabaseUrl, ingestUrl } = loadConfig();
+const { databaseUrl, appDatabaseUrl, ingestUrl, apiUrl } = loadConfig();
 const rollupDate = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
 
 // Uploads need a credential from the device flow (BE-1), as a collector's do.
@@ -137,6 +138,97 @@ async function uploadAndRollUp(pool: pg.Pool, totals: number[]) {
       [engineer],
     );
     return { result: result.rows, sessions: sessions.rows, session };
+  } finally {
+    try {
+      await pool.query('delete from app.event where msg_id = any($1::uuid[])', [ids]);
+      await pool.query('delete from app.ingest_msg where msg_id = any($1::uuid[])', [ids]);
+      await facts.query('delete from app.request_rollup_daily where engineer_id = $1', [engineer]);
+      await facts.query('delete from app.session_activity_daily where engineer_id = $1', [
+        engineer,
+      ]);
+    } finally {
+      await facts.end();
+    }
+  }
+}
+
+interface CostRow {
+  cost_usd: string | null;
+  cost_coverage: string;
+  cost_unpriced_reason: string | null;
+}
+
+/**
+ * BE-4: uploads one day of Claude Code token usage for a model of its own,
+ * rolls the day up, then hands over a way to read the day's cost, the raw
+ * event rows and to run the rollup job again. Cleans up its rows after.
+ */
+async function withModelDay(
+  pool: pg.Pool,
+  model: string,
+  work: (day: {
+    cost: () => Promise<CostRow[]>;
+    rawEvents: () => Promise<Record<string, unknown>[]>;
+    rollUp: (args: string[]) => Promise<void>;
+  }) => Promise<void>,
+) {
+  const engineer = `synthetic-be4-${randomUUID()}`;
+  const events = [1, 2].map((i) =>
+    TelemetryEvent.parse({
+      ...tokenUsage,
+      event_id: randomUUID(),
+      occurred_at: `${rollupDate}T0${String(i)}:00:00Z`,
+      sent_at: new Date().toISOString(),
+      source: { ...tokenUsage.source, ide: Harness.ClaudeCode },
+      model: { id: model, name: model, resolved: model, session: null },
+      data: {
+        generation: { id: `generation-${String(i)}`, status: 'completed', loop_count: 1 },
+        // A million of each per event, so a per-1M price reads directly.
+        tokens: { input: 1_000_000, output: 1_000_000, total: 2_000_000 },
+      },
+    }),
+  );
+  const batch = encodeBatch(events, { agentVersion: '0.1.0' });
+  const ids = decodeBatch(batch).flatMap((result) => (result.ok ? [result.message.msg_id] : []));
+  const worker = new URL(databaseUrl);
+  worker.searchParams.set('options', '-c role=fwcoach_rollup');
+  const facts = new pg.Pool({ connectionString: worker.toString() });
+  const rollUp = async (args: string[]) => {
+    await run('pnpm', ['--filter', '@fwcoach/api', 'job', 'rollup', ...args], {
+      env: { ...process.env, ROLLUP_DATABASE_URL: worker.toString() },
+      timeout: 60_000,
+    });
+  };
+  try {
+    const response = await (await registeredUpload())(batch);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({});
+    const stored = await pool.query(
+      'update app.event set engineer_id = $1 where msg_id = any($2::uuid[])',
+      [engineer, ids],
+    );
+    expect(stored.rowCount).toBe(events.length);
+    await rollUp(['--day', rollupDate]);
+    await work({
+      cost: async () =>
+        (
+          await facts.query<CostRow>(
+            `select cost_usd::text, cost_coverage::text, cost_unpriced_reason
+             from app.request_rollup_daily where engineer_id = $1`,
+            [engineer],
+          )
+        ).rows,
+      rawEvents: async () =>
+        (
+          await pool.query<Record<string, unknown>>(
+            `select msg_id, occurred_at, received_at, device_id, engineer_id, batch_id, harness,
+               event_type, session_id, payload::text
+             from app.event where msg_id = any($1::uuid[]) order by msg_id`,
+            [ids],
+          )
+        ).rows,
+      rollUp,
+    });
   } finally {
     try {
       await pool.query('delete from app.event where msg_id = any($1::uuid[])', [ids]);
@@ -731,9 +823,78 @@ describe('end to end', () => {
         expect(sessions).toEqual([{ session_id: session }]);
       });
     });
-    it.todo('BE-4: cost is null with a reason when no rate exists, never zero');
-    it.todo('BE-4: changing a price changes rollup cost and leaves raw events untouched');
-    it.todo('BE-4: fleet health shows agent versions and ingest failure rates');
+
+    describe('BE-4: cost through Postgres rollup', () => {
+      const pool = new pg.Pool({ connectionString: databaseUrl });
+      afterAll(() => pool.end());
+
+      it('BE-4: cost is null with a reason when no rate exists, never zero', async () => {
+        await withModelDay(pool, `synthetic-unpriced-${randomUUID()}`, async ({ cost }) => {
+          expect(await cost()).toEqual([
+            { cost_usd: null, cost_coverage: '0', cost_unpriced_reason: 'no_price_for_model' },
+          ]);
+        });
+      });
+
+      it('BE-4: changing a price changes rollup cost and leaves raw events untouched', async () => {
+        const model = `synthetic-priced-${randomUUID()}`;
+        await withModelDay(pool, model, async ({ cost, rawEvents, rollUp }) => {
+          expect((await cost())[0]?.cost_usd).toBeNull();
+          const before = await rawEvents();
+          expect(before).toHaveLength(2);
+
+          // A sourced price from the rolled-up day on. Its insert queues the
+          // day, and the next rollup run reprices it. price_book is
+          // append-only, so the row stays; its key is this run's alone.
+          await pool.query(
+            `insert into app.price_book
+               (kind, key, token_class, unit_price_usd, unit, source, effective_from, effective_to)
+             values ('token', $1, 'input', 3, 'per_1m_tokens', $2, $3, null),
+                    ('token', $1, 'output', 15, 'per_1m_tokens', $2, $3, null)`,
+            [model, 'synthetic e2e price list', rollupDate],
+          );
+          await rollUp(['--dirty']);
+
+          // Two events, each a million input at $3 and a million output at $15.
+          expect(await cost()).toEqual([
+            { cost_usd: '36', cost_coverage: '1', cost_unpriced_reason: null },
+          ]);
+          expect(await rawEvents()).toEqual(before);
+        });
+      });
+    });
+
+    describe.runIf(stored)('BE-4: fleet health', () => {
+      const admin = { 'x-dev-engineer': 'synthetic-e2e-admin', 'x-dev-roles': 'platform_admin' };
+      async function health(): Promise<api.FleetHealth> {
+        const res = await fetch(`${apiUrl}/v1/fleet/health`, { headers: admin });
+        expect(res.status).toBe(200);
+        return api.FleetHealth.parse(await res.json());
+      }
+
+      it('BE-4: fleet health shows agent versions and ingest failure rates', async () => {
+        const version = `0.0.0-e2e-${randomUUID().slice(0, 8)}`;
+        const request = encodeBatch(freshEvents(2), { agentVersion: version });
+        request.resourceLogs[0]?.scopeLogs[0]?.logRecords.push({
+          timeUnixNano: '0',
+          body: { bytesValue: Buffer.from('{}').toString('base64') },
+        });
+        const before = await health();
+
+        const res = await (await registeredUpload())(request);
+        expect(res.status).toBe(200);
+        const after = await health();
+
+        expect(after.agentVersions).toContainEqual({ version, devices: 1 });
+        const invalid = (h: api.FleetHealth) =>
+          h.rejections.find((r) => r.reason === 'invalid_schema')?.count ?? 0;
+        expect(invalid(after) - invalid(before)).toBe(1);
+        const today = new Date().toISOString().slice(0, 10);
+        const uploads = (h: api.FleetHealth) => h.uploads.find((u) => u.day === today);
+        expect((uploads(after)?.batches ?? 0) - (uploads(before)?.batches ?? 0)).toBe(1);
+        expect((uploads(after)?.rejected ?? 0) - (uploads(before)?.rejected ?? 0)).toBe(1);
+      });
+    });
   });
 
   describe('access', () => {
