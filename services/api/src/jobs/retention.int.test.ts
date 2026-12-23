@@ -12,6 +12,8 @@ import { applyRetention, retentionCutoff } from './retention.js';
  * month went. Acceptance criterion 7 of BE-1.
  */
 const url = process.env['APP_DATABASE_URL'];
+// Only the ingest service may write events, so it seeds them.
+const ingestUrl = process.env['INGEST_DATABASE_URL'];
 
 const now = new Date();
 const cutoff = retentionCutoff(now);
@@ -23,8 +25,9 @@ const ours = [`event_${suffix}`, `ingest_rejection_${suffix}`, `ingest_batch_${s
 const thisMonth = `event_${now.toISOString().slice(0, 7).replace('-', '_')}`;
 const DEVICE = 'dev_retention_job_test';
 
-describe.runIf(url)('applyRetention', () => {
+describe.runIf(url && ingestUrl)('applyRetention', () => {
   const pool = new pg.Pool({ connectionString: url });
+  const ingest = new pg.Pool({ connectionString: ingestUrl });
   const oldClaim = randomUUID();
   const recentClaim = randomUUID();
 
@@ -34,7 +37,7 @@ describe.runIf(url)('applyRetention', () => {
     await pool.query('select app.ensure_event_partitions($1, 1)', [now]);
     const at = `${start} 12:00:00+00`;
     for (const id of [randomUUID(), randomUUID()]) {
-      await pool.query(
+      await ingest.query(
         `insert into app.event (msg_id, occurred_at, received_at, device_id, harness, event_type, payload)
          values ($1, $2, $2, $3, 'claude_code', 'session_start', '{}')`,
         [id, at, DEVICE],
@@ -66,7 +69,7 @@ describe.runIf(url)('applyRetention', () => {
 
   afterAll(async () => {
     await pool.query('delete from app.ingest_msg where msg_id = $1', [recentClaim]);
-    await pool.end();
+    await Promise.all([pool.end(), ingest.end()]);
   });
 
   const exists = async (name: string) =>

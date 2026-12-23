@@ -115,8 +115,10 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
   const owner = new pg.Pool({ connectionString: adminUrl });
   const worker = new pg.Pool({ connectionString: adminUrl, options: '-c role=fwcoach_rollup' });
   const api = new pg.Pool({ connectionString: apiUrl });
+  // Late events arrive the way ingestion stores them, under its role.
+  const ingest = new pg.Pool({ connectionString: adminUrl, options: '-c role=fwcoach_ingest' });
   afterAll(async () => {
-    await Promise.all([owner.end(), worker.end(), api.end()]);
+    await Promise.all([owner.end(), worker.end(), api.end(), ingest.end()]);
   });
 
   it('rejects the current UTC day', async () => {
@@ -197,7 +199,7 @@ describe.runIf(adminUrl && apiUrl)('rollupDay on app.event', () => {
       msg_id, occurred_at, device_id, engineer_id, harness, event_type, session_id, payload
     ) values ($1, $2, $3, $3, $4, $5, 'synthetic-parent', $6)`;
     async function event(type: EventType, payload: object) {
-      await api.query(insert, [randomUUID(), occurred, id, Harness.ClaudeCode, type, payload]);
+      await ingest.query(insert, [randomUUID(), occurred, id, Harness.ClaudeCode, type, payload]);
     }
     try {
       await owner.query('select app.ensure_event_partitions($1::date)', [day]);
