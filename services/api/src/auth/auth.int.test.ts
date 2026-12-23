@@ -11,10 +11,11 @@ import {
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { OidcConfig } from '../config.js';
+import { buildApp } from '../app.js';
+import { AuthMode, OidcConfig } from '../config.js';
 import { createPool } from '../db.js';
 import { oidcIdentity } from './oidc.js';
-import { localIdentity, resolvePrincipal, Role } from './principal.js';
+import { localIdentity, Refusal, resolvePrincipal, Role } from './principal.js';
 
 /**
  * OIDC against a local test issuer: a key pair made here stands in for the
@@ -107,42 +108,103 @@ describe.runIf(ownerUrl && appUrl)('auth', () => {
     });
 
     it('derives manager from manager_edge', async () => {
-      expect((await viaOidc(await sign({ sub: 'sub-lead' })))?.roles).toEqual([
-        Role.Engineer,
-        Role.Manager,
-      ]);
+      expect(await viaOidc(await sign({ sub: 'sub-lead' }))).toEqual({
+        engineerId: 'aut-lead',
+        roles: [Role.Engineer, Role.Manager],
+      });
     });
 
     it('grants platform_admin from the configured group claim only', async () => {
       const admin = await viaOidc(await sign({ sub: 'sub-eng', groups: ['x', 'fwcoach-admins'] }));
-      expect(admin?.roles).toEqual([Role.Engineer, Role.PlatformAdmin]);
+      expect(admin).toMatchObject({ roles: [Role.Engineer, Role.PlatformAdmin] });
       const other = await viaOidc(
         await sign({ sub: 'sub-eng', groups: ['admins'], roles: ['platform_admin'] }),
       );
-      expect(other?.roles).toEqual([Role.Engineer]);
+      expect(other).toMatchObject({ roles: [Role.Engineer] });
     });
 
-    it('falls back to work email only for a person with no SSO subject', async () => {
-      const byEmail = await sign({ sub: 'unknown-sub', email: 'AUT-NOSUB@example.com' });
-      expect((await viaOidc(byEmail))?.engineerId).toBe('aut-nosub');
+    it('falls back to a verified work email only for a person with no SSO subject', async () => {
+      const byEmail = await sign({
+        sub: 'unknown-sub',
+        email: 'AUT-NOSUB@example.com',
+        email_verified: true,
+      });
+      expect(await viaOidc(byEmail)).toMatchObject({ engineerId: 'aut-nosub' });
       // aut-eng has an SSO subject, so its email alone is not enough.
-      const spoof = await sign({ sub: 'unknown-sub', email: 'aut-eng@example.com' });
+      const spoof = await sign({
+        sub: 'unknown-sub',
+        email: 'aut-eng@example.com',
+        email_verified: true,
+      });
       expect(await viaOidc(spoof)).toBeNull();
+    });
+
+    it.each([
+      ['missing', {}],
+      ['false', { email_verified: false }],
+      ['the string "true"', { email_verified: 'true' }],
+    ])('refuses the email fallback when email_verified is %s', async (_name, claim) => {
+      const token = await sign({ sub: 'unknown-sub', email: 'aut-nosub@example.com', ...claim });
+      expect(await viaOidc(token)).toEqual({ refused: Refusal.EmailNotVerified });
     });
 
     it('refuses a valid token for someone not in the directory', async () => {
       expect(await viaOidc(await sign({ sub: 'sub-stranger' }))).toBeNull();
     });
 
-    it('refuses a departed engineer', async () => {
+    it('refuses a departed engineer, by SSO subject and by verified email', async () => {
       await owner.query(
-        "update app.engineer set departed_at = now() where employee_id = 'aut-nosub'",
+        "update app.engineer set departed_at = now() where employee_id in ('aut-nosub', 'aut-eng')",
       );
-      const token = await sign({ sub: 'x', email: 'aut-nosub@example.com' });
-      expect(await viaOidc(token)).toBeNull();
-      await owner.query(
-        "update app.engineer set departed_at = null where employee_id = 'aut-nosub'",
-      );
+      try {
+        const byEmail = await sign({
+          sub: 'x',
+          email: 'aut-nosub@example.com',
+          email_verified: true,
+        });
+        expect(await viaOidc(byEmail)).toEqual({ refused: Refusal.Departed });
+        expect(await viaOidc(await sign({ sub: 'sub-eng' }))).toEqual({
+          refused: Refusal.Departed,
+        });
+      } finally {
+        await owner.query(
+          "update app.engineer set departed_at = null where employee_id in ('aut-nosub', 'aut-eng')",
+        );
+      }
+    });
+
+    it('answers a refused sign-in with 403 and what to do', async () => {
+      const app = buildApp({
+        pool,
+        authMode: AuthMode.Oidc,
+        oidc: CONFIG,
+        oidcKeys: keys,
+        logger: false,
+      });
+      try {
+        const unverified = await sign({ sub: 'x', email: 'aut-nosub@example.com' });
+        const response = await app.inject({
+          url: '/v1/me/data',
+          headers: { authorization: `Bearer ${unverified}` },
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.json<{ detail: string }>().detail).toMatch(/email_verified/);
+
+        await owner.query(
+          "update app.engineer set departed_at = now() where employee_id = 'aut-eng'",
+        );
+        const departed = await app.inject({
+          url: '/v1/me/data',
+          headers: { authorization: `Bearer ${await sign({ sub: 'sub-eng' })}` },
+        });
+        expect(departed.statusCode).toBe(403);
+        expect(departed.json<{ detail: string }>().detail).toMatch(/left/);
+      } finally {
+        await owner.query(
+          "update app.engineer set departed_at = null where employee_id = 'aut-eng'",
+        );
+        await app.close();
+      }
     });
 
     it('refuses no token, a malformed one and another scheme', async () => {
@@ -186,9 +248,9 @@ describe.runIf(ownerUrl && appUrl)('auth', () => {
 
     it('derives manager from manager_edge, never from X-Dev-Roles', async () => {
       const claimed = await viaHeaders({ 'x-dev-engineer': 'aut-eng', 'x-dev-roles': 'manager' });
-      expect(claimed?.roles).toEqual([Role.Engineer]);
+      expect(claimed).toMatchObject({ roles: [Role.Engineer] });
       const lead = await viaHeaders({ 'x-dev-engineer': 'aut-lead' });
-      expect(lead?.roles).toEqual([Role.Engineer, Role.Manager]);
+      expect(lead).toMatchObject({ roles: [Role.Engineer, Role.Manager] });
     });
 
     it('takes platform_admin from X-Dev-Roles and refuses a missing engineer header', async () => {
@@ -196,7 +258,7 @@ describe.runIf(ownerUrl && appUrl)('auth', () => {
         'x-dev-engineer': 'aut-eng',
         'x-dev-roles': 'platform_admin',
       });
-      expect(admin?.roles).toEqual([Role.Engineer, Role.PlatformAdmin]);
+      expect(admin).toMatchObject({ roles: [Role.Engineer, Role.PlatformAdmin] });
       expect(await viaHeaders({ 'x-dev-roles': 'platform_admin' })).toBeNull();
     });
   });

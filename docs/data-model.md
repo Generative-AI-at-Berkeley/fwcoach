@@ -44,7 +44,7 @@ roster CSV (`csv.ts`) and in-memory records, which tests and the demo use
 with `generateOrg`. The HR integration will be another source.
 
 ```sh
-DIRECTORY_DATABASE_URL=... pnpm --filter @fwcoach/api job directory-sync roster.csv
+DIRECTORY_DATABASE_URL=... pnpm --filter @fwcoach/api job directory-sync roster.csv 2026-12-01
 ```
 
 - The CSV needs `employee_id`, `work_email`, `display_name`, `manager_id`,
@@ -61,8 +61,21 @@ DIRECTORY_DATABASE_URL=... pnpm --filter @fwcoach/api job directory-sync roster.
   history) fails the whole load with nothing written.
 - The job connects with `DIRECTORY_DATABASE_URL`, a role that may write the
   org tables. `fwcoach_app` may not, so the API cannot change who sees whom.
-- Someone missing from a later roster is left as they are. Marking leavers
-  (`departed_at`) is not decided yet.
+- The date after the file is the roster's effective date: the day it was
+  exported. A roster lists everyone employed that day, so anyone in
+  `engineer` who is not in it has left. The load sets their `departed_at` to
+  that day and closes their open edge on it, in the same transaction.
+  Someone already marked keeps their first date, so reloading the same
+  roster changes nothing.
+- A departed person who is in a later roster is re-activated: `departed_at`
+  goes back to null and a new edge to their latest manager opens on that
+  roster's date. The edge closed when they left stays as it was.
+- A roster dated on or before the start of a missing person's current edge,
+  or before the end of one of their edges, would rewrite history and fails
+  the whole load.
+- OIDC sign-in refuses a departed engineer (see [api.md](api.md#auth)).
+- `syncDirectory` takes the roster date as an argument. Tests and in-memory
+  sources that load part of an org pass null, which marks nobody.
 
 ## Ingestion
 

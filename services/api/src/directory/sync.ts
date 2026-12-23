@@ -8,6 +8,10 @@ export interface SyncResult {
   orgUnits: number;
   edgesOpened: number;
   edgesClosed: number;
+  /** People this load marked as departed. */
+  departed: number;
+  /** Departed people this load found again and re-activated. */
+  rejoined: number;
 }
 
 /**
@@ -19,10 +23,21 @@ export interface SyncResult {
  * change what an existing edge already says about the past fails the whole
  * load, because access to old rows depends on those edges.
  *
+ * `rosterDate` is the day a complete roster describes: it lists everyone
+ * employed then, so anyone in the directory it leaves out has left.
+ * They get `departed_at` set to that day and their open edge closed on it.
+ * Someone departed who is listed again is re-activated with a new edge.
+ * Pass null for a load that lists only some people (tests, the demo's
+ * extra records): it says nothing about anyone else, so nobody is marked.
+ *
  * `pool` must connect as a role that may write these tables. The API's
  * service user may not (see the identity migration).
  */
-export async function syncDirectory(pool: pg.Pool, source: DirectorySource): Promise<SyncResult> {
+export async function syncDirectory(
+  pool: pg.Pool,
+  source: DirectorySource,
+  rosterDate: Date | null,
+): Promise<SyncResult> {
   const records: DirectoryRecord[] = [];
   for await (const record of source.records()) records.push(record);
   // Oldest first, so each person's edges are opened and closed in order.
@@ -33,11 +48,24 @@ export async function syncDirectory(pool: pg.Pool, source: DirectorySource): Pro
     await client.query('begin');
     // Two loads at once could both close the same edge. One waits for the other.
     await client.query('lock table app.manager_edge in share row exclusive mode');
+    const asOf = rosterDate === null ? null : utcDay(rosterDate);
+    const returning = await departedAmong(client, records);
     const orgUnits = await upsertOrgUnits(client, records);
     const people = await upsertEngineers(client, records);
     await requireKnownManagers(client, records);
-    const result: SyncResult = { people, orgUnits, edgesOpened: 0, edgesClosed: 0 };
+    const result: SyncResult = {
+      people,
+      orgUnits,
+      edgesOpened: 0,
+      edgesClosed: 0,
+      departed: 0,
+      rejoined: returning.size,
+    };
     for (const record of records) await applyEdge(client, record, result);
+    for (const [employeeId, departedOn] of returning) {
+      await reopenReturning(client, records, employeeId, departedOn, asOf, result);
+    }
+    if (asOf !== null) await markDeparted(client, records, asOf, result);
     await client.query('commit');
     return result;
   } catch (error) {
@@ -71,7 +99,8 @@ async function upsertEngineers(client: pg.PoolClient, records: DirectoryRecord[]
        set sso_subject = excluded.sso_subject,
            work_email = excluded.work_email,
            display_name = excluded.display_name,
-           department_id = excluded.department_id`,
+           department_id = excluded.department_id,
+           departed_at = null`,
     [
       people.map((p) => p.employeeId),
       people.map((p) => p.ssoSubject),
@@ -112,7 +141,7 @@ async function applyEdge(
   record: DirectoryRecord,
   result: SyncResult,
 ): Promise<void> {
-  const day = record.effectiveFrom.toISOString().slice(0, 10);
+  const day = utcDay(record.effectiveFrom);
   const { rows } = await client.query<{ manager_id: string; valid_from: string; open: boolean }>(
     `select manager_id, valid_from::text, valid_to is null as open
        from app.manager_edge
@@ -161,4 +190,85 @@ async function openEdge(
     [record.employeeId, record.managerId, day],
   );
   result.edgesOpened += 1;
+}
+
+function utcDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** People in this load the directory marks as departed, with the day they left. */
+async function departedAmong(
+  client: pg.PoolClient,
+  records: DirectoryRecord[],
+): Promise<Map<string, string>> {
+  const { rows } = await client.query<{ id: string; day: string }>(
+    `select employee_id as id, (departed_at at time zone 'UTC')::date::text as day
+       from app.engineer
+      where departed_at is not null and employee_id = any($1::text[])`,
+    [[...new Set(records.map((r) => r.employeeId))]],
+  );
+  return new Map(rows.map((row) => [row.id, row.day]));
+}
+
+/**
+ * A departed person listed again. Their old lines match the edge closed when
+ * they left, so applyEdge opens nothing for them. Open one from the roster
+ * date (or, for a partial load, their latest record's date) to their latest
+ * manager, unless a newer record already did.
+ */
+async function reopenReturning(
+  client: pg.PoolClient,
+  records: DirectoryRecord[],
+  employeeId: string,
+  departedOn: string,
+  asOf: string | null,
+  result: SyncResult,
+): Promise<void> {
+  const latest = records.filter((r) => r.employeeId === employeeId).at(-1);
+  if (latest === undefined) throw new Error(`No record for returning person ${employeeId}.`);
+  const from = asOf ?? utcDay(latest.effectiveFrom);
+  // Back on or before the day they left would rewrite the closed edge.
+  if (from <= departedOn) throw contradiction(from);
+  const { rows } = await client.query(
+    'select from app.manager_edge where engineer_id = $1 and valid_to is null',
+    [employeeId],
+  );
+  if (rows.length > 0 || latest.managerId === null) return;
+  await openEdge(client, latest, from, result);
+}
+
+/**
+ * Everyone not in a complete roster has left on its date. People already
+ * marked keep their first date, which makes a reload change nothing.
+ */
+async function markDeparted(
+  client: pg.PoolClient,
+  records: DirectoryRecord[],
+  asOf: string,
+  result: SyncResult,
+): Promise<void> {
+  const listed = [...new Set(records.map((r) => r.employeeId))];
+  // Closing on asOf is only possible for an open edge that started before it.
+  // Anything starting or ending after it would rewrite loaded history.
+  const { rows: blocked } = await client.query(
+    `select from app.engineer e
+       join app.manager_edge m on m.engineer_id = e.employee_id
+      where e.departed_at is null and e.employee_id <> all($1::text[])
+        and (m.valid_from >= $2::date or m.valid_to > $2::date)`,
+    [listed, asOf],
+  );
+  if (blocked.length > 0) throw contradiction(asOf);
+
+  const { rows: departed } = await client.query<{ id: string }>(
+    `update app.engineer set departed_at = $2::date::timestamp at time zone 'UTC'
+      where departed_at is null and employee_id <> all($1::text[])
+      returning employee_id as id`,
+    [listed, asOf],
+  );
+  result.departed = departed.length;
+  const closed = await client.query(
+    'update app.manager_edge set valid_to = $2 where engineer_id = any($1::text[]) and valid_to is null',
+    [departed.map((row) => row.id), asOf],
+  );
+  result.edgesClosed += closed.rowCount ?? 0;
 }
