@@ -64,9 +64,10 @@ export interface DaemonState {
    */
   batchesPerFlush: number | null;
   /**
-   * Observations that failed normalization or the content policy since the
-   * previous heartbeat. Records ingest refuses are not counted here: ingest
-   * records them itself, and the collector logs them.
+   * Observations that failed normalization or the content policy, and events
+   * in batches ingest refused with a 400 or 422, since the previous heartbeat.
+   * Ingest stores nothing for those batches, so this is their only count.
+   * Records refused in a partialSuccess are not counted: ingest records them.
    */
   dropped: number;
   /**
@@ -345,7 +346,7 @@ const BATCHES_PER_FLUSH = 10;
  * Uploads from the buffer until nothing sendable is left, the flush has sent
  * its share of batches, the server pushes back, or the signal aborts. Each
  * outcome decides the batch's fate, so no batch can block the buffer: accepted
- * and partial are acked, a 400 is acked and logged by count, too_large is
+ * and partial are acked, a 400 or 422 is acked and counted as dropped, too_large is
  * split, and the rest (every other 4xx, 5xx, network and credential failure)
  * keep the batch and set when to try again, no sooner than any Retry-After.
  * While that time has not come, this returns without uploading.
@@ -444,8 +445,10 @@ async function deliver(
     case 'rejected_request':
       // A refused request is a collector bug, and resending it as-is gets the
       // same answer. The reason is left out: on a 400 it is the server's
-      // detail, which may echo record values.
+      // detail, which may echo record values. Ingest stores nothing for it,
+      // so the heartbeat's `dropped` is the only count (#197).
       await deps.buffer.ack(ids);
+      state.dropped += batch.length;
       deps.logger.error({ count: batch.length }, 'ingest refused a batch, dropped');
       return true;
   }
