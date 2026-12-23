@@ -2,7 +2,7 @@ import { FormatDrift } from '../drift.js';
 import { RecordType } from './record-type.js';
 
 /**
- * What Claude Code 2.1.295 to 2.1.339 write (docs/formats/claude-code.md).
+ * What Claude Code 2.1.295 to 2.1.353 write (docs/formats/claude-code.md).
  * Anything else is counted, so a Claude Code update that changes the format
  * shows up as a number instead of quietly breaking parsing. Add a name here
  * once the format doc says what it is.
@@ -40,6 +40,8 @@ const RECORD_TYPES = new Set<string>([
   'fork-context-ref',
   'frame-link',
   'isolation-latch',
+  // Seen on 2.1.353. Not read: tool calls come from `tool_use` blocks.
+  'call-started',
 ]);
 
 const COMMON = [
@@ -81,7 +83,7 @@ const FIELDS: Record<string, ReadonlySet<string>> = {
     // Tool results
     ...['executedInput', 'interruptedBySendNow', 'mcpCallNotReadOnly', 'mcpMeta'],
     ...['sandboxViolations', 'toolCallEnded', 'toolDenialBeforeRun', 'toolDenialKind'],
-    ...['toolEndsTurn', 'toolResultRemedy'],
+    ...['toolEndsTurn', 'toolResultRemedy', 'toolResultWriteKind'],
   ]),
   [RecordType.Assistant]: new Set([
     ...COMMON,

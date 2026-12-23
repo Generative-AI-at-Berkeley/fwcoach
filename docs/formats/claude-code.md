@@ -5,6 +5,7 @@
 - Built and checked end to end on 2026-12-04: a fresh `claude -p` session with a subagent, a skill and tool calls went through `fwcoach run --dry-run` and into ingest-mock. All 304 events from the install passed the schemas, and a replay was stored as 304 duplicates.
 - Re-checked after review on 2026-12-05, in process only (ingest-mock was not running): the adapter read 8 local transcripts into 598 events, all valid against the schemas. A second pass from the saved cursor produced none. The two repeated exit records each became one `sessionEnd`. Drift flagged only `user.queueSkipAttachments`.
 - Field scan on 2026-12-18: every transcript on one install, 2.1.295 to 2.1.339, keys and value types only. It found the 10 record types and 109 fields under [Fields not read](#fields-not-read), now known to `drift.ts`.
+- Drift on 2.1.353, 2026-12-22: the `call-started` record type and the `toolResultWriteKind` field on `user`. Both are now known to `drift.ts`. Neither is read.
 - Not yet observed: a nested subagent (`spawnDepth` above 1), an orphan subagent in the wild, an IDE entrypoint. See [Unknown](#unknown).
 
 Structure and field names only. Nothing here was copied from a real session.
@@ -53,6 +54,7 @@ does with each:
 | `data-flow-incomplete`                                                          | No    | `codes` (number array), `v`, optional `agentId`.                                                                                                                                                                        |
 | `isolation-latch`                                                               | No    | `side` (string).                                                                                                                                                                                                        |
 | `frame-link`, `artifact-comment-monitor`, `artifact-autoreact-ledger`           | No    | Artifact bookkeeping: counts, titles, URLs, paths and account IDs.                                                                                                                                                      |
+| `call-started`                                                                  | No    | A tool call starting, seen on 2.1.353: `sessionId`, `timestamp`, `toolUseId`, `name`, `input` (the tool input), `promptUuid`, `lastRowUuid`. No `version`. Tool calls already come from `tool_use` blocks, so not read. |
 
 Not every type appears in every file: `cost-state` is missing from a session
 still running, and `system` appeared in one of four files. Anything not in
@@ -110,7 +112,7 @@ Never read: `message.content[].text`, `.thinking`, `.signature`, `.input`
 
 ## Fields not read
 
-Fields first seen between 2.1.295 and 2.1.339, on the record types the
+Fields first seen between 2.1.295 and 2.1.353, on the record types the
 adapter reads. Only key names and value types were collected. `drift.ts`
 knows all of them, so none is counted as drift. The meaning column says
 only what the key and type make evident. Some are now read, and
@@ -180,6 +182,7 @@ exactly which. The rest are free text, paths, commands, IDs, a USD cost
 | `executedInput`        | object | `{sources: string[]}`. The strings may be tool input. Never read.                                                                |
 | `mcpCallNotReadOnly`   | string | Why an MCP call was treated as not read only. Only `no_hint` seen.                                                               |
 | `mcpMeta`              | object | The MCP server's `_meta` or `structuredContent`. Tool output. Never read.                                                        |
+| `toolResultWriteKind`  | string | Seen on 2.1.353 on a Write result. Only `create` seen. The contract has no field for it, so not read.                            |
 
 **On `assistant`**
 
@@ -465,7 +468,7 @@ counted (`adapter.drift()`) and skipped. Parsing carries on with the rest of
 the file. The first sighting of each name logs one warning, and the count of
 malformed lines is logged once per file per pass. How names are bucketed and
 capped, and that counts are cumulative, is under [Record types](#record-types).
-Fields added up to 2.1.339 are listed under [Fields not read](#fields-not-read).
+Fields added up to 2.1.353 are listed under [Fields not read](#fields-not-read).
 A field there whose meaning is not settled is known to drift anyway, so the
 counter stays quiet on a known format. It is still not read.
 
