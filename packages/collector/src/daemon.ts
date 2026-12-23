@@ -166,6 +166,7 @@ export async function collectOnce(
       const { observations, cursor } = await adapter.collect({
         since: deps.cursors.get(cursorKey),
         signal,
+        maxObservations: await readBudget(deps),
       });
       let sendable = 0;
       for (let start = 0; start < observations.length; start += APPEND_CHUNK) {
@@ -186,6 +187,27 @@ export async function collectOnce(
     }
   }
   return stats;
+}
+
+/**
+ * About what one event takes in the buffer. Measured Claude Code events are
+ * 600 to 900 bytes, so this errs towards reading less per pass.
+ */
+const EVENT_BYTES = 1024;
+
+/**
+ * How many observations fit in the buffer's free space. What does not fit
+ * stays in the harness's files, which keep it, and is read once uploads have
+ * made room. Reading it now would evict events nobody has sent yet (#176).
+ *
+ * At least one append chunk, so a buffer full of events it holds but does not
+ * send (a source.ide not in uploadIdes) cannot stop collection for good.
+ * Past that, the oldest are evicted and counted as before.
+ */
+async function readBudget(deps: DaemonDeps): Promise<number> {
+  const { bytes } = await deps.buffer.stats();
+  const free = Math.floor((deps.config.bufferMaxBytes - bytes) / EVENT_BYTES);
+  return Math.max(APPEND_CHUNK, free);
 }
 
 function toSendable(

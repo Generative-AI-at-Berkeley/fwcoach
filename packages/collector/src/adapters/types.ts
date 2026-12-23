@@ -76,6 +76,14 @@ export interface CollectContext {
   /** Cursor returned by the previous pass, or undefined on first run. */
   since: Cursor | undefined;
   signal: AbortSignal;
+  /**
+   * Stop after about this many observations and return a cursor that resumes
+   * from there. The daemon sets it from the buffer's free space, so a history
+   * bigger than the buffer, as on a first run, is read over several passes
+   * instead of read at once and evicted (#176). An adapter may go past it by
+   * one read step. Unset means no limit.
+   */
+  maxObservations?: number;
 }
 
 export interface CollectResult {

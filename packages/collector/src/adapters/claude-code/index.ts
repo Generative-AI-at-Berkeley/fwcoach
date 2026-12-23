@@ -90,14 +90,16 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   async collect(ctx: CollectContext): Promise<CollectResult> {
     const observations: Observation[] = [];
     const cursor: Cursor = {};
+    const limit = ctx.maxObservations ?? Infinity;
     for (const file of await this.transcripts()) {
       const previous = ctx.since?.[file.key];
-      if (ctx.signal.aborted) {
+      // Stopped, or read enough for this pass: the rest keep their place for the next one.
+      if (ctx.signal.aborted || observations.length >= limit) {
         if (previous !== undefined) cursor[file.key] = previous;
         continue;
       }
       try {
-        const state = await this.read(file, decode(previous), observations);
+        const state = await this.read(file, decode(previous), observations, limit);
         cursor[file.key] = JSON.stringify(state);
       } catch (error) {
         // Unreadable right now (deleted, permissions). Keep the old position and
@@ -117,7 +119,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
    * reach `out` only if the whole read succeeds, so a failure part way keeps
    * the old cursor without having sent half the file.
    */
-  private async read(file: Transcript, saved: FileState | undefined, out: Observation[]) {
+  private async read(
+    file: Transcript,
+    saved: FileState | undefined,
+    out: Observation[],
+    limit: number,
+  ) {
     const { size } = await stat(file.path);
     const state = await resumeFrom(file.path, saved, size);
     if (state.o === size) return state;
@@ -149,6 +156,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       // A loop, not push(...parsed): a long transcript would overflow the argument limit.
       for (const observation of parsed.observations) found.push(observation);
       state.o = chunk.end;
+      // The state is complete at every chunk end, so the next pass resumes here.
+      if (out.length + found.length >= limit) break;
     }
     state.f = await fingerprint(file.path, state.o);
     if (malformed > 0) {
