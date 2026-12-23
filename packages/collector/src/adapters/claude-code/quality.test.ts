@@ -146,7 +146,16 @@ describe('format drift', () => {
     });
   });
 
-  it('knows the fields and record types of 2.1.295 to 2.1.339, and still flags an unknown one', async () => {
+  it('does not warn on the call-started record or toolResultWriteKind of 2.1.353', () => {
+    const warn = vi.fn();
+    const drift = new DriftCounter(warn);
+    drift.check('call-started', ['type', 'sessionId', 'toolUseId', 'name', 'input']);
+    drift.check('user', ['type', 'uuid', 'message', 'toolUseResult', 'toolResultWriteKind']);
+    expect(drift.snapshot().names).toEqual({});
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('knows the fields and record types of 2.1.295 to 2.1.353, and still flags an unknown one', async () => {
     const known = new ClaudeCodeAdapter({ root: join(FIXTURES, 'newer-fields', 'claude') });
     await known.collect({ since: undefined, signal });
     expect(known.drift().names).toEqual({});
