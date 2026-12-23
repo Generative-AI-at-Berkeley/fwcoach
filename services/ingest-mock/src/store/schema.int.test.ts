@@ -1,23 +1,26 @@
 import pg from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
-// CI's db job runs these against a freshly migrated database, as the service
-// user. They use months far in the future so they never collide with real
-// partitions, and they clean up their rows. The service user cannot drop the
-// partitions it creates, which is fine: creating them again is a no-op.
-const url = process.env['APP_DATABASE_URL'];
+// CI's db job runs these against a freshly migrated database, as the ingest
+// service user. They use months far in the future so they never collide with
+// real partitions, and they clean up their rows. The service user cannot drop
+// the partitions it creates, which is fine: creating them again is a no-op.
+// It cannot read or delete events either, so the owner checks and cleans up.
+const url = process.env['INGEST_DATABASE_URL'];
+const ownerUrl = process.env['DATABASE_URL'];
 
 const MSG = {
   a: '00000000-0000-4000-8000-0000000000a1',
   b: '00000000-0000-4000-8000-0000000000b2',
 };
 
-describe.runIf(url)('ingest schema', () => {
+describe.runIf(url && ownerUrl)('ingest schema', () => {
   const pool = new pg.Pool({ connectionString: url });
-  afterAll(() => pool.end());
+  const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 });
+  afterAll(() => Promise.all([pool.end(), owner.end()]));
 
   beforeEach(async () => {
-    await pool.query('delete from app.event where msg_id = any($1::uuid[])', [Object.values(MSG)]);
+    await owner.query('delete from app.event where msg_id = any($1::uuid[])', [Object.values(MSG)]);
     await pool.query('delete from app.ingest_msg where msg_id = any($1::uuid[])', [
       Object.values(MSG),
     ]);
@@ -32,7 +35,7 @@ describe.runIf(url)('ingest schema', () => {
   }
 
   async function partitionOf(msgId: string): Promise<string | undefined> {
-    const { rows } = await pool.query<{ part: string }>(
+    const { rows } = await owner.query<{ part: string }>(
       'select tableoid::regclass::text as part from app.event where msg_id = $1',
       [msgId],
     );

@@ -99,7 +99,8 @@ transaction, so their lock is never held while a batch is written. A
 connection, shutdown, deadlock or serialization error becomes a 503, since
 nothing was committed and a retry is safe. A property test replays random
 batches from concurrent submitters and checks every distinct `msg_id` is
-stored exactly once.
+stored exactly once. It connects as `fwcoach_ingest_svc`
+(`INGEST_DATABASE_URL`), the only login that may insert into `event`.
 
 - The app rejects any record whose `occurred_at` is more than 13 months back
   or more than a day ahead, before the store sees it. Each distinct month can
@@ -274,10 +275,18 @@ separate role.
 an `engineer_id` column and no `individual_read` policy, unless it is listed
 there with a reason.
 
-`app.event` and `app.device` are not under `app.protect()` yet. The ingest
-writer and the rollup job read and write them as `fwcoach_app` with no caller
-set, so they need their own policies first. Until then only the route check
-guards reads of those two tables.
+`app.event` and `app.device` are under `app.protect()`
+(`20261222100000_event_device_rls.sql`), with one policy per role:
+
+| Role                                    | `app.event`                                                                                                                                   | `app.device`                                                                                                      |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `fwcoach_app` (the API)                 | Reads rows `app.can_view` allows on the event's UTC day. Platform admins also read events with no engineer, for fleet health. Writes nothing. | Reads rows `app.can_view` allows today. Writes nothing.                                                           |
+| `fwcoach_ingest` (`fwcoach_ingest_svc`) | Inserts. Never reads: de-duplication is the claim in `ingest_msg`, which holds no engineer.                                                   | Reads, inserts, and updates `registration_sha256` and `last_seen_at` only. It cannot map a device to an engineer. |
+| `fwcoach_rollup`                        | Reads every row.                                                                                                                              | Nothing.                                                                                                          |
+
+Row-level policies on a partitioned table apply only through the parent, so
+`fwcoach_app` has no privileges on the `event_YYYY_MM` partitions.
+`app.ensure_event_partitions` revokes them on every partition it creates.
 
 A differential test
 (`services/api/src/access/reference-model.int.test.ts`) builds 500 random

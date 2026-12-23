@@ -16,7 +16,9 @@ import { afterAll, describe, expect, it } from 'vitest';
  * devices there, which is whenever it stores events there.
  */
 const ingestUrl = process.env['INGEST_URL'] ?? 'http://localhost:4318';
-const dbUrl = process.env['APP_DATABASE_URL'];
+// The owner: the ingest login cannot read events back, and the API's sees
+// only a caller's own rows (row-level security).
+const dbUrl = process.env['DATABASE_URL'];
 
 const call = (path: string, token: string) =>
   fetch(`${ingestUrl}${path}`, {

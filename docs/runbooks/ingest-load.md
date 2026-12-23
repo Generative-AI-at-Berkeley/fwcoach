@@ -29,14 +29,14 @@ POSTGRES_PORT=55432 API_PORT=18080 INGEST_PORT=14318 docker compose up -d --buil
 INGEST_PORT=14318 pnpm test:load
 ```
 
-| Variable                | Default                                                      | What                                             |
-| ----------------------- | ------------------------------------------------------------ | ------------------------------------------------ |
-| `INGEST_URL`            | `http://localhost:4318`                                      | Ingest base URL, same variable as the e2e suite  |
-| `INGEST_PORT`           | 4318                                                         | Used to build the URL when `INGEST_URL` is unset |
-| `LOAD_DURATION_SECONDS` | `durationSeconds` (60)                                       | Shorter runs while iterating                     |
-| `LOAD_COUNT_CHECK`      | `postgres` if `APP_DATABASE_URL` is set, else `compose-logs` | `none` skips the stored-once check               |
-| `LOAD_OUT_DIR`          | `load-results`                                               | Where `summary.json` goes                        |
-| `LOAD_SEED`             | 1                                                            | Same seed, same mix of sizes and replays         |
+| Variable                | Default                                                  | What                                             |
+| ----------------------- | -------------------------------------------------------- | ------------------------------------------------ |
+| `INGEST_URL`            | `http://localhost:4318`                                  | Ingest base URL, same variable as the e2e suite  |
+| `INGEST_PORT`           | 4318                                                     | Used to build the URL when `INGEST_URL` is unset |
+| `LOAD_DURATION_SECONDS` | `durationSeconds` (60)                                   | Shorter runs while iterating                     |
+| `LOAD_COUNT_CHECK`      | `postgres` if `DATABASE_URL` is set, else `compose-logs` | `none` skips the stored-once check               |
+| `LOAD_OUT_DIR`          | `load-results`                                           | Where `summary.json` goes                        |
+| `LOAD_SEED`             | 1                                                        | Same seed, same mix of sizes and replays         |
 
 CI runs it in `.github/workflows/load.yml`, weekly and on demand from the
 Actions tab. It is not a required check. The results are the `load-results`
@@ -85,7 +85,9 @@ numbers in `load.config.json` and the table above in the same PR.
 The stored-once check counts the run's devices' rows in Postgres: stored is
 `count(*)` on `app.event`, so a replay stored twice fails it, and duplicates
 and rejections come from `app.ingest_batch`. Every device is new per run, so
-no earlier run's rows are counted. Without `APP_DATABASE_URL` it sums the
+no earlier run's rows are counted. It reads as the owner (`DATABASE_URL`),
+because row-level security hides events from the service logins. Without
+`DATABASE_URL` it sums the
 `batch stored` lines ingest-mock logs, read with `docker compose logs`.
 Against a target you can see neither of, set `LOAD_COUNT_CHECK=none`.
 

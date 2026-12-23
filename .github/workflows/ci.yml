@@ -19,6 +19,8 @@ env:
   # Owner, for dbmate. Services and integration tests use APP_DATABASE_URL.
   DATABASE_URL: postgres://fwcoach:fwcoach@localhost:5432/fwcoach?sslmode=disable
   APP_DATABASE_URL: postgres://fwcoach_api:fwcoach_api@localhost:5432/fwcoach?sslmode=disable
+  # The ingest service's own login, the only one that may write app.event and app.device.
+  INGEST_DATABASE_URL: postgres://fwcoach_ingest_svc:fwcoach_ingest_svc@localhost:5432/fwcoach?sslmode=disable
   DBMATE_MIGRATIONS_DIR: ./db/migrations
   DBMATE_NO_DUMP_SCHEMA: 'true'
 
@@ -98,7 +100,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: create the service user, as db/init does in compose
+      - name: create the service users, as db/init does in compose
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/init/01-service-user.sql
       - name: apply every migration
         run: pnpm exec dbmate --wait up

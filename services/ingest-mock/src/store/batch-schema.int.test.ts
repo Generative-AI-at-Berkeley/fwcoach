@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 // Runs as the service user against a migrated database (CI's db job).
 // ingest_rejection and retention_run are append-only, so these tests only
 // add rows, with a device ID no other test uses.
-const url = process.env['APP_DATABASE_URL'];
+const url = process.env['INGEST_DATABASE_URL'];
 
 const DEVICE = 'dev_batch_schema_test';
 const sha256 = (value: string) => createHash('sha256').update(value).digest();

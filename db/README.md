@@ -26,6 +26,9 @@ pnpm db:down            # roll back the latest one
   security. Migrations run as the owner (`DATABASE_URL`); services and
   integration tests use the `fwcoach_api` user (`APP_DATABASE_URL`), a member
   of `fwcoach_app`, which the baseline grants table access by default.
+  ingest-mock uses `fwcoach_ingest_svc` (`INGEST_DATABASE_URL`), a member of
+  `fwcoach_app` and `fwcoach_ingest`, the only role that may write
+  `app.event` and `app.device`.
 - **Enable RLS on every per-engineer table**, with `force row level security`
   as well, so the policy holds even if someone later connects as the owner.
 - **Expensive changes are flagged in the PR.** A new index on a large table,

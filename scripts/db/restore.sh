@@ -24,7 +24,7 @@ if [ "$(q "select count(*) from pg_namespace where nspname = 'app'")" != 0 ]; th
 fi
 
 # Roles are cluster-wide, so the dump refers to them without creating them.
-for role in fwcoach_app fwcoach_rollup fwcoach_department_share; do
+for role in fwcoach_app fwcoach_rollup fwcoach_ingest fwcoach_department_share; do
   if [ "$(q "select count(*) from pg_roles where rolname = '$role'")" = 0 ]; then
     echo "Role $role does not exist on the target server. Create it first (docs/runbooks/backup-restore.md)." >&2
     exit 1
