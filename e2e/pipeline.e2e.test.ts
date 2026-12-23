@@ -12,10 +12,13 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 import {
   ClaudeCodeAdapter,
+  CursorAdapter,
+  CursorAgentAdapter,
   InventoryAdapter,
   KiroAdapter,
   defaultScanners,
@@ -552,7 +555,91 @@ describe('end to end', () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({});
     });
-    it.todo('AG-3: Cursor IDE and Cursor Agent sessions land as two separate harnesses');
+    it('AG-3: Cursor IDE and Cursor Agent sessions land as two separate harnesses', async () => {
+      // Synthetic IDs. The IDE session also has a transcript, as Cursor 3.6
+      // writes one for its own agent chats: it must land once, as cursor.
+      const ideSession = '00000000-0000-4000-8000-0000000000e1';
+      const cliSession = '00000000-0000-4000-8000-0000000000e2';
+      const home = mkdtempSync(join(tmpdir(), 'fwcoach-e2e-ag3-'));
+      try {
+        const userDir = join(home, 'Cursor', 'User');
+        mkdirSync(join(userDir, 'globalStorage'), { recursive: true });
+        const db = new DatabaseSync(join(userDir, 'globalStorage', 'state.vscdb'));
+        db.exec('CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+        const put = db.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)');
+        put.run(
+          `composerData:${ideSession}`,
+          JSON.stringify({
+            _v: 16,
+            createdAt: Date.UTC(2026, 9, 7, 11, 40, 0),
+            fullConversationHeadersOnly: [{ bubbleId: 'b1', type: 2 }],
+            modelConfig: { modelName: 'default' },
+            workspaceIdentifier: { uri: { fsPath: '/home/dev/example-repo' } },
+          }),
+        );
+        put.run(
+          `bubbleId:${ideSession}:b1`,
+          JSON.stringify({
+            _v: 3,
+            type: 2,
+            createdAt: '2026-10-07T11:41:00.000Z',
+            tokenCount: { inputTokens: 0, outputTokens: 0 },
+            toolFormerData: { name: 'read_file_v2', status: 'completed', toolCallId: 't1' },
+          }),
+        );
+        db.close();
+
+        const transcripts = join(home, '.cursor', 'projects', 'home-dev-example-repo');
+        const line = JSON.stringify({
+          role: 'assistant',
+          message: { content: [{ type: 'tool_use', name: 'Shell', input: {} }] },
+        });
+        for (const path of [
+          join(transcripts, 'agent-transcripts', ideSession, `${ideSession}.jsonl`),
+          join(transcripts, 'agent-transcripts', `${cliSession}.jsonl`),
+        ]) {
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, `${line}\n`);
+        }
+
+        const signal = new AbortController().signal;
+        const base = { harnessVersion: null, agentVersion: '0.1.0', deviceId: 'dev_E2E_AG3' };
+        const ide = await new CursorAdapter({ userDir }).collect({ since: undefined, signal });
+        const cli = await new CursorAgentAdapter({
+          root: join(home, '.cursor'),
+          ideUserDir: userDir,
+        }).collect({ since: undefined, signal });
+        const ideEvents = ide.observations.map((o) =>
+          normalize(o, { ...base, harness: Harness.Cursor }),
+        );
+        const cliEvents = cli.observations.map((o) =>
+          normalize(o, { ...base, harness: Harness.CursorAgent }),
+        );
+
+        expect(new Set(ideEvents.map((e) => e.session.session_id))).toEqual(new Set([ideSession]));
+        expect(new Set(cliEvents.map((e) => e.session.session_id))).toEqual(new Set([cliSession]));
+        for (const event of ideEvents) {
+          expect(event.source.ide).toBe('cursor');
+          expect(event.ext.fwcoach?.harness).toBeUndefined();
+          expect(event.repo.name).toBe('example-repo');
+        }
+        for (const event of cliEvents) {
+          expect(event.source.ide).toBe('cursor');
+          expect(event.ext.fwcoach?.harness).toBe(Harness.CursorAgent);
+        }
+        // Chronological within each harness: the session starts first.
+        expect(ideEvents.map((e) => e.event_type)).toEqual([
+          EventType.SessionStart,
+          EventType.PostToolUse,
+        ]);
+
+        const res = await upload([...ideEvents, ...cliEvents]);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({});
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
     it('AG-4: Kiro credits land as credits, with their source and spend time', async () => {
       const root = join(
         import.meta.dirname,

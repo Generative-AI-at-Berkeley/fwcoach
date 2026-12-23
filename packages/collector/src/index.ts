@@ -9,6 +9,8 @@ export type {
   Observation,
 } from './adapters/types.js';
 export { ClaudeCodeAdapter, type ClaudeCodeOptions } from './adapters/claude-code/index.js';
+export { CursorAdapter, type CursorOptions } from './adapters/cursor/index.js';
+export { CursorAgentAdapter, type CursorAgentOptions } from './adapters/cursor-agent/index.js';
 export { KiroAdapter, type KiroOptions } from './adapters/kiro/index.js';
 export { defaultAdapters } from './adapters/registry.js';
 export type { EventBuffer, BufferStats } from './buffer/types.js';
