@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, extname, isAbsolute, join, relative } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
 
 import { Harness } from '@fwcoach/contracts';
 
@@ -27,8 +27,9 @@ import { SkillScope, type InstalledSkill, type SkillScanner } from './inventory.
  * Names must match the pattern AG-2 uses for invocations, or the folder name
  * is used instead, so a path or free text in front matter never goes out.
  * Symlinks are followed only when the target stays inside the folder being
- * scanned. `localPath` and `description` stay on this machine: use `toPublic`
- * before anything leaves it.
+ * scanned. A folder or file that is there but unreadable (EACCES) fails the
+ * scan, so a snapshot never reports its skills as removed. `localPath` and
+ * `description` stay on this machine: use `toPublic` before anything leaves it.
  */
 
 export interface ScannerOptions {
@@ -73,42 +74,84 @@ class Walk {
     this.logger?.warn({ harness: this.harness, reason }, 'skill scan skipped an entry');
   }
 
+  /**
+   * Warns, then fails the scan. A folder or file that is there but cannot be
+   * read says nothing about what is installed, so the inventory must not
+   * report its skills as removed.
+   */
+  fail(reason: string): never {
+    this.warn(reason);
+    throw new Error(`Skill scan incomplete: ${reason}.`);
+  }
+
   /** Entries of `dir` with symlinks resolved, kept only if they stay inside `root`. */
   async entries(dir: string, root: string): Promise<Entry[]> {
     let names: string[];
     try {
       names = await readdir(dir);
     } catch (error) {
-      if (errorCode(error) !== 'ENOENT') this.warn(`unreadable folder (${errorCode(error)})`);
-      return [];
+      const code = errorCode(error);
+      if (code === 'ENOENT') return [];
+      // A file where a folder is expected holds no skills. Anything else is unreadable.
+      if (code === 'ENOTDIR') {
+        this.warn(`not a folder (${code})`);
+        return [];
+      }
+      return this.fail(`unreadable folder (${code})`);
     }
     const rootReal = await realpath(root).catch(() => null);
     if (rootReal === null) return [];
     const out: Entry[] = [];
     for (const name of names.sort()) {
-      const path = join(dir, name);
-      try {
-        const real = await realpath(path);
-        const rel = relative(rootReal, real);
-        if (rel.startsWith('..') || isAbsolute(rel)) {
-          this.warn('symlink points outside the scanned folder');
-          continue;
-        }
-        const info = await stat(real);
-        out.push({
-          name,
-          path,
-          real,
-          isDir: info.isDirectory(),
-          isFile: info.isFile(),
-          size: info.size,
-          mtime: info.mtime,
-        });
-      } catch (error) {
-        this.warn(`unreadable entry (${errorCode(error)})`);
-      }
+      const entry = await this.resolve(dir, name, rootReal, true);
+      if (entry !== null) out.push(entry);
     }
     return out;
+  }
+
+  /**
+   * One named entry of `dir`, or null if it is not there. Looked up on its
+   * own, so the rest of the folder (a whole repo, a skill's assets) is never
+   * listed or warned about.
+   */
+  async entry(dir: string, name: string, root: string): Promise<Entry | null> {
+    const rootReal = await realpath(root).catch(() => null);
+    if (rootReal === null) return null;
+    return this.resolve(dir, name, rootReal, false);
+  }
+
+  private async resolve(
+    dir: string,
+    name: string,
+    rootReal: string,
+    listed: boolean,
+  ): Promise<Entry | null> {
+    const path = join(dir, name);
+    try {
+      const real = await realpath(path);
+      if (!isInside(rootReal, real)) {
+        this.warn('symlink points outside the scanned folder');
+        return null;
+      }
+      const info = await stat(real);
+      return {
+        name,
+        path,
+        real,
+        isDir: info.isDirectory(),
+        isFile: info.isFile(),
+        size: info.size,
+        mtime: info.mtime,
+      };
+    } catch (error) {
+      const code = errorCode(error);
+      // Not there, a dangling link or a link loop: nothing installed here.
+      if (code === 'ENOENT' || code === 'ELOOP') {
+        if (listed) this.warn(`unreadable entry (${code})`);
+        return null;
+      }
+      return this.fail(`unreadable entry (${code})`);
+    }
   }
 
   /** Reads one definition file once. Null if it is not a regular file, too big, or already read. */
@@ -139,8 +182,10 @@ class Walk {
         await handle.close();
       }
     } catch (error) {
-      this.warn(`unreadable file (${errorCode(error)})`);
-      return null;
+      const code = errorCode(error);
+      // Removed since it was listed: it is no longer installed.
+      if (code === 'ENOENT') return null;
+      return this.fail(`unreadable file (${code})`);
     }
   }
 
@@ -226,8 +271,8 @@ export class ClaudeSkillScanner implements SkillScanner {
   ): Promise<void> {
     for (const folder of await walk.entries(dir, root)) {
       if (!folder.isDir || folder.name === 'synced') continue;
-      const file = (await walk.entries(folder.path, root)).find((e) => e.name === 'SKILL.md');
-      if (file === undefined) continue;
+      const file = await walk.entry(folder.path, 'SKILL.md', root);
+      if (file === null) continue;
       const read = await walk.read(file);
       if (read === null) continue;
       const name = walk.safeName(read.meta['name'], folder.name);
@@ -262,8 +307,8 @@ export class CursorRuleScanner implements SkillScanner {
       ])) {
         await pushFileSkill(walk, file, SkillScope.Workspace, found);
       }
-      const legacy = (await walk.entries(root, root)).find((e) => e.name === '.cursorrules');
-      if (legacy !== undefined) await pushFileSkill(walk, legacy, SkillScope.Workspace, found);
+      const legacy = await walk.entry(root, '.cursorrules', root);
+      if (legacy !== null) await pushFileSkill(walk, legacy, SkillScope.Workspace, found);
     }
     return found;
   }
@@ -449,6 +494,12 @@ async function enabledPlugins(walk: Walk, settingsFile: string): Promise<Set<str
   // Thrown outside the catch and without a cause, so the JSON error never travels with it.
   walk.warn(`unreadable settings (${failed})`);
   throw new Error(`Claude settings.json unreadable (${failed}).`);
+}
+
+/** True if `real` is `rootReal` or under it. A name that only starts with `..` is still inside. */
+function isInside(rootReal: string, real: string): boolean {
+  const rel = relative(rootReal, real);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 /** The error's code (ENOENT, EACCES) or class name. Never its message, which can hold a path. */
