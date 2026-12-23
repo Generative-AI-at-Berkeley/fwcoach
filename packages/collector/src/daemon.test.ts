@@ -397,20 +397,25 @@ describe('flushOnce', () => {
     expect(JSON.stringify(lines)).not.toContain('echoed-record-value');
   });
 
-  it('acks a batch the server refuses as malformed instead of resending it', async () => {
-    const server = await ingest(reply(400, { detail: 'echoed-record-value is not valid' }));
-    const { d, state } = flushDeps(server.url);
-    const lines = captureLogs(d);
-    await d.buffer.append([event(1), event(2)]);
+  // Ingest stores nothing for a 400 or 422 (docs/contracts/ingest.md), so the
+  // heartbeat's `dropped` is the only count of these events anywhere.
+  it.each([400, 422])(
+    'acks a batch refused with %i instead of resending it, and counts it as dropped',
+    async (status) => {
+      const server = await ingest(reply(status, { detail: 'echoed-record-value is not valid' }));
+      const { d, state } = flushDeps(server.url);
+      const lines = captureLogs(d);
+      await d.buffer.append([event(1), event(2)]);
 
-    await flushOnce(d, live(), state);
+      await flushOnce(d, live(), state);
 
-    expect(await buffered(d)).toBe(0);
-    expect(state.dropped).toBe(0);
-    expect(server.requests).toHaveLength(1);
-    expect(lines).toContainEqual(expect.objectContaining({ count: 2 }));
-    expect(JSON.stringify(lines)).not.toContain('echoed-record-value');
-  });
+      expect(await buffered(d)).toBe(0);
+      expect(state.dropped).toBe(2);
+      expect(server.requests).toHaveLength(1);
+      expect(lines).toContainEqual(expect.objectContaining({ count: 2 }));
+      expect(JSON.stringify(lines)).not.toContain('echoed-record-value');
+    },
+  );
 
   it('splits a batch that is too large and sends event_rejected for an event too large alone', async () => {
     const big = event(2, 'x'.repeat(5000));

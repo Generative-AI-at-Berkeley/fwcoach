@@ -52,7 +52,10 @@ export const DaemonHeartbeatData = z.object({
     /** Oldest events evicted for space since the previous heartbeat. */
     evicted: count,
   }),
-  /** Observations that failed normalization or the content policy since the previous heartbeat. */
+  /**
+   * Observations that failed normalization or the content policy, and events
+   * in batches ingest refused with a 400 or 422, since the previous heartbeat.
+   */
   dropped: count,
   upload: z.object({
     /** Null until the first accepted upload since the collector started. */

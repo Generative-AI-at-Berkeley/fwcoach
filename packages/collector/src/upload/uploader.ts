@@ -29,8 +29,8 @@ export type UploadOutcome =
    */
   | { kind: 'partial'; rejectedCount: number; errorMessage: string }
   /**
-   * 400 or 422. Ack it. The server records what it refuses, so the heartbeat's
-   * `dropped` does not count it. A collector bug, not a retry case. `reason`
+   * 400 or 422. Ack it. Ingest stores nothing for the batch, so the daemon
+   * counts its events in the heartbeat's `dropped`. A collector bug, not a retry case. `reason`
    * is the server's detail, or `HTTP <status>`. The daemon logs the count and kind
    * only, because the detail may echo record values.
    */
