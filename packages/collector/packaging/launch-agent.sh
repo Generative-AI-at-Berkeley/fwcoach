@@ -28,6 +28,13 @@ fi
 mkdir -p "$FWCOACH_STATE_DIR"
 chmod 700 "$FWCOACH_STATE_DIR"
 
+# The catalog of names the policy may send at L1 ships in the package
+# (build-pkg.sh). Jamf can still point FWCOACH_CATALOG_PATH elsewhere.
+if [ -z "${FWCOACH_CATALOG_PATH:-}" ] && [ -f "$here/catalog.json" ]; then
+  FWCOACH_CATALOG_PATH="$here/catalog.json"
+  export FWCOACH_CATALOG_PATH
+fi
+
 # exec, so launchd's SIGTERM reaches node and the daemon stops cleanly.
 # The flags keep the collector inside its memory and wakeup budget; the soak
 # (test/soak/main.ts) runs with the same ones and says what each is worth.

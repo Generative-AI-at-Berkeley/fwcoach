@@ -104,6 +104,16 @@ export const FwcoachExt = z.object({
   edit: EditStats.optional(),
   /** Installed skills for the event's harness, on `inventory_snapshot` only. */
   skills: z.array(InventorySkill).max(MAX_INVENTORY_SKILLS).optional(),
+  /**
+   * Scopes whose list in `skills` is the whole set installed on the device,
+   * on `inventory_snapshot` only. A skill missing from a listed scope is no
+   * longer installed. Missing from an unlisted scope means not scanned, so
+   * skill adoption keeps the earlier install.
+   */
+  complete_skill_scopes: z
+    .array(z.enum([SkillScope.User, SkillScope.Workspace, SkillScope.Plugin]))
+    .max(3)
+    .optional(),
   /** Set on events from a background session. Left out for an ordinary one. */
   session_kind: z.enum([SessionKind.Background]).optional(),
   /** On `tool_failed` for a denied call. */

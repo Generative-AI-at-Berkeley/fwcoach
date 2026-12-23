@@ -72,6 +72,7 @@ export function normalize(obs: Observation, ctx: NormalizeContext): TelemetryEve
     ...(obs.credits && { credits: obs.credits }),
     ...(obs.edit && { edit: obs.edit }),
     ...(obs.skills && { skills: obs.skills }),
+    ...(obs.completeSkillScopes && { complete_skill_scopes: obs.completeSkillScopes }),
     ...(obs.sessionKind && { session_kind: obs.sessionKind }),
     ...(obs.denial && { denial: obs.denial }),
     ...(obs.apiProvider !== undefined && { api_provider: obs.apiProvider }),

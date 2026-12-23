@@ -21,10 +21,14 @@ import {
   CursorAgentAdapter,
   InventoryAdapter,
   KiroAdapter,
-  applyPolicy,
+  collectOnce,
+  CollectorConfig,
   ContentLevel,
+  createLogger,
   defaultScanners,
   formatMessages,
+  loadKnownCatalog,
+  MemoryBuffer,
   normalize,
   skillsCommand,
 } from '@fwcoach/collector';
@@ -940,13 +944,14 @@ describe('end to end', () => {
 
         // Installed: the inventory snapshot carries both skills.
         const [scanner] = defaultScanners({ home });
-        const inventory = new InventoryAdapter({
-          scanner: scanner!,
-          device: { id: () => Promise.resolve('dev_E2E_AG4') },
-          // On the day the rollup below rebuilds.
-          now: () => new Date(`${rollupDate}T12:00:00Z`),
-        });
-        const { observations } = await inventory.collect({
+        const inventory = () =>
+          new InventoryAdapter({
+            scanner: scanner!,
+            device: { id: () => Promise.resolve('dev_E2E_AG4') },
+            // On the day the rollup below rebuilds.
+            now: () => new Date(`${rollupDate}T12:00:00Z`),
+          });
+        const { observations } = await inventory().collect({
           since: undefined,
           signal: new AbortController().signal,
         });
@@ -960,13 +965,41 @@ describe('end to end', () => {
         const ids = snapshot.flatMap((e) => e.ext.fwcoach?.skills ?? []).map((s) => s.id);
         expect(ids).toEqual(['CANARY-own-skill', 'example-plugin:lint', 'example-plugin:review']);
 
-        // What leaves the device at L1 (#201): the catalog skill by name, the
-        // others as `custom`, nothing about the engineer's own skill.
-        const catalog = new Set(['example-plugin:review']);
-        const sendable = snapshot.map((event) => {
-          const result = applyPolicy(event, ContentLevel.L1, catalog);
-          if (result.action !== 'send') throw new Error(`policy dropped it: ${result.reason}`);
-          return result.event;
+        // What leaves the device at L1 (#201), through the daemon's own pass
+        // with the catalog file loaded as `fwcoach run` loads it: the catalog
+        // skill by name, the others as `custom`, nothing about the engineer's own skill.
+        const catalogPath = join(home, 'catalog.json');
+        writeFileSync(catalogPath, JSON.stringify({ names: ['example-plugin:review'] }));
+        const logger = createLogger('silent');
+        const buffer = new MemoryBuffer(1_000_000);
+        const config = CollectorConfig.parse({
+          ingestUrl: 'http://localhost:4318',
+          stateDir: home,
+          contentLevel: ContentLevel.L1,
+          catalogPath,
+        });
+        const collected = await collectOnce(
+          {
+            config,
+            adapters: [inventory()],
+            buffer,
+            uploader: { upload: () => Promise.reject(new Error('This test uploads itself.')) },
+            logger,
+            agentVersion: '0.1.0',
+            device: {
+              id: () => Promise.resolve('dev_E2E_AG4'),
+              credentialExpiresAt: () => Promise.resolve(null),
+            },
+            cursors: new Map(),
+            catalog: loadKnownCatalog(config.catalogPath, logger),
+          },
+          new AbortController().signal,
+        );
+        expect(collected).toEqual({ buffered: 1, dropped: 0 });
+        const sendable = await buffer.peek({
+          maxEvents: 10,
+          maxBytes: 1_000_000,
+          ides: config.uploadIdes,
         });
         const sentSkills = sendable.flatMap((e) => e.ext.fwcoach?.skills ?? []);
         expect(sentSkills.map((s) => [s.id, s.name, s.plugin])).toEqual([
@@ -975,6 +1008,8 @@ describe('end to end', () => {
           ['example-plugin:review', 'review', 'example-plugin'],
         ]);
         expect(JSON.stringify(sendable)).not.toContain('CANARY');
+        // User and plugin were read in full, so the rollup can clear a removed skill.
+        expect(sendable[0]?.ext.fwcoach?.complete_skill_scopes).toEqual(['user', 'plugin']);
 
         // Zero invocations: nothing in the session names lint, and the local report says so.
         const invoked = session

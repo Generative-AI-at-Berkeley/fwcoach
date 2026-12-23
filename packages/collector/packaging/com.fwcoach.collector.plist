@@ -22,6 +22,8 @@
     FWCOACH_UPLOAD_IDES             default claude-code,cursor,fwcoach. Other
                                     source.ide values (kiro) wait in the buffer
                                     until listed here.
+    FWCOACH_CATALOG_PATH            default catalog.json in the package, when
+                                    it has one. Names in it go out at L1.
 -->
 <plist version="1.0">
 <dict>

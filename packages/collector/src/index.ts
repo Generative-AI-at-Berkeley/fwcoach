@@ -30,6 +30,7 @@ export { dryRun } from './dry-run.js';
 export { formatMessages, recordSent, SentLog } from './sent-log.js';
 export { normalize, NormalizeError, type NormalizeContext } from './normalize/normalizer.js';
 export { applyPolicy, ContentLevel, type KnownCatalog } from './policy/content-level.js';
+export { KnownCatalogFile, loadKnownCatalog } from './policy/known-catalog.js';
 export type { CatalogEntry, CatalogProvider } from './skills/catalog.js';
 export {
   CatalogHostError,

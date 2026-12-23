@@ -1652,6 +1652,11 @@
             "additionalProperties": false
           }
         },
+        "complete_skill_scopes": {
+          "maxItems": 3,
+          "type": "array",
+          "items": { "type": "string", "enum": ["user", "workspace", "plugin"] }
+        },
         "session_kind": { "type": "string", "enum": ["background"] },
         "denial": {
           "type": "object",

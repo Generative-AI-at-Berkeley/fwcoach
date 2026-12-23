@@ -131,6 +131,16 @@ gh attestation verify fwcoach-collector-<version>-darwin-arm64.pkg --repo <org>/
    `FWCOACH_BUFFER_MAX_BYTES`, so past it the oldest are evicted and counted
    in the heartbeat like any others.
 
+   The catalog also changes what leaves the machine. At L1 a skill, command,
+   subagent, tool or MCP server name goes out only if it is in the catalog
+   (ADR 0015). Build the package with `PKG_CATALOG=<catalog.json>` and it
+   ships as `catalog.json` next to the app, and `launch-agent.sh` points
+   `FWCOACH_CATALOG_PATH` at it. The file is JSON:
+   `{"names": ["<plugin>:<skill>"], "tools": [], "mcpServers": ["github"]}`.
+   Without one, every such name goes out as `custom` or `mcp:custom`. A
+   catalog that does not parse stops the collector with `Invalid catalog` in
+   the log.
+
 3. Deliver the registration credential file to the path in
    `FWCOACH_REGISTRATION_CREDENTIAL_PATH`. It must be readable by the
    engineer's account. The collector reads it to register and never changes

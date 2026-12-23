@@ -9,6 +9,9 @@
 #   PKG_SIGN_IDENTITY  Developer ID Installer identity. Unset means unsigned,
 #                      which is fine to inspect and not fine to ship.
 #   PKG_KEYCHAIN       keychain that holds that identity
+#   PKG_CATALOG        the catalog JSON of names sent at L1 (ADR 0015). It is
+#                      Freshworks's list, so it is never in the repo. Unset
+#                      means no catalog: every skill and MCP name is masked.
 set -eu
 
 # Pinned Node 24 LTS. Bump the version and both hashes together, from
@@ -86,6 +89,10 @@ if [ -n "$broken" ]; then
 fi
 
 cp "$here/launch-agent.sh" "$support/launch-agent.sh"
+if [ -n "${PKG_CATALOG:-}" ]; then
+  cp "$PKG_CATALOG" "$support/catalog.json"
+  chmod 644 "$support/catalog.json"
+fi
 cp "$here/com.fwcoach.collector.plist" "$agents/com.fwcoach.collector.plist"
 chmod 755 "$support/node" "$support/launch-agent.sh"
 # launchd ignores a LaunchAgent plist that is group or world writable.

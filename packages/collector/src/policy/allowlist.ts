@@ -9,6 +9,7 @@ import {
   SCHEMA_NAME,
   SCHEMA_VERSION,
   SessionKind,
+  SkillScope,
   type TelemetryEvent,
   ToolDenialKind,
   ToolFailureType,
@@ -236,6 +237,11 @@ const withCatalogName = withCatalog('name', OMIT);
 // Name and plugin are required in the contract, hence `custom` and null.
 const skillName = withCatalog('id', Placeholder.Custom);
 const skillPlugin = withCatalog('id', null);
+// A list entry has no placeholder to fall back to, and the inventory adapter
+// only ever sends SkillScope values, so anything else drops the event.
+const skillScopes = new Set<string>(Object.values(SkillScope));
+const skillScope: Rule = (v, _s, at) =>
+  typeof v === 'string' && skillScopes.has(v) ? v : reject(at, 'a skill scope');
 
 /** How a listed field's value is checked, where `scalar` is not enough. */
 const RULES: Record<string, Rule> = {
@@ -264,6 +270,7 @@ const RULES: Record<string, Rule> = {
   'ext.fwcoach.skills[].name': skillName,
   'ext.fwcoach.skills[].plugin': skillPlugin,
   'ext.fwcoach.skills[].modified_at': timestamp,
+  'ext.fwcoach.complete_skill_scopes[]': skillScope,
 };
 
 /** Names the contract requires. Where a type has one but the level does not list it, it is withheld. */

@@ -7,6 +7,7 @@ import type { CollectorConfig } from './config.js';
 import { readCursors } from './cursors.js';
 import { collectOnce, type DaemonDeps, type DeviceIdentity } from './daemon.js';
 import type { Logger } from './logger.js';
+import type { KnownCatalog } from './policy/content-level.js';
 
 export interface DryRunOptions {
   config: CollectorConfig;
@@ -14,6 +15,7 @@ export interface DryRunOptions {
   logger: Logger;
   agentVersion: string;
   device: DeviceIdentity;
+  catalog?: KnownCatalog;
 }
 
 /**
