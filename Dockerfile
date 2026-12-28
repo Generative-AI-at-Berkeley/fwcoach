@@ -4,7 +4,7 @@
 
 # node:24-slim, pinned by digest so a rebuild gets the same base. Dependabot
 # bumps the digest. Keep the tag in step with .nvmrc.
-FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /repo
 RUN corepack enable
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc ./
@@ -26,7 +26,7 @@ ARG SERVICE
 RUN test -n "$SERVICE" && pnpm --filter "@fwcoach/${SERVICE}" deploy --prod --legacy /out
 
 # node:24-slim
-FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runtime
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS runtime
 ARG SERVICE
 ENV NODE_ENV=production FWCOACH_SERVICE=${SERVICE}
 # Debian ships security fixes faster than the Node image is rebuilt, so pick
