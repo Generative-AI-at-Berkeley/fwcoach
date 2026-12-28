@@ -15,7 +15,7 @@
     "@freshworks/dew-components": "1.0.1",
     "@freshworks/dew-styles": "1.0.0",
     "@fwcoach/contracts": "workspace:*",
-    "@tanstack/react-query": "5.108.8",
+    "@tanstack/react-query": "5.108.9",
     "next": "16.5.3",
     "pino": "10.4.0",
     "react": "19.3.1",
